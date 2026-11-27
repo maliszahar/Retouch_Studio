@@ -1651,11 +1651,21 @@ async function launchEngineViaProtocol() {
     if (launched) {
       diag("ЗАПУСК: retouchstudio://start надіслано у Windows — чекайте «listening» у вікні рушія.");
       toast("Команду запуску надіслано. Чіп стане зеленим до ~30 с (якщо Windows питає «Відкрити?» — Відкрити).");
+      let warned = false;
       let tries = 0;
       const timer = setInterval(async () => {
         tries++;
         await checkLocalEngine();
-        if (localEngineReady || tries > 15) clearInterval(timer);
+        if (localEngineReady) { clearInterval(timer); return; }
+        if (tries >= 8 && !warned) {
+          warned = true;
+          /* Кнопка працює ЛИШЕ після одноразової реєстрації протоколу.
+             Без неї Windows мовчки ігнорує команду — пояснюємо прямо. */
+          diag("ЗАПУСК: рушій не піднявся за 16 с. Кнопка спрацьовує лише після ОДНОРАЗОВОГО запуску REGISTER_START_BUTTON.bat (лежить у папці рушія). А найпростіше — подвійний клік START_LOCAL_ENGINE.bat у папці рушія і тримати вікно відкритим.");
+          toast("Кнопка не спрацювала: один раз запустіть REGISTER_START_BUTTON.bat (папка рушія) — або просто START_LOCAL_ENGINE.bat. Подробиці в Журналі.");
+          openLogDrawer();
+        }
+        if (tries > 15) clearInterval(timer);
       }, 2000);
     } else {
       diag("ЗАПУСК: shell.openExternal відсутній у цій версії UXP — запустіть START_LOCAL_ENGINE.bat вручну.");

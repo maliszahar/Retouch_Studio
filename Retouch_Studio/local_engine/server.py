@@ -319,6 +319,20 @@ def iom(a, b):
     return inter / m if m > 0 else 0.0
 
 
+def same_face(a, b, iom_thr=0.35, center_thr=0.75):
+    """Це ОДНЕ й те саме лице? Перетин Є за умови, що центри рамок близько:
+    blaze-full-range дає РОЗШИРЕНІ рамки, у які влазить і сусіднє лице —
+    без перевірки центрів рамки двох людей зливались в одну гігантську.
+    Порівнюємо з МЕНШОЮ рамкою: вона точніша (роздута не може "розтягнути"
+    допустиму відстань центру)."""
+    if iom(a, b) < iom_thr:
+        return False
+    acx, acy = a["x"] + a["w"] / 2, a["y"] + a["h"] / 2
+    bcx, bcy = b["x"] + b["w"] / 2, b["y"] + b["h"] / 2
+    aw, ah = min(a["w"], b["w"]), min(a["h"], b["h"])
+    return abs(acx - bcx) <= center_thr * aw and abs(acy - bcy) <= center_thr * ah
+
+
 def dedupe(faces, threshold=0.45):
     """Прибирає дублікати всередині одного детектора (landmarker любить дублювати)."""
     def better_first(item):
@@ -373,7 +387,7 @@ def cross_validate(candidates):
         for f in faces:
             placed = False
             for c in clusters:
-                if any(iom(f, m["box"]) >= 0.35 for m in c["members"]):
+                if any(same_face(f, m["box"]) for m in c["members"]):
                     c["members"].append({"name": name, "weight": weight, "box": f})
                     placed = True
                     break
@@ -412,6 +426,21 @@ def cross_validate(candidates):
     confirmed = [c for c in clusters if c["high_distinct"] >= 2]
     singles = [c for c in clusters if c["singles_ok"]]
     accepted = confirmed + singles
+    # NMS між фінальними кластерами: роздута рамка blaze може утворити СВІЙ
+    # кластер і "накрити" правильну рамку сусіда. Якщо фінальні рамки сильно
+    # перекриваються (IoM >= 0.5) — лишаємо ту, що підтверджена краще
+    # (більше різних детекторів; ніж вища найкраща впевненість).
+    accepted.sort(key=lambda c: (c["high_distinct"],
+                                 max((eff_score(m) for m in c["high"]), default=0.0)),
+                  reverse=True)
+    kept = []
+    for c in accepted:
+        bx = envelope(c["members"])
+        if any(iom(bx, envelope(k["members"])) >= 0.5 for k in kept):
+            log("  відкинуто перекриту рамку (перемога в іншого кластера)")
+            continue
+        kept.append(c)
+    accepted = kept
     if accepted:
         final = [pad_final(envelope(c["members"])) for c in accepted]
         cross_names = sorted(set(n for c in confirmed for n in c["names"]))
