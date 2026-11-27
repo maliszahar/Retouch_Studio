@@ -1607,7 +1607,7 @@ $("brushSmaller").addEventListener("click", () => changeBrushSize(1 / 1.15));
 $("brushBigger").addEventListener("click", () => changeBrushSize(1.15));
 
 /* Запуск рушія кнопкою: протокол retouchstudio:// (одноразова реєстрація
-   файлом РЕЄСТРАЦІЯ_КНОПКИ_ЗАПУСКУ.bat у папці рушія — як у Clean Vinyl). */
+   файлом REGISTER_START_BUTTON.bat у папці рушія — як у Clean Vinyl). */
 async function launchEngineViaProtocol() {
   if (localEngineReady) { toast("Рушій уже працює."); return; }
   try {
