@@ -1,0 +1,772 @@
+# Retouch Studio — локальний рушій пошуку облич + ретуш шкіри (0.8.9)
+# КРИТИЧНИЙ ФІКС 0.8.9: protocol_version = HTTP/1.1.
+#   Сервер 0.8.x відповідав по HTTP/1.0 і закривав з'єднання після кожної
+#   відповіді. Перша відповідь (наприклад /detect) проходила, а НАСТУПНИЙ
+#   запит плагіна падав з «Network request failed»: мережевий стек UXP
+#   перевикориставував уже закрите з'єднання. HTTP/1.1 + правильний
+#   Content-Length (є у всіх відповідях) вирішує проблему.
+# НОВЕ В 0.8.8: параметр strength (0..100) у /retouch-skin — повзунок «Сила»
+#   у плагіні тепер керує чутливістю: 0 = лише явні дефекти (консервативно),
+#   100 = агресивно. 35 = як у 0.8.7.
+# РЕТУШ ДІЛЯНКАМИ (з 0.8.7+): плагін 0.9.5 надсилає МАЛЕНЬКИЙ КРОП навколо
+#   вибраного обличчя (розмір повного документа не обмежує), faces нормовані
+#   ДО КРОПУ. Рушій повертає ретушовану ділянку того ж розміру — плагін кладе
+#   її на новий шар у правильну позицію (targetBounds).
+# НОВЕ В 0.8.7: POST /retouch-skin — перша реальна ретуш.
+#   Вхід: {width, height, pixels: base64 RGB, faces: [{x,y,w,h} normalized]}.
+#   Якщо faces порожні — рушій сам знаходить обличчя ланцюжком /detect.
+#   Алгоритм: у зонах облич/шиї -> маска шкіри (YCrCb), дефекти = темні плями
+#   (L* нижче медіанного фільтра) і почервоніння (a* вище медіани) у межах шкіри,
+#   фільтр за площею, розширення, cv2.inpaint (TELEA).
+#   Вихід: {pixels: base64 RGB (того ж розміру), spots, faces_used, per_face}.
+#   Плагін кладе результат на НОВИЙ шар; оригінальні шари не чіпаються.
+# Замінює 0.8.5. GET /health, POST /detect (тіло text/plain з JSON всередині).
+#
+# ГОЛОВНЕ У 0.8.6 — СИЛЬНІ ОДИНОЧНІ РАМКИ БІЛЬШЕ НЕ ГИНУТЬ:
+#   На реальному фото (дві жінки в 3/4 ракурсі) 0.8.5 показав лише 1 рамку:
+#   жінок бачив тільки YuNet (0.86-0.93), а правило 0.8.5 вимагало 2 детектори.
+#   Тепер: кластер приймається якщо
+#     а) його підтвердили >= 2 різні детектори з впевненістю >= 0.55, АБО
+#     б) один детектор дав впевненість >= 0.75 (хибні спрацювання на руках/
+#        сукні/декорі мали 0.31-0.72 — вони як і раніше відсіюються).
+#   Рамка кластера = ОБВІДКА (union) найвпевненіших рамок (>= 0.55), а не
+#   усереднення: усереднення дрібнило рамки і зрізало підборіддя/чоло.
+#   Фінальний відступ: +2.5% ширини з боків, +8% висоти вгору, +4% вниз.
+#   Дублікати всередині детектора зливаються (IoM >= 45%).
+#
+# Ракурси (з 0.8.3/0.8.4, зберігається): FaceLandmarker шукає фронтальні обличчя;
+# профілі ловлять blaze-full-range і YuNet. У відповіді /detect: detector,
+# attempts (усі спроби з голосами), faces.
+#
+# Виправлено баг 0.8.4: YuNet повертає float32, який ламав json.dumps
+# (HTTP 500 «Object of type float32 is not JSON serializable») — тепер усі
+# числа явно приводяться до float.
+#
+# Діагностика: /last_preview.bmp — точна копія зображення, яке рушій отримав
+# від плагіна. /health показує розмір і хеш моделі. Тестовий шлях моделі:
+# змінна середовища RS_MODEL_PATH.
+
+import base64
+import glob
+import hashlib
+import json
+import os
+import sys
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+HOST = "127.0.0.1"
+PORT = 8765
+MODEL_PATH = os.environ.get("RS_MODEL_PATH") or r"D:\model AI fotoshop\face_landmarker.task"
+OFFICIAL_MODEL_SIZE = 3758596
+ENGINE_DIR = os.path.dirname(os.path.abspath(__file__))
+DUMP_PATH = os.path.join(ENGINE_DIR, "last_detect_preview.bmp")
+
+FAKE_MODE = os.environ.get("RS_FAKE_FACES", "0") == "1"
+
+landmarker = None
+last_diag = {}
+
+
+def log(*args):
+    print("[local-engine]", *args, flush=True)
+
+
+def build_bmp_bytes(pixels, width, height):
+    import struct
+    row_bytes = width * 3
+    stride = (row_bytes + 3) & ~3
+    size = 54 + stride * height
+    out = bytearray(size)
+    struct.pack_into("<H", out, 0, 0x4D42)
+    struct.pack_into("<I", out, 2, size)
+    struct.pack_into("<I", out, 10, 54)
+    struct.pack_into("<I", out, 14, 40)
+    struct.pack_into("<i", out, 18, width)
+    struct.pack_into("<i", out, 22, height)
+    struct.pack_into("<H", out, 26, 1)
+    struct.pack_into("<H", out, 28, 24)
+    struct.pack_into("<I", out, 34, stride * height)
+    struct.pack_into("<i", out, 38, 2835)
+    struct.pack_into("<i", out, 42, 2835)
+    for y in range(height):
+        src_row = (height - 1 - y) * row_bytes
+        dst_row = 54 + y * stride
+        for x in range(width):
+            s = src_row + x * 3
+            d = dst_row + x * 3
+            out[d] = pixels[s + 2]
+            out[d + 1] = pixels[s + 1]
+            out[d + 2] = pixels[s]
+    return bytes(out)
+
+
+def model_info():
+    try:
+        size = os.path.getsize(MODEL_PATH)
+        h = hashlib.sha1()
+        with open(MODEL_PATH, "rb") as f:
+            for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                h.update(chunk)
+        return {"path": MODEL_PATH, "size": size, "sha1_8": h.hexdigest()[:8],
+                "matches_official_size": size == OFFICIAL_MODEL_SIZE,
+                "official_size": OFFICIAL_MODEL_SIZE}
+    except Exception as error:
+        return {"path": MODEL_PATH, "error": str(error)}
+
+
+def get_landmarker():
+    global landmarker
+    if landmarker is not None:
+        return landmarker
+    if not os.path.isfile(MODEL_PATH):
+        raise RuntimeError(f"Модель не знайдено: {MODEL_PATH}")
+    log(f"Завантажую модель: {MODEL_PATH} ({os.path.getsize(MODEL_PATH)} байт)")
+    import mediapipe as mp
+    from mediapipe.tasks import python as mp_python
+    from mediapipe.tasks.python import vision as mp_vision
+    options = mp_vision.FaceLandmarkerOptions(
+        base_options=mp_python.BaseOptions(model_asset_path=MODEL_PATH),
+        running_mode=mp_vision.RunningMode.IMAGE,
+        num_faces=10,
+        min_face_detection_confidence=0.2,
+        min_face_presence_confidence=0.2,
+        output_face_blendshapes=False,
+        output_facial_transformation_matrixes=False,
+    )
+    landmarker = mp_vision.FaceLandmarker.create_from_options(options)
+    try:
+        import mediapipe
+        log("mediapipe версія:", getattr(mediapipe, "__version__", "невідома"))
+    except Exception:
+        pass
+    log("FaceLandmarker готовий (IMAGE, num_faces=10, conf=0.2)")
+    return landmarker
+
+
+def fnum(value):
+    """float32/np-число -> звичайний float (інакше json.dumps падає)."""
+    return float(value)
+
+
+def raw_box(x, y, w, h, score=None):
+    box = {
+        "x": max(0.0, fnum(x)),
+        "y": max(0.0, fnum(y)),
+        "w": min(1.0, fnum(w)),
+        "h": min(1.0, fnum(h)),
+    }
+    if score is not None:
+        try:
+            box["score"] = round(fnum(score), 4)
+        except Exception:
+            pass
+    return box
+
+
+def faces_from_landmarks(result):
+    """Сирі рамки FaceLandmarker (без відступів — вони додаються один раз наприкінці)."""
+    faces = []
+    for landmarks in result.face_landmarks:
+        xs = [p.x for p in landmarks]
+        ys = [p.y for p in landmarks]
+        x0, x1 = min(xs), max(xs)
+        y0, y1 = min(ys), max(ys)
+        faces.append(raw_box(x0, y0, x1 - x0, y1 - y0))
+    return faces
+
+
+def to_mp_image(arr):
+    import mediapipe as mp
+    return mp.Image(image_format=mp.ImageFormat.SRGB, data=arr)
+
+
+def detect_with_landmarker(arr):
+    lm = get_landmarker()
+    result = lm.detect(to_mp_image(arr))
+    return faces_from_landmarks(result)
+
+
+def detect_with_landmarker_mirrored(arr):
+    import numpy as np
+    mirrored = np.ascontiguousarray(arr[:, ::-1, :])
+    lm = get_landmarker()
+    result = lm.detect(to_mp_image(mirrored))
+    faces = faces_from_landmarks(result)
+    for f in faces:
+        f["x"] = max(0.0, min(1.0, 1.0 - f["x"] - f["w"]))
+    return faces
+
+
+def find_model_file(pattern):
+    candidates = sorted(glob.glob(os.path.join(ENGINE_DIR, pattern)))
+    return candidates[0] if candidates else None
+
+
+def detection_score(d):
+    try:
+        cats = getattr(d, "categories", None)
+        if cats and len(cats):
+            return fnum(cats[0].score)
+    except Exception:
+        pass
+    try:
+        return fnum(d.score[0])
+    except Exception:
+        pass
+    return None
+
+
+def detect_with_task_detector(arr, model_file):
+    import mediapipe as mp
+    from mediapipe.tasks import python as mp_python
+    from mediapipe.tasks.python import vision as mp_vision
+    opts = mp_vision.FaceDetectorOptions(
+        base_options=mp_python.BaseOptions(model_asset_path=model_file),
+        running_mode=mp_vision.RunningMode.IMAGE,
+        min_detection_confidence=0.2,
+    )
+    det = mp_vision.FaceDetector.create_from_options(opts)
+    try:
+        res = det.detect(to_mp_image(arr))
+    finally:
+        try:
+            det.close()
+        except Exception:
+            pass
+    faces = []
+    for d in (res.detections or []):
+        bb = d.bounding_box
+        faces.append(raw_box(
+            bb.origin_x / arr.shape[1],
+            bb.origin_y / arr.shape[0],
+            bb.width / arr.shape[1],
+            bb.height / arr.shape[0],
+            detection_score(d),
+        ))
+    return faces
+
+
+def detect_with_legacy_solution(arr):
+    from mediapipe.solutions.face_detection import FaceDetection
+    faces = []
+    with FaceDetection(model_selection=1, min_detection_confidence=0.2) as fd:
+        res = fd.process(arr)
+        for det in (res.detections or []):
+            bb = det.location_data.relative_bounding_box
+            score = None
+            try:
+                score = fnum(det.score[0])
+            except Exception:
+                pass
+            faces.append(raw_box(bb.xmin, bb.ymin, bb.width, bb.height, score))
+    return faces
+
+
+def detect_with_yunet(arr):
+    import cv2
+    model_file = find_model_file("*yunet*.onnx")
+    if not model_file:
+        raise RuntimeError("yunet .onnx не знайдено поруч із server.py")
+    det = cv2.FaceDetectorYN.create(model_file, "", (arr.shape[1], arr.shape[0]), score_threshold=0.5)
+    ok, faces_px = det.detect(cv2.cvtColor(arr, cv2.COLOR_RGB2BGR))
+    faces = []
+    for f in (faces_px if faces_px is not None else []):
+        x, y, w, h = fnum(f[0]), fnum(f[1]), fnum(f[2]), fnum(f[3])
+        score = None
+        try:
+            score = fnum(f[14]) if len(f) > 14 else None
+        except Exception:
+            pass
+        faces.append(raw_box(x / arr.shape[1], y / arr.shape[0],
+                             w / arr.shape[1], h / arr.shape[0], score))
+    return faces
+
+
+def downscale(arr, target_width=800):
+    import numpy as np
+    h, w = arr.shape[:2]
+    if w <= target_width:
+        return None
+    from PIL import Image
+    nh = int(h * target_width / w)
+    small = Image.fromarray(arr).resize((target_width, nh), Image.BILINEAR)
+    return np.asarray(small)
+
+
+# ---------- Перехресна перевірка (нове у 0.8.5) ----------
+
+def iom(a, b):
+    """Перетин поділений на меншу площу (стабільний для рамок різного розміру)."""
+    x0 = max(a["x"], b["x"])
+    y0 = max(a["y"], b["y"])
+    x1 = min(a["x"] + a["w"], b["x"] + b["w"])
+    y1 = min(a["y"] + a["h"], b["y"] + b["h"])
+    inter = max(0.0, x1 - x0) * max(0.0, y1 - y0)
+    m = min(a["w"] * a["h"], b["w"] * b["h"])
+    return inter / m if m > 0 else 0.0
+
+
+def dedupe(faces, threshold=0.45):
+    """Прибирає дублікати всередині одного детектора (landmarker любить дублювати)."""
+    def better_first(item):
+        s = item.get("score")
+        return s if isinstance(s, float) else 0.0
+
+    out = []
+    for f in sorted(faces, key=better_first, reverse=True):
+        if all(iom(f, g) < threshold for g in out):
+            out.append(f)
+    return out
+
+
+def pad_final(box):
+    """Єдиний фінальний відступ: боки +2.5%, вгору +8% (лоб/волосся), вниз +4%."""
+    px = 0.025 * box["w"]
+    top = 0.08 * box["h"]
+    bot = 0.04 * box["h"]
+    return raw_box(box["x"] - px, box["y"] - top, box["w"] + 2 * px, box["h"] + top + bot)
+
+
+def eff_score(member):
+    """Ефективна впевненість учасника кластера.
+    Landmarker оцінок не дає, але майже не хибує (шифрує 478 точок) — псевдо-0.9.
+    Справжні обличчя у blaze/yunet зазвичай >= 0.7; хибні спрацювання (руки,
+    декор, тканина) — здебільшого < 0.4, хоча YuNet іноді дає їм 0.7+."""
+    s = member["box"].get("score")
+    if isinstance(s, float):
+        return s
+    if member["name"].startswith("landmarker"):
+        return 0.9
+    return 0.5
+
+
+def envelope(members):
+    """Обвідка (union) найвпевненіших рамок кластера — не усереднення:
+    усереднення дрібнило рамки і зрізало чоло/підборіддя."""
+    hs = [m for m in members if eff_score(m) >= 0.55]
+    if not hs:
+        hs = members
+    x0 = min(m["box"]["x"] for m in hs)
+    y0 = min(m["box"]["y"] for m in hs)
+    x1 = max(m["box"]["x"] + m["box"]["w"] for m in hs)
+    y1 = max(m["box"]["y"] + m["box"]["h"] for m in hs)
+    return raw_box(x0, y0, x1 - x0, y1 - y0)
+
+
+def cross_validate(candidates):
+    """candidates: [(ім'я, [рамки], вага)]. Повертає (фінальні рамки, опис)."""
+    clusters = []
+    for name, faces, weight in candidates:
+        for f in faces:
+            placed = False
+            for c in clusters:
+                if any(iom(f, m["box"]) >= 0.35 for m in c["members"]):
+                    c["members"].append({"name": name, "weight": weight, "box": f})
+                    placed = True
+                    break
+            if not placed:
+                clusters.append({"members": [{"name": name, "weight": weight, "box": f}]})
+
+    for c in clusters:
+        names = set(m["name"] for m in c["members"])
+        c["names"] = names
+        c["distinct"] = len(names)
+        c["high"] = [m for m in c["members"] if eff_score(m) >= 0.55]
+        c["high_distinct"] = len(set(m["name"] for m in c["high"]))
+        c["weight_sum"] = sum(m["weight"] for m in c["members"])
+        total = c["weight_sum"]
+        c["avg"] = raw_box(
+            sum(m["box"]["x"] * m["weight"] for m in c["members"]) / total,
+            sum(m["box"]["y"] * m["weight"] for m in c["members"]) / total,
+            sum(m["box"]["w"] * m["weight"] for m in c["members"]) / total,
+            sum(m["box"]["h"] * m["weight"] for m in c["members"]) / total,
+        )
+
+    # Підтвердження (0.8.6):
+    #  а) >= 2 РІЗНІ детектори з впевненістю >= 0.55 — золота стандарт;
+    #  б) АБО один детектор з впевненістю >= 0.75 (хибні спрацювання на руках/
+    #     сукні мали 0.31-0.72 — відсіюються; YuNet на жінках у 3/4 дав 0.86+).
+    for c in clusters:
+        c["singles_ok"] = (c["high_distinct"] == 1
+                           and max(eff_score(m) for m in c["high"]) >= 0.75)
+        log("  кластер: " + ", ".join(
+            f"{m['name']}={eff_score(m):.2f}" for m in c["members"])
+            + f" | детекторів(високих): {c['high_distinct']}"
+            + (" | ПРИЙНЯТО (крос)" if c["high_distinct"] >= 2 else "")
+            + (" | ПРИЙНЯТО (сильна одиночна)" if c["singles_ok"] else ""))
+
+    confirmed = [c for c in clusters if c["high_distinct"] >= 2]
+    singles = [c for c in clusters if c["singles_ok"]]
+    accepted = confirmed + singles
+    if accepted:
+        final = [pad_final(envelope(c["members"])) for c in accepted]
+        cross_names = sorted(set(n for c in confirmed for n in c["names"]))
+        single_names = sorted(set(n for c in singles for n in c["names"]))
+        parts = []
+        if confirmed:
+            parts.append("крос-валідація (" + " + ".join(cross_names) + ")")
+        if singles:
+            parts.append("сильні одиночні (" + " + ".join(single_names) + ")")
+        return final, " + ".join(parts)
+
+    # Ніяких перетинів між детекторами: або один детектор щось побачив, або всі
+    # розійшлися. Тоді довіряємо найважчому детектору (landmarker найвищий),
+    # але лише його рамки з достатньою впевненістю (якщо оцінки є).
+    best_name, best_faces, _ = max(candidates, key=lambda c: c[2])
+    strong = [f for f in best_faces if f.get("score") is None or f.get("score", 0) >= 0.5]
+    if strong and len(strong) < len(best_faces):
+        log(f"Фолбек: у «{best_name}» лишаю {len(strong)} з {len(best_faces)} рамок (відсік слабких оцінок)")
+    final = [pad_final(f) for f in (strong or best_faces)]
+    return final, f"{best_name} (без підтвердження іншими)"
+
+
+def detect_faces(pixels, width, height):
+    """Повертає (faces, detector_name, attempts, elapsed_ms)."""
+    expected = width * height * 3
+    if len(pixels) != expected:
+        raise ValueError(f"Розмір даних не збігається: отримано {len(pixels)}, очікувалось {expected} ({width}×{height}×3)")
+
+    try:
+        bmp = build_bmp_bytes(pixels, width, height)
+        with open(DUMP_PATH, "wb") as f:
+            f.write(bmp)
+        log(f"Діагностика: отримане зображення збережено -> {DUMP_PATH} ({len(bmp)} байт, {width}×{height})")
+    except Exception as dump_error:
+        log("Діагностика: не вдалося зберегти дамп:", dump_error)
+
+    if FAKE_MODE:
+        log("FAKE MODE: повертаю тестову рамку (без mediapipe)")
+        return [{"x": 0.3, "y": 0.2, "w": 0.4, "h": 0.4}], "fake", [{"name": "fake", "faces": 1}], 1
+
+    import numpy as np
+    arr = np.frombuffer(bytes(pixels), dtype=np.uint8).reshape((height, width, 3))
+    log(f"Масив: shape={arr.shape}, mean={arr.mean():.1f}")
+
+    attempts = []
+    candidates = []  # (ім'я, рамки, вага)
+
+    def run_collect(name, fn, weight, *args):
+        t0 = time.time()
+        try:
+            faces = fn(*args)
+            faces = dedupe(faces, 0.45)
+            ms = int((time.time() - t0) * 1000)
+            attempts.append({"name": name, "ok": True, "faces": len(faces), "ms": ms, "error": None})
+            log(f"Спроба «{name}»: {len(faces)} облич за {ms} мс")
+            if faces:
+                candidates.append((name, faces, weight))
+            return faces
+        except Exception as error:
+            ms = int((time.time() - t0) * 1000)
+            attempts.append({"name": name, "ok": False, "faces": 0, "ms": ms, "error": str(error)})
+            log(f"Спроба «{name}» не вдалась за {ms} мс: {error}")
+            return None
+
+    total_t0 = time.time()
+
+    # 1) FaceLandmarker з вашої моделі (файл ТІЛЬКИ читається)
+    full_model = find_model_file("blaze_face_full_range*.tflite")
+    short_model = find_model_file("blaze_face_short_range*.tflite")
+
+    run_collect("landmarker-ваша-модель", detect_with_landmarker, 1.2, arr)
+    if full_model:
+        run_collect("blaze-full-range", detect_with_task_detector, 1.0, arr, full_model)
+    else:
+        attempts.append({"name": "blaze-full-range", "ok": False, "faces": 0, "ms": 0,
+                         "error": "файл blaze_face_full_range.tflite не покладено поруч із server.py"})
+    if short_model:
+        run_collect("blaze-short-range", detect_with_task_detector, 0.9, arr, short_model)
+    try:
+        from mediapipe.solutions.face_detection import FaceDetection  # noqa: F401
+        run_collect("face_detection-вбудований", detect_with_legacy_solution, 0.9, arr)
+    except Exception as import_error:
+        attempts.append({"name": "face_detection-вбудований", "ok": False, "faces": 0, "ms": 0,
+                         "error": f"недоступний: {import_error}"})
+    try:
+        import cv2  # noqa: F401
+        run_collect("yunet-opencv", detect_with_yunet, 1.0, arr)
+    except Exception as import_error:
+        attempts.append({"name": "yunet-opencv", "ok": False, "faces": 0, "ms": 0,
+                         "error": f"opencv не встановлений або модель відсутня ({import_error})"})
+
+    # Рятувальні кроки, лише якщо НІХТО нічого не знайшов
+    if not candidates:
+        run_collect("landmarker-дзеркало", detect_with_landmarker_mirrored, 0.8, arr)
+        if not candidates:
+            small = downscale(arr)
+            if small is not None:
+                def detect_small(a):
+                    return detect_with_landmarker(a)
+                faces = run_collect("landmarker-800px", detect_small, 0.7, small)
+                if faces:
+                    sw = arr.shape[1] / small.shape[1]
+                    sh = arr.shape[0] / small.shape[0]
+                    for f in faces:
+                        f["x"] = f["x"] / sw
+                        f["y"] = f["y"] / sh
+                        f["w"] = min(1.0, f["w"] / sw)
+                        f["h"] = min(1.0, f["h"] / sh)
+
+    if not candidates:
+        return [], "жоден детектор не знайшов облич", attempts, int((time.time() - total_t0) * 1000)
+
+    faces, detector_name = cross_validate(candidates)
+    log(f"Фінал: {len(faces)} рамок · {detector_name}")
+    return faces, detector_name, attempts, int((time.time() - total_t0) * 1000)
+
+
+# ---------- Ретуш шкіри (нове у 0.8.7) ----------
+
+def find_blemish_mask(roi, dark_thr=9.0, red_thr=10.0):
+    """Маска дрібних дефектів у ROI: темні плями + почервоніння в межах шкіри.
+    dark_thr/red_thr — чутливість (менше = агресивніше), керуються «Силою»."""
+    import cv2
+    import numpy as np
+    lab = cv2.cvtColor(roi, cv2.COLOR_RGB2LAB)
+    L = lab[:, :, 0].astype(np.float32)
+    a = lab[:, :, 1].astype(np.float32)
+    ycrcb = cv2.cvtColor(roi, cv2.COLOR_RGB2YCrCb)
+    Y, Cr, Cb = (c.astype(np.float32) for c in cv2.split(ycrcb))
+    skin = ((Cr >= 133) & (Cr <= 178) & (Cb >= 75) & (Cb <= 130) & (Y > 35)).astype(np.uint8)
+    skin = cv2.morphologyEx(skin, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
+    skin = cv2.morphologyEx(skin, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
+    if int(skin.sum()) < 500:
+        return np.zeros(roi.shape[:2], dtype=np.uint8)
+    med = cv2.medianBlur(L.astype(np.uint8), 21).astype(np.float32)
+    dark = L < (med - dark_thr)
+    med_a = np.median(a[skin > 0])
+    red = a > (med_a + red_thr)
+    spots = ((dark | red) & (skin > 0)).astype(np.uint8) * 255
+    n, labels, stats, _ = cv2.connectedComponentsWithStats(spots, 8)
+    out = np.zeros_like(spots)
+    roi_area = spots.shape[0] * spots.shape[1]
+    min_area = max(6, int(roi_area * 0.000002))
+    max_area = max(400, int(roi_area * 0.008))
+    kept = 0
+    for i in range(1, n):
+        area = int(stats[i, cv2.CC_STAT_AREA])
+        if min_area <= area <= max_area:
+            out[labels == i] = 255
+            kept += 1
+    log(f"  дефекти: кандидатів {n - 1}, пройшло фільтр {kept} (площа {min_area}..{max_area}px)")
+    out = cv2.dilate(out, np.ones((3, 3), np.uint8))
+    return out
+
+
+def retouch_skin(pixels, width, height, faces_in, strength=35):
+    """Повертає (rgb_bytes, spots_total, faces_used, per_face, detector).
+    strength 0..100: 0 — консервативно (лише явні дефекти), 100 — агресивно."""
+    st = max(0, min(100, int(strength or 35)))
+    dark_thr = round(12 - 0.08 * st, 1)   # 35 -> 9.2, 100 -> 4, 0 -> 12
+    red_thr = round(14 - 0.09 * st, 1)    # 35 -> 10.9, 100 -> 5, 0 -> 14
+    log(f"Ретуш: strength={st} (dark_thr={dark_thr}, red_thr={red_thr})")
+    import cv2
+    import numpy as np
+    expected = width * height * 3
+    if len(pixels) != expected:
+        raise ValueError(f"Розмір даних не збігається: {len(pixels)} замість {expected}")
+    arr = np.frombuffer(bytes(pixels), dtype=np.uint8).reshape((height, width, 3))
+    boxes = []
+    for f in (faces_in or []):
+        try:
+            x, y, w, h = float(f["x"]), float(f["y"]), float(f["w"]), float(f["h"])
+            if 0 <= x <= 1 and 0 <= y <= 1 and w > 0.01 and h > 0.01:
+                boxes.append((x, y, w, h))
+        except Exception:
+            pass
+    detector_used = "надані плагіном"
+    if not boxes:
+        faces, detector, attempts, _ = detect_faces(pixels, width, height)
+        boxes = [(f["x"], f["y"], f["w"], f["h"]) for f in faces]
+        detector_used = f"власний пошук ({detector})"
+        log(f"Ретуш: власний пошук облич -> {len(boxes)} ({detector})")
+    faces_used = len(boxes)
+    blemish_mask = np.zeros((height, width), dtype=np.uint8)
+    per_face = []
+    for bi, (x, y, w, h) in enumerate(boxes):
+        x0 = max(0, int((x - 0.30 * w) * width))
+        x1 = min(width, int((x + w + 0.30 * w) * width))
+        y0 = max(0, int((y - 0.20 * h) * height))
+        y1 = min(height, int((y + h + 0.45 * h) * height))
+        if x1 - x0 < 24 or y1 - y0 < 24:
+            continue
+        roi = arr[y0:y1, x0:x1]
+        spots = find_blemish_mask(roi, dark_thr, red_thr)
+        if spots.any():
+            blemish_mask[y0:y1, x0:x1] = np.maximum(blemish_mask[y0:y1, x0:x1], spots)
+        per_face.append({"face": bi + 1, "spots_px": int(spots.sum()) // 255, "roi": [x0, y0, x1, y1]})
+        log(f"  обличчя {bi + 1}: ROI {x1 - x0}×{y1 - y0}, дефектних пікселів {int(spots.sum()) // 255}")
+    n_comp, _ = cv2.connectedComponents((blemish_mask > 0).astype(np.uint8))
+    spots_total = max(0, n_comp - 1)
+    if spots_total:
+        result = cv2.inpaint(arr, blemish_mask, 4, cv2.INPAINT_TELEA)
+        log(f"Ретуш: inpaint {spots_total} дефектів (TELEA, r=4)")
+    else:
+        result = arr
+        log("Ретуш: дефектів у межах шкіри не знайдено — повертаю копію без змін")
+    return result.tobytes(), spots_total, faces_used, per_face, detector_used
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "RetouchStudioLocalEngine/0.8.9"
+    # HTTP/1.1 із keep-alive: без цього другий запит підряд від UXP fetch
+    # падає з «Network request failed» (з'єднання вже закрито сервером).
+    protocol_version = "HTTP/1.1"
+
+    def _cors(self):
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "*")
+
+    def _json(self, code, payload):
+        body = json.dumps(payload, ensure_ascii=False, default=lambda o: float(o)).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self._cors()
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_OPTIONS(self):
+        self.send_response(204)
+        self._cors()
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def do_GET(self):
+        path = self.path.split("?")[0]
+        if path == "/health":
+            self._json(200, {
+                "ok": True,
+                "service": "retouch-studio-local-engine",
+                "version": "0.8.9",
+                "model": model_info(),
+                "extras": {
+                    "blaze_full": bool(find_model_file("blaze_face_full_range*.tflite")),
+                    "blaze_short": bool(find_model_file("blaze_face_short_range*.tflite")),
+                    "yunet": bool(find_model_file("*yunet*.onnx")),
+                },
+                "dump_available": os.path.isfile(DUMP_PATH),
+                "last_diag": last_diag,
+            })
+        elif path == "/last_preview.bmp":
+            try:
+                with open(DUMP_PATH, "rb") as f:
+                    data = f.read()
+                self.send_response(200)
+                self.send_header("Content-Type", "image/bmp")
+                self.send_header("Content-Length", str(len(data)))
+                self._cors()
+                self.end_headers()
+                self.wfile.write(data)
+            except Exception as error:
+                self._json(404, {"ok": False, "error": f"Дампу ще немає: {error}"})
+        else:
+            self._json(404, {"ok": False, "error": f"Невідомий шлях {path}"})
+
+    def do_POST(self):
+        path = self.path.split("?")[0]
+        if path == "/retouch-skin":
+            self._handle_retouch()
+            return
+        if path != "/detect":
+            self._json(404, {"ok": False, "error": f"Невідомий шлях {path}"})
+            return
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+            raw = self.rfile.read(length)
+            log(f"POST /detect · Content-Type={self.headers.get('Content-Type')} · {length} байт тіла")
+            payload = json.loads(raw.decode("utf-8", "replace"))
+            width = int(payload["width"])
+            height = int(payload["height"])
+            pixels = base64.b64decode(payload["pixels"], validate=False)
+            log(f"Розшифровано: {width}×{height}, {len(pixels)} байт пікселів (очікувалось {width*height*3})")
+            faces, detector, attempts, elapsed_ms = detect_faces(pixels, width, height)
+            last_diag["count"] = len(faces)
+            last_diag["detector"] = detector
+            last_diag["elapsed_ms"] = elapsed_ms
+            self._json(200, {
+                "ok": True,
+                "faces": faces,
+                "count": len(faces),
+                "detector": detector,
+                "attempts": attempts,
+                "width": width,
+                "height": height,
+                "elapsed_ms": elapsed_ms,
+                "dump": os.path.basename(DUMP_PATH),
+            })
+        except Exception as error:
+            log("ПОМИЛКА /detect:", repr(error))
+            self._json(500, {"ok": False, "error": str(error)})
+
+    def _handle_retouch(self):
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+            raw = self.rfile.read(length)
+            log(f"POST /retouch-skin · {length} байт тіла")
+            payload = json.loads(raw.decode("utf-8", "replace"))
+            width = int(payload["width"])
+            height = int(payload["height"])
+            pixels = base64.b64decode(payload["pixels"], validate=False)
+            faces_in = payload.get("faces") or []
+            strength = payload.get("strength", 35)
+            log(f"Ретуш: {width}×{height}, {len(pixels)} байт, облич надано: {len(faces_in)}, strength={strength}")
+            t0 = time.time()
+            out_bytes, spots, faces_used, per_face, detector_used = retouch_skin(pixels, width, height, faces_in, strength)
+            out_b64 = base64.b64encode(out_bytes).decode("ascii")
+            elapsed = int((time.time() - t0) * 1000)
+            log(f"Ретуш: готово за {elapsed} мс · дефектів: {spots}")
+            self._json(200, {
+                "ok": True,
+                "width": width,
+                "height": height,
+                "pixels": out_b64,
+                "spots": spots,
+                "faces_used": faces_used,
+                "per_face": per_face,
+                "detector": detector_used,
+                "elapsed_ms": elapsed,
+            })
+        except Exception as error:
+            log("ПОМИЛКА /retouch-skin:", repr(error))
+            self._json(500, {"ok": False, "error": str(error)})
+
+    def log_message(self, fmt, *args):
+        log("%s - %s" % (self.address_string(), fmt % args))
+
+
+def main():
+    log(f"Запуск локального рушія Retouch Studio 0.8.9 · python {sys.version.split()[0]}")
+    info = model_info()
+    if "size" in info:
+        log(f"Модель (тільки читання): {info['path']} · {info['size']} байт · sha1 {info['sha1_8']} · "
+            f"{'ОФІЦІЙНИЙ РОЗМІР' if info['matches_official_size'] else 'розмір відрізняється від офіційного'}")
+    else:
+        log(f"Модель недоступна: {info.get('error')}")
+    extras = {
+        "blaze_full": find_model_file("blaze_face_full_range*.tflite"),
+        "blaze_short": find_model_file("blaze_face_short_range*.tflite"),
+        "yunet": find_model_file("*yunet*.onnx"),
+    }
+    log(f"Запасні детектори: blaze_full={'є' if extras['blaze_full'] else 'НЕМАЄ'}, "
+        f"blaze_short={'є' if extras['blaze_short'] else 'НЕМАЄ'}, "
+        f"yunet={'є' if extras['yunet'] else 'немає (опційно)'}")
+    try:
+        import cv2
+        log("OpenCV: встановлений — YuNet активний")
+    except Exception:
+        log("OpenCV: не встановлений — YuNet пропускається (це нормально, blaze_full приймає профілі)")
+    if FAKE_MODE:
+        log("УВАГА: RS_FAKE_FACES=1 — тестовий режим без mediapipe")
+    server = ThreadingHTTPServer((HOST, PORT), Handler)
+    log(f"Local face-preview engine listening on http://{HOST}:{PORT}")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        log("Зупинено.")
+
+
+if __name__ == "__main__":
+    main()

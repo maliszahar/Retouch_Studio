@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Retouch Studio v1.0.3</title><link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <main class="launcher">
+    <header><img src="icons/panel-dark@2x.png" alt=""><div><b>Retouch Studio v1.0.3</b><small>Ретуш у великому робочому вікні</small></div></header>
+    <div class="doc-strip"><span class="status-dot"></span><span id="docName">Перевіряю документ Photoshop…</span><button id="refreshDoc" class="refresh" title="Оновити документ" aria-label="Оновити документ"><img class="ui-icon" src="icons/refresh.png" alt=""></button></div>
+    <div id="docMeta" class="doc-meta">Відкрийте фото у Photoshop.</div>
+    <button id="openWorkspace" class="primary">Відкрити ретуш</button>
+    <div id="panelStatus" class="panel-status">Оригінальне фото не буде змінено.</div>
+  </main>
+
+  <dialog id="workspace" aria-label="Робоче вікно Retouch Studio">
+    <div class="workspace">
+      <div class="titlebar"><div class="title-left"><img class="brand-mark" src="icons/panel-dark@2x.png" alt=""><b>Retouch Studio v1.0.3</b><span class="filename" id="workspaceDocName"></span></div><div class="window-controls"><button id="closeWindow" class="close" aria-label="Закрити">×</button></div></div>
+      <div class="topbar">
+        <button id="compareButton" class="tool" title="Показати або приховати шар результату ретуші: ДО — приховано, ПІСЛЯ — показано"><img class="ui-icon" src="icons/compare.png" alt="">До / Після</button>
+        <button id="maskButton" class="tool"><img class="ui-icon" src="icons/mask.png" alt="">Маска</button>
+        <button id="startEngineButton" class="tool" title="Запускає локальний рушій без пошуку .bat. Одноразова реєстрація: файл РЕЄСТРАЦІЯ_КНОПКИ_ЗАПУСКУ.bat з архіву рушія покладіть у папку рушія (поруч із START_LOCAL_ENGINE.bat) і запустіть один раз.">▶ Запустити рушій</button>
+        <span id="engineChip" class="engine-chip off" title="Стан локального рушія пошуку облич"><span class="dot"></span><span id="engineChipText">рушій не підключений</span></span>
+        <button id="findFacesButton" class="tool detect-button" disabled title="Крок 1: знайти обличчя на фото">1 · Знайти обличчя</button>
+        <button id="testDocButton" class="tool" disabled title="Створює зменшену КОПІЮ документа для безпечних проб. Не обов’язково: ретуш працює і прямо на вашому документі — результат усе одно на новому шарі.">Тестова копія</button>
+        <span id="brushChip" class="brush-chip"><span>Розмір</span><button id="brushSmaller" title="Менший ([)">−</button><span id="brushSizeText">28</span><button id="brushBigger" title="Більший (])">+</button></span>
+        <label class="mix">Змішування <input id="mixSlider" type="range" min="0" max="100" value="100"><span id="mixValue">100%</span></label>
+        <span class="spacer"></span>
+        <button id="zoomOut" class="tool square" title="Зменшити (або коліщатко миші)">−</button><span id="zoomValue" class="zoom-value">100%</span><button id="zoomIn" class="tool square" title="Збільшити (або коліщатко миші)">+</button>
+      </div>
+      <div id="stepsPill" class="steps-pill">Крок 1 · натисніть «1 · Знайти обличчя»</div>
+      <div class="body-grid">
+        <nav class="tool-rail" aria-label="Інструменти перегляду">
+          <button class="rail-tool active" id="moveTool" title="Переміщення (перетягніть фото, коли збільшено)" aria-label="Переміщення"><img class="ui-icon" src="icons/move.png" alt=""></button><button class="rail-tool" id="brushTool" title="Пензель маски прев’ю; розмір: ] і [" aria-label="Пензель маски"><img class="ui-icon" src="icons/brush.png" alt=""></button><button class="rail-tool" id="eraseTool" title="Стерти маску прев’ю; розмір: ] і [" aria-label="Стерти маску"><img class="ui-icon" src="icons/erase.png" alt=""></button><button class="rail-tool" id="showHide" title="Показати або приховати маску прев’ю" aria-label="Показати або приховати маску"><img class="ui-icon" src="icons/eye.png" alt=""></button><button class="rail-tool" id="undoButton" title="Скасувати останню дію маски" aria-label="Скасувати"><img class="ui-icon" src="icons/undo.png" alt=""></button><button class="rail-tool" id="redoButton" title="Повернути дію маски" aria-label="Повернути"><img class="ui-icon" src="icons/redo.png" alt=""></button>
+        </nav>
+        <section class="canvas-area">
+          <div class="canvas-tags"><span>Лице + шия</span><span>Оглядове прев’ю</span></div>
+          <div class="image-frame"><img id="photoImage" alt="Попередній перегляд відкритого фото"><div id="maskLayer" class="mask-layer"></div><div id="faceOverlay" class="face-overlay"></div><span id="faceChips" class="face-chips" style="display:none" title="Обличчя на фото: клік — вибрати для ретуші лише це обличчя"></span><div id="loading" class="loading"><span id="loadingText">Підвантажую прев’ю фото…</span><button id="retryPreview" class="retry-preview" type="button">Повторити</button></div></div>
+          <div id="canvasMessage" class="canvas-message">Оригінал недоторканий · тільки огляд · маска прев’ю не впливає на фото</div>
+        </section>
+        <aside class="settings">
+          <h1>Налаштування ретуші</h1>
+          <label class="preset preset-panel">Пресет<select id="presetSelect">
+            <option value="studio">Студія · стандарт</option><option value="medium">Середній план</option><option value="close">Ближній план</option><option value="far">Дальній план</option>
+            <option value="dark-studio">Темний ключ · студія</option><option value="dark-medium">Темний ключ · середній план</option><option value="dark-close">Темний ключ · ближній план</option><option value="dark-far">Темний ключ · дальній план</option>
+          </select></label>
+          <p class="intro">Попередній перегляд змінюється окремо від оригіналу</p>
+          <section class="group"><h2>Зони ретуші</h2><div class="check-grid"><label><input type="checkbox" id="faceOn" checked> Лице</label><label><input type="checkbox" id="neckOn" checked> Шия</label><label><input type="checkbox" id="handsOn" checked> Руки</label><label><input type="checkbox" id="legsOn" checked> Ноги</label></div><div class="hint">Руки/Ноги: пензлем (зліва) намалюйте шкіру — зони підуть у ретуш</div></section>
+          <details class="group" open><summary>Шкіра · дрібні дефекти</summary><label class="check-line"><input type="checkbox" checked> Прищики й плями</label><div class="slider-row"><span>Сила</span><output id="blemishOut">35%</output></div><input class="setting-slider" data-output="blemishOut" type="range" min="0" max="100" value="35"><div class="hint">Зберігати пори й природну текстуру</div></details>
+          <details class="group"><summary>Dodge &amp; Burn</summary><div class="slider-row"><span>Dodge · висвітлити</span><output id="dodgeOut">20%</output></div><input class="setting-slider" data-output="dodgeOut" type="range" min="0" max="100" value="20"><div class="slider-row"><span>Burn · затемнити</span><output id="burnOut">18%</output></div><input class="setting-slider" data-output="burnOut" type="range" min="0" max="100" value="18"></details>
+          <details class="group"><summary>Волоски на шкірі</summary><div class="slider-row"><label><input type="checkbox" checked> Обличчя</label><output id="hairFaceOut">25%</output></div><input class="setting-slider" data-output="hairFaceOut" type="range" min="0" max="100" value="25"><div class="slider-row"><label><input type="checkbox" checked> Шия</label><output id="hairNeckOut">40%</output></div><input class="setting-slider" data-output="hairNeckOut" type="range" min="0" max="100" value="40"><div class="hint">Окреме регулювання для обличчя й шиї</div></details>
+          <details class="group"><summary>Різкість · окремо від ретуші</summary><div class="slider-row"><span>Сила різкості</span><output id="sharpOut">12%</output></div><input class="setting-slider" data-output="sharpOut" type="range" min="0" max="100" value="12"><div class="hint">Застосувати різкість до:</div><div class="check-grid"><label><input type="checkbox" checked> Очі</label><label><input type="checkbox"> Губи</label><label><input type="checkbox"> Брови</label><label><input type="checkbox"> Волосся</label></div></details>
+          <details class="group"><summary>Текстура</summary><div class="slider-row"><span>Зберегти текстуру шкіри</span><output id="textureOut">90%</output></div><input class="setting-slider" data-output="textureOut" type="range" min="0" max="100" value="90"></details>
+          <div class="layer-note">☑ Оригінал не змінюється · маска прев’ю — візуальна, ретуш буде на окремих шарах</div>
+        </aside>
+      </div>
+      <div class="bottom-bar"><span id="resolutionInfo">Фото не змінено</span><span class="spacer"></span><button id="logDrawerButton" class="tool">Журнал</button><button id="cancelButton" class="tool">Скасувати</button><button id="applyButton" class="apply" disabled title="Крок 3: прибрати дрібні дефекти шкіри на НОВОМУ шарі — можна прямо на вашому документі. Оригінальні шари не змінюються.">3 · Ретуш шкіри</button></div>
+      <div id="logDrawer" class="log-drawer">
+        <div class="log-drawer-head"><span>Журнал діагностики</span><span class="spacer"></span><button id="copyLogButton" class="tool" title="Скопіювати журнал (за недоступності буфера — відкриє збереження у файл)">Скопіювати</button><button id="saveLogButton" class="tool" title="Зберегти журнал у txt-файл (нативне вікно збереження Windows)">У файл</button><button id="probeEngineButton" class="tool" title="Перевірити зв’язок з локальним рушієм по всіх адресах">Перевірити рушій</button><button id="closeLogButton" class="tool">Закрити</button></div>
+        <div id="engineStatusLine" class="engine-status">Локальний рушій: перевіряю…</div>
+        <pre id="logDrawerText" class="log-drawer-text" title="Текст можна виділити мишкою і скопіювати вручну (Ctrl+C)">Журнал порожній.</pre>
+      </div>
+      <div id="toast" class="toast" role="status" aria-live="polite"></div>
+    </div>
+  </dialog>
+  <script src="main.js"></script>
+</body>
+</html>

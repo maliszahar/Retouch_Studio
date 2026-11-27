@@ -1,0 +1,39 @@
+{
+  "manifestVersion": 5,
+  "id": "ua.agentmode.retouchstudio",
+  "name": "Retouch Studio",
+  "version": "0.2.2",
+  "main": "index.html",
+  "requiredPermissions": {
+    "localFileSystem": "request"
+  },
+  "host": {
+    "app": "PS",
+    "minVersion": "25.0.0"
+  },
+  "entrypoints": [
+    {
+      "type": "panel",
+      "id": "retouchStudioPanel",
+      "label": {
+        "default": "Retouch Studio"
+      },
+      "minimumSize": {
+        "width": 300,
+        "height": 500
+      },
+      "maximumSize": {
+        "width": 1400,
+        "height": 1800
+      },
+      "preferredDockedSize": {
+        "width": 380,
+        "height": 850
+      },
+      "preferredFloatingSize": {
+        "width": 600,
+        "height": 900
+      }
+    }
+  ]
+}

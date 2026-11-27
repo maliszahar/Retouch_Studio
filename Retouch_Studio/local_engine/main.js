@@ -1,0 +1,1467 @@
+const { app, core, imaging } = require("photoshop");
+const $ = (id) => document.getElementById(id);
+const dialog = $("workspace");
+const frameEl = document.querySelector(".image-frame");
+
+let currentDocument = null;
+let previewImage = null;          // {width, height} джерела прев’ю
+let localEngineReady = false;
+let healthCheckInFlight = null;
+let detectedFaces = [];
+let detectedDocId = null;         // у якому документі знайдено обличчя
+let selectedFaces = new Set();    // індекси вибраних рамок (порожньо = усі)
+let lastRetouchLayers = [];       // шари результату — для «До / Після»
+let compareHidden = false;
+let lastSkinRef = null;           // еталон кольору шкіри від рушія (для зон)
+let personToken = null;           // токен маски СИЛУЕТУ ЛЮДИНИ від рушія 0.10.0+ (шкіра лише всередині людини)
+let personModel = null;           // яка модель дала силует (birefnet_portrait / bria-rmbg-2.0)
+
+/* Перегляд: зум/панорама */
+let zoom = 1;
+let panX = 0;
+let panY = 0;
+let refW = null;                  // ширина першого прев'ю — база для % зуму
+let hiResBusy = false;            // йде підвантаження високої роздільності
+let hiResTimer = null;
+let lastPhotoRect = null;         // {left, top, width, height} у координатах рамки
+let dragging = null;              // {sx, sy, panX0, panY0}
+
+/* Маска прев’ю (візуальна; ретуш шарами — наступний етап) */
+let brushMode = null;             // null | "brush" | "erase"
+let brushSize = 28;
+let strokes = [];                 // {mode:"brush"|"erase", dots:[{el,x,y,d}]}
+let redoStack = [];
+let currentStroke = null;
+
+function getDocument() {
+  try { return app.activeDocument || null; } catch (_) { return null; }
+}
+
+/* ---------- Журнал діагностики ---------- */
+let diagLines = [];
+let diagT0 = 0;
+function resetDiag() {
+  diagLines = [];
+  diagT0 = (window.performance && performance.now) ? performance.now() : Date.now();
+  updateDrawerText();
+}
+function diag(msg) {
+  const now = (window.performance && performance.now) ? performance.now() : Date.now();
+  const dt = Math.round(now - diagT0);
+  diagLines.push(`+${String(dt).padStart(5, " ")} мс · ${msg}`);
+  updateDrawerText();
+}
+function updateDrawerText() {
+  try {
+    const node = $("logDrawerText");
+    node.textContent = diagLines.length ? diagLines.join("\n") : "Журнал порожній.";
+    node.scrollTop = node.scrollHeight;
+  } catch (_) {}
+}
+function openLogDrawer() { updateDrawerText(); $("logDrawer").classList.add("show"); }
+function closeLogDrawer() { $("logDrawer").classList.remove("show"); }
+function errorText(error) {
+  return error && error.message ? error.message : String(error);
+}
+async function copyDiagLog() {
+  const text = diagLines.length ? diagLines.join("\n") : "Журнал порожній.";
+  const attempts = [];
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      await navigator.clipboard.writeText(text);
+      toast("Скопійовано (navigator.clipboard.writeText). Вставте в чат — Ctrl+V.");
+      return;
+    }
+    attempts.push("navigator.clipboard.writeText відсутній");
+  } catch (error) { attempts.push(`navigator.clipboard.writeText: ${errorText(error)}`); }
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.setText === "function") {
+      await navigator.clipboard.setText(text);
+      toast("Скопійовано (navigator.clipboard). Вставте в чат — Ctrl+V.");
+      return;
+    }
+    attempts.push("navigator.clipboard.setText відсутній");
+  } catch (error) { attempts.push(`navigator.clipboard: ${errorText(error)}`); }
+  try {
+    const uxpModule = require("uxp");
+    if (uxpModule && uxpModule.clipboard && typeof uxpModule.clipboard.setText === "function") {
+      await uxpModule.clipboard.setText(text);
+      toast("Скопійовано (uxp.clipboard). Вставте в чат — Ctrl+V.");
+      return;
+    }
+    attempts.push("uxp.clipboard.setText відсутній");
+  } catch (error) { attempts.push(`uxp.clipboard: ${errorText(error)}`); }
+  try {
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "readonly");
+    area.style.position = "absolute";
+    area.style.left = "8px";
+    area.style.bottom = "8px";
+    area.style.width = "40%";
+    area.style.height = "70px";
+    document.body.appendChild(area);
+    let copied = false;
+    try {
+      if (typeof area.select === "function") {
+        area.select();
+        copied = typeof document.execCommand === "function" ? document.execCommand("copy") : false;
+      }
+    } finally { area.remove(); }
+    if (copied) { toast("Скопійовано (textarea). Вставте в чат — Ctrl+V."); return; }
+    attempts.push("textarea.select()/execCommand не спрацював");
+  } catch (error) { attempts.push(`textarea: ${errorText(error)}`); }
+  try {
+    const selection = window.getSelection();
+    const range = document.createRange();
+    range.selectNodeContents($("logDrawerText"));
+    selection.addRange(range);
+    const ok = typeof document.execCommand === "function" ? document.execCommand("copy") : false;
+    if (ok) { toast("Скопійовано через виділення. Вставте в чат — Ctrl+V."); return; }
+    attempts.push("addRange/execCommand не спрацював");
+    try { if (selection.removeAllRanges) selection.removeAllRanges(); } catch (_) {}
+  } catch (error) { attempts.push(`addRange: ${errorText(error)}`); }
+  diag("Автокопіювання не вдалося: " + attempts.join(" · "));
+  openLogDrawer();
+  toast("Буфер обміну недоступний у цьому UXP — відкриваю збереження у файл…");
+  saveLogToFile();
+}
+async function saveLogToFile() {
+  const text = diagLines.length ? diagLines.join("\n") : "Журнал порожній.";
+  try {
+    const uxpModule = require("uxp");
+    const fileSystem = uxpModule.storage.localFileSystem;
+    const file = await fileSystem.getFileForSaving("retouch-studio-log.txt", { types: ["txt"] });
+    if (!file) { toast("Збереження скасовано."); return; }
+    await file.write(text);
+    diag(`Журнал збережено у файл: ${file.name}`);
+    toast(`Журнал збережено: ${file.name}. Надішліть мені цей файл.`);
+  } catch (error) {
+    diag(`Збереження у файл не вдалося: ${errorText(error)}`);
+    toast(`Не вдалося зберегти файл: ${errorText(error)}`);
+    openLogDrawer();
+  }
+}
+
+/* ---------- Локальний рушій (пошук облич) ---------- */
+const ENGINE_URLS = ["http://localhost:8765", "http://127.0.0.1:8765", "http://[::1]:8765"];
+let engineUrl = null;
+let lastEngineState = null;
+async function tryEngineUrl(base, milliseconds) {
+  const controller = typeof AbortController === "function" ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), milliseconds) : null;
+  const started = Date.now();
+  try {
+    const options = { method: "GET" };
+    if (controller) options.signal = controller.signal;
+    const response = await fetch(`${base}/health`, options);
+    const text = await response.text();
+    let data = {};
+    try { data = JSON.parse(text); } catch (_) { data = {}; }
+    return { base, ok: response.ok && data.ok === true, status: response.status, ms: Date.now() - started, body: text.slice(0, 100) };
+  } catch (error) {
+    return { base, ok: false, ms: Date.now() - started, error: `${error && error.name ? error.name : "?"}: ${error && error.message ? error.message : String(error)}` };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+function updateEngineUi() {
+  const button = $("findFacesButton");
+  button.disabled = !localEngineReady || !currentDocument;
+  button.title = localEngineReady
+    ? `Рушій доступний через ${engineUrl}`
+    : "Кнопка завжди тут; зараз рушій не підключено. Причину дивіться в Журналі → Перевірити рушій.";
+  const apply = $("applyButton");
+  if (apply) apply.disabled = !localEngineReady || !currentDocument;
+  const testBtn = $("testDocButton");
+  if (testBtn) testBtn.disabled = !currentDocument;
+  const chip = $("engineChip");
+  if (chip) {
+    chip.classList.toggle("on", localEngineReady);
+    chip.classList.toggle("off", !localEngineReady);
+    $("engineChipText").textContent = localEngineReady ? "рушій підключений" : "рушій не підключений";
+    chip.title = localEngineReady ? `Працює через ${engineUrl}` : "Немає відповіді від сервера пошуку облич · подробиці в Журналі";
+  }
+  const status = $("engineStatusLine");
+  if (status) {
+    if (localEngineReady) {
+      status.textContent = `Локальний рушій: підключено через ${engineUrl}`;
+      status.classList.add("ok"); status.classList.remove("bad");
+    } else {
+      status.textContent = "Локальний рушій: не підключено · натисніть «Перевірити рушій» для подробиць";
+      status.classList.add("bad"); status.classList.remove("ok");
+    }
+  }
+}
+async function probeEngine(verbose) {
+  const results = [];
+  for (const base of ENGINE_URLS) {
+    const r = await tryEngineUrl(base, 3000);
+    results.push(r);
+    if (r.ok) { engineUrl = base; break; }
+  }
+  localEngineReady = results.some(r => r.ok);
+  updateEngineUi();
+  const changed = lastEngineState !== null && lastEngineState !== localEngineReady;
+  if (verbose) {
+    diag("Перевірка рушія по черзі:");
+    results.forEach(r => {
+      diag(r.ok
+        ? `  ✓ ${r.base}/health → HTTP ${r.status}, ${r.ms} мс — ЦЯ АДРЕСА ПРАЦЮЄ`
+        : `  ✗ ${r.base} → ${r.error || `HTTP ${r.status} · ${r.body || "без тіла"}`}`);
+    });
+    if (!localEngineReady) diag('Жодна адреса не відповіла. Перевірте: 1) START.bat запущений і в консолі є «listening»; 2) відкрийте http://127.0.0.1:8765/health у Chrome — має бути JSON {"ok":true}.');
+  } else if (changed) {
+    diag(localEngineReady ? `Рушій підключено через ${engineUrl}` : "Рушій втратив зв’язок · подробиці — «Перевірити рушій» у журналі");
+  }
+  lastEngineState = localEngineReady;
+  return localEngineReady;
+}
+function checkLocalEngine() { return probeEngine(false); }
+function setPanelState() {
+  const doc = getDocument();
+  currentDocument = doc;
+  $("openWorkspace").disabled = false;
+  checkLocalEngine();
+  if (!doc) {
+    $("docName").textContent = "Відкрийте фото у Photoshop";
+    $("docMeta").textContent = "Після цього натисніть «Відкрити ретуш».";
+    $("panelStatus").textContent = "Якщо фото відкрите — клацніть його й натисніть ↻.";
+  } else {
+    $("docName").textContent = doc.name || "Відкритий документ";
+    $("docMeta").textContent = `${Math.round(Number(doc.width))} × ${Math.round(Number(doc.height))} px`;
+    $("panelStatus").textContent = "Оригінал не змінюється. Налаштування відкриваються у великому вікні.";
+  }
+}
+function toast(message) {
+  const node = $("toast");
+  node.textContent = message;
+  node.classList.add("show");
+  setTimeout(() => node.classList.remove("show"), 2200);
+}
+function updateOutput(input) {
+  const id = input.getAttribute("data-output");
+  if (id) $(id).textContent = `${input.value}%`;
+}
+function usePreset(name) {
+  const presets = {
+    studio: {blemish:35,dodge:20,burn:18,hairFace:25,hairNeck:40,sharp:12,texture:90},
+    medium: {blemish:32,dodge:18,burn:18,hairFace:24,hairNeck:36,sharp:13,texture:90},
+    close: {blemish:25,dodge:15,burn:14,hairFace:20,hairNeck:32,sharp:10,texture:94},
+    far: {blemish:42,dodge:25,burn:22,hairFace:30,hairNeck:45,sharp:18,texture:84},
+    "dark-studio": {blemish:28,dodge:13,burn:24,hairFace:22,hairNeck:38,sharp:10,texture:92},
+    "dark-medium": {blemish:26,dodge:12,burn:23,hairFace:21,hairNeck:35,sharp:11,texture:92},
+    "dark-close": {blemish:20,dodge:10,burn:19,hairFace:18,hairNeck:30,sharp:9,texture:95},
+    "dark-far": {blemish:34,dodge:17,burn:29,hairFace:27,hairNeck:42,sharp:15,texture:87}
+  };
+  const values = presets[name];
+  if (!values) return;
+  const map = {
+    blemish:"blemishOut", dodge:"dodgeOut", burn:"burnOut",
+    hairFace:"hairFaceOut", hairNeck:"hairNeckOut", sharp:"sharpOut", texture:"textureOut"
+  };
+  Object.keys(map).forEach(key => {
+    const output = $(map[key]);
+    const slider = document.querySelector(`.setting-slider[data-output="${map[key]}"]`);
+    if (slider && output) { slider.value = values[key]; output.textContent = `${values[key]}%`; }
+  });
+  toast("Пресет вибрано. Наразі це лише значення інтерфейсу — ефект ще не застосовується.");
+}
+function withTimeout(promise, milliseconds, label) {
+  let timer;
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(label)), milliseconds); })
+  ]).finally(() => clearTimeout(timer));
+}
+function smartWaitImage(img, src, milliseconds, label) {
+  const pollStep = 400;
+  return withTimeout(new Promise((resolve, reject) => {
+    let settled = false;
+    let pollTimer = null;
+    let lastHeartbeat = 0;
+    const done = (err) => {
+      if (settled) return;
+      settled = true;
+      clearInterval(pollTimer);
+      img.removeEventListener("load", onLoad);
+      img.removeEventListener("error", onError);
+      if (err) reject(err); else resolve();
+    };
+    const onLoad = () => { diag(`${label}: подія load`); done(null); };
+    const onError = () => done(new Error(`${label}: подія error — цей формат UXP відмовився декодувати.`));
+    img.addEventListener("load", onLoad);
+    img.addEventListener("error", onError);
+    diag(`${label}: елемент видимий, призначаю src (${Math.round(src.length / 1024)} КБ)…`);
+    img.src = src;
+    const started = Date.now();
+    pollTimer = setInterval(() => {
+      let nw = 0, nh = 0;
+      try { nw = img.naturalWidth || 0; nh = img.naturalHeight || 0; } catch (_) {}
+      const elapsed = Date.now() - started;
+      if (nw > 0 && nh > 0) { diag(`${label}: naturalWidth ${nw}×${nh} через ${elapsed} мс`); done(null); }
+      else if (elapsed >= milliseconds) { done(new Error(`${label}: ${Math.round(milliseconds / 1000)} с — ані load/error, naturalWidth лишається 0.`)); }
+      else if (elapsed - lastHeartbeat >= 3000) { lastHeartbeat = elapsed; diag(`${label}: чекаю декодування… ${Math.round(elapsed / 1000)} с`); }
+    }, pollStep);
+  }), milliseconds + 2000, `${label}: перевищено загальний таймаут.`);
+}
+function makeBmpBlob(pixels, width, height, components) {
+  if (!width || !height || (components !== 3 && components !== 4)) {
+    throw new Error(`Непідтримувані дані прев’ю: ${width}×${height}, каналів: ${components}.`);
+  }
+  const rowBytes = width * 3;
+  const stride = (rowBytes + 3) & ~3;
+  const size = 54 + stride * height;
+  const buffer = new ArrayBuffer(size);
+  const view = new DataView(buffer);
+  const out = new Uint8Array(buffer);
+  view.setUint16(0, 0x4D42, true);
+  view.setUint32(2, size, true);
+  view.setUint32(10, 54, true);
+  view.setUint32(14, 40, true);
+  view.setInt32(18, width, true);
+  view.setInt32(22, height, true);
+  view.setUint16(26, 1, true);
+  view.setUint16(28, 24, true);
+  view.setUint32(34, stride * height, true);
+  view.setInt32(38, 2835, true);
+  view.setInt32(42, 2835, true);
+  for (let y = 0; y < height; y++) {
+    const srcY = height - 1 - y;
+    for (let x = 0; x < width; x++) {
+      const src = (srcY * width + x) * components;
+      const dst = 54 + y * stride + x * 3;
+      const alpha = components === 4 ? pixels[src + 3] / 255 : 1;
+      out[dst] = Math.round(pixels[src + 2] * alpha + 255 * (1 - alpha));
+      out[dst + 1] = Math.round(pixels[src + 1] * alpha + 255 * (1 - alpha));
+      out[dst + 2] = Math.round(pixels[src] * alpha + 255 * (1 - alpha));
+    }
+  }
+  return new Blob([buffer], { type: "image/bmp" });
+}
+
+/* ---------- Геометрія показу фото (єдина для фото, рамок і маски) ---------- */
+function frameSize() {
+  let w = 0, h = 0;
+  try { w = frameEl.clientWidth; h = frameEl.clientHeight; } catch (_) {}
+  if (!w || !h) {
+    try { const r = frameEl.getBoundingClientRect(); w = r.width; h = r.height; } catch (_) {}
+  }
+  return { w, h };
+}
+/* Рахуємо «вписаний» прямокутник фото самі (UXP не браузер: покладатися на
+   flex-центрування img не можна — саме через це рамки були великі й зміщені). */
+function layoutPhoto() {
+  const img = $("photoImage");
+  const overlay = $("faceOverlay");
+  const mask = $("maskLayer");
+  if (!img || !previewImage) return null;
+  const { w: fw, h: fh } = frameSize();
+  if (!fw || !fh) return null;
+  const bw = previewImage.width, bh = previewImage.height;
+  const resFactor = refW ? bw / refW : 1;   // HI-RES не змінює візуальний масштаб
+  const baseScale = Math.min(fw / bw, fh / bh) * resFactor;
+  const scale = baseScale * zoom;
+  const dispW = bw * scale, dispH = bh * scale;
+  let L = (fw - dispW) / 2 + panX;
+  let T = (fh - dispH) / 2 + panY;
+  if (dispW <= fw) L = (fw - dispW) / 2; else L = Math.min(0, Math.max(fw - dispW, L));
+  if (dispH <= fh) T = (fh - dispH) / 2; else T = Math.min(0, Math.max(fh - dispH, T));
+  panX = L - (fw - dispW) / 2;
+  panY = T - (fh - dispH) / 2;
+  const sp = (v) => `${Math.round(v)}px`;
+  [img, overlay, mask].forEach(el => {
+    el.style.left = sp(L); el.style.top = sp(T);
+    el.style.width = sp(dispW); el.style.height = sp(dispH);
+  });
+  lastPhotoRect = { left: L, top: T, width: dispW, height: dispH };
+  return lastPhotoRect;
+}
+function setZoom(newZoom, anchor) {
+  const { w: fw, h: fh } = frameSize();
+  newZoom = Math.min(8, Math.max(0.2, newZoom));
+  if (!lastPhotoRect || !fw || !fh || !previewImage) { zoom = newZoom; $("zoomValue").textContent = `${Math.round(zoom * 100)}%`; return; }
+  const bw = previewImage.width, bh = previewImage.height;
+  const resFactor = refW ? bw / refW : 1;
+  const baseScale = Math.min(fw / bw, fh / bh) * resFactor;
+  const oldScale = baseScale * zoom;
+  const cx = anchor ? anchor.x : fw / 2;
+  const cy = anchor ? anchor.y : fh / 2;
+  const pX = (cx - lastPhotoRect.left) / oldScale;
+  const pY = (cy - lastPhotoRect.top) / oldScale;
+  zoom = newZoom;
+  layoutPhoto();
+  if (anchor && lastPhotoRect) {
+    const newScale = baseScale * zoom;
+    const dispW = bw * newScale, dispH = bh * newScale;
+    panX = (cx - pX * newScale) - (fw - dispW) / 2;
+    panY = (cy - pY * newScale) - (fh - dispH) / 2;
+    layoutPhoto();
+  }
+  $("zoomValue").textContent = `${Math.round(zoom * 100)}%`;
+  scheduleHiRes();
+}
+/* ---------- HI-RES зум: шкіра і волосся лишаються різкими ---------- */
+function scheduleHiRes() {
+  if (hiResTimer) { clearTimeout(hiResTimer); hiResTimer = null; }
+  if (!previewImage || zoom < 1.25) return;
+  hiResTimer = setTimeout(() => { hiResTimer = null; upgradePreviewResolution(); }, 450);
+}
+async function upgradePreviewResolution() {
+  if (hiResBusy || !previewImage) return;
+  const doc = getDocument();
+  if (!doc) return;
+  const desired = Math.round(2000 * Math.min(zoom, 2.0));
+  let docWidth = 0;
+  try { docWidth = Math.round(Number(doc.width) || 0); } catch (_) {}
+  const cap = docWidth > 0 ? Math.min(4000, docWidth) : 4000;
+  const targetW = Math.min(desired, cap);
+  if (targetW <= previewImage.width + 40) return;
+  hiResBusy = true;
+  let image = null;
+  try {
+    diag(`HI-RES: запитую ${targetW} px (показ зараз ${previewImage.width} px)…`);
+    const result = await withTimeout(imaging.getPixels({
+      documentID: doc.id, targetSize: { width: targetW },
+      colorSpace: "RGB", componentSize: 8, applyAlpha: true
+    }), 30000, "Photoshop не відповів на HI-RES запит за 30 с.");
+    image = result.imageData;
+    const jpeg = await withTimeout(imaging.encodeImageData({ imageData: image, base64: true }),
+      20000, "encodeImageData (HI-RES) не відповів за 20 с.");
+    const newW = image.width, newH = image.height;
+    if (newW <= previewImage.width) {
+      diag(`HI-RES: більше ніж ${previewImage.width} px не дало (отримано ${newW}) — лишаємо поточне.`);
+    } else {
+      previewImage = { width: newW, height: newH };
+      await smartWaitImage($("photoImage"), `data:image/jpeg;base64,${jpeg}`, 15000, "HI-RES JPEG");
+      layoutPhoto();
+      $("resolutionInfo").textContent = `Прев'ю ${newW} × ${newH} px · висока роздільність · оригінал не змінено`;
+      diag(`HI-RES: показ ${newW}×${newH} — шкіра/волосся різкі.`);
+    }
+  } catch (error) {
+    diag(`HI-RES не вдалося (${errorText(error)}) — продовжуємо у ${previewImage.width} px.`);
+  } finally {
+    if (image) { try { image.dispose(); } catch (_) {} }
+    hiResBusy = false;
+  }
+}
+function localPoint(event) {
+  try {
+    const rect = frameEl.getBoundingClientRect();
+    if (typeof event.clientX !== "number") return null;
+    return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+  } catch (_) { return null; }
+}
+function photoFraction(point) {
+  if (!point || !lastPhotoRect) return null;
+  const fx = (point.x - lastPhotoRect.left) / lastPhotoRect.width;
+  const fy = (point.y - lastPhotoRect.top) / lastPhotoRect.height;
+  if (fx < -0.02 || fx > 1.02 || fy < -0.02 || fy > 1.02) return null;
+  return { x: Math.min(1, Math.max(0, fx)), y: Math.min(1, Math.max(0, fy)) };
+}
+
+/* ---------- Маска прев’ю: пензель і стерка ---------- */
+function maskLayerEl() { return $("maskLayer"); }
+function setBrushMode(mode) {
+  brushMode = (brushMode === mode) ? null : mode;
+  $("brushTool").classList.toggle("active", brushMode === "brush");
+  $("eraseTool").classList.toggle("active", brushMode === "erase");
+  $("moveTool").classList.toggle("active", brushMode === null);
+  $("brushChip").classList.toggle("show", brushMode !== null);
+  $("maskLayer").style.pointerEvents = "none";
+  if (brushMode === "brush") $("canvasMessage").textContent = "Пензель ЗОН: намалюйте шкіру рук/ніг — ці зони підуть у «3 · Ретуш шкіри» · розмір ] і [";
+  else if (brushMode === "erase") $("canvasMessage").textContent = "Стирання зони: проведіть по намальованому · розмір — ] і [";
+  else $("canvasMessage").textContent = "Оригінал недоторканий · тільки огляд · намальовані зони впливають лише на ретуш";
+}
+function changeBrushSize(factor) {
+  brushSize = Math.min(200, Math.max(4, Math.round(brushSize * factor)));
+  $("brushSizeText").textContent = String(brushSize);
+}
+function addDot(fraction, diameter, stroke) {
+  const el = document.createElement("div");
+  el.className = "mask-dot";
+  el.style.left = `${fraction.x * 100}%`;
+  el.style.top = `${fraction.y * 100}%`;
+  el.style.width = `${diameter}px`;
+  el.style.height = `${diameter}px`;
+  el.style.marginLeft = `${-diameter / 2}px`;
+  el.style.marginTop = `${-diameter / 2}px`;
+  maskLayerEl().appendChild(el);
+  stroke.dots.push({ el, x: fraction.x, y: fraction.y, d: diameter });
+}
+function allDots() {
+  const list = [];
+  strokes.forEach(s => s.dots.forEach(d => list.push(d)));
+  return list;
+}
+function eraseAt(point) {
+  const removed = currentStroke ? currentStroke.dots : [];
+  const radius = brushSize / 2;
+  const cx = point.x, cy = point.y;
+  const dots = allDots();
+  let removedCount = 0;
+  for (const dot of dots) {
+    const dx = dot.x * lastPhotoRect.width + lastPhotoRect.left - cx;
+    const dy = dot.y * lastPhotoRect.height + lastPhotoRect.top - cy;
+    if (Math.sqrt(dx * dx + dy * dy) < Math.max(radius, dot.d / 2)) {
+      dot.el.remove();
+      strokes.forEach(s => {
+        const i = s.dots.indexOf(dot);
+        if (i >= 0) { s.dots.splice(i, 1); removed.push(dot); removedCount++; }
+        if (!s.dots.length) { const j = strokes.indexOf(s); if (j >= 0) strokes.splice(j, 1); }
+      });
+    }
+  }
+  return removedCount;
+}
+function undoStroke(stroke) {
+  if (stroke.mode === "brush") stroke.dots.forEach(d => d.el.remove());
+  else stroke.dots.forEach(d => maskLayerEl().appendChild(d.el));
+}
+function redoStroke(stroke) {
+  if (stroke.mode === "brush") stroke.dots.forEach(d => maskLayerEl().appendChild(d.el));
+  else stroke.dots.forEach(d => d.el.remove());
+}
+
+/* ---------- Перша поява прев’ю ---------- */
+async function drawDocumentPreview(doc) {
+  const loading = $("loading");
+  const loadingText = $("loadingText");
+  const retry = $("retryPreview");
+  const photo = $("photoImage");
+  retry.style.display = "none";
+  loading.style.display = "block";
+  photo.style.display = "none";
+  $("faceOverlay").style.display = "none";
+  $("maskLayer").style.display = "none";
+  resetDiag();
+  let image = null;
+  let objectUrl = null;
+  try {
+    diag(`Photoshop ${app.version || "версія невідома"} · документ «${doc.name || "без назви"}»`);
+    diag("1.0.3: шар за РІЗНИЦЕЮ списку шарів (новий = ID, якого не було до створення; працює навіть без ID у відповіді Photoshop), чистка порожніх шарів, силует людини з рушія 0.10.0, putPixels без стирання, рамка обличчя гасне за 5 с, квадрати вибору поверх фото.");
+    loadingText.textContent = "Читаю прев’ю з Photoshop…";
+    const result = await withTimeout(imaging.getPixels({
+      documentID: doc.id,
+      targetSize: { width: 2000 },
+      colorSpace: "RGB",
+      componentSize: 8,
+      applyAlpha: true
+    }), 25000, "Photoshop не відповів на запит прев’ю за 25 секунд.");
+    image = result.imageData;
+    previewImage = { width: image.width, height: image.height };
+    refW = image.width;
+    zoom = 1; panX = 0; panY = 0;
+    $("zoomValue").textContent = "100%";
+    diag(`getPixels OK: ${image.width}×${image.height}, каналів ${image.components}`);
+    loadingText.textContent = "Кодую JPEG в самому Photoshop (офіційний шлях)…";
+    const jpegBase64 = await withTimeout(
+      imaging.encodeImageData({ imageData: image, base64: true }),
+      20000,
+      "encodeImageData не відповів за 20 секунд."
+    );
+    diag(`encodeImageData OK: ${jpegBase64.length} символів base64 → data:image/jpeg`);
+    loadingText.textContent = "Показую прев’ю…";
+    photo.style.display = "block";
+    layoutPhoto();
+    try {
+      await smartWaitImage(photo, `data:image/jpeg;base64,${jpegBase64}`, 12000, "A·JPEG dataURI");
+      diag("Шлях A успішний (офіційний).");
+    } catch (errorA) {
+      const msgA = errorText(errorA);
+      diag(`Шлях A не спрацював: ${msgA}`);
+      diag("Пробую запасний шлях B: власний BMP → Blob → objectURL…");
+      loadingText.textContent = "Пробую запасний BMP-шлях…";
+      const pixelData = await withTimeout(image.getData({ chunky: true }), 15000, "Photoshop не передав дані прев’ю за 15 секунд.");
+      diag(`getData OK: ${pixelData.length} байт`);
+      const blob = makeBmpBlob(pixelData, image.width, image.height, image.components);
+      diag(`BMP готовий: ${blob.size} байт`);
+      objectUrl = URL.createObjectURL(blob);
+      await smartWaitImage(photo, objectUrl, 8000, "B·BMP objectURL");
+      diag("Шлях B успішний (запасний).");
+    }
+    layoutPhoto();
+    $("resolutionInfo").textContent = `Оглядове прев’ю ${image.width} × ${image.height} px · оригінал не змінено`;
+    loading.style.display = "none";
+    diag("Готово · прев’ю показано.");
+  } finally {
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
+    if (image) image.dispose();
+  }
+}
+async function runPreviewWithLog(doc) {
+  const loading = $("loading");
+  const loadingText = $("loadingText");
+  const retry = $("retryPreview");
+  try {
+    await drawDocumentPreview(doc);
+  } catch (error) {
+    const message = errorText(error);
+    diag(`ФІНАЛЬНА ПОМИЛКА: ${message}`);
+    loadingText.textContent = `Прев’ю не завантажилося: ${message}`;
+    retry.style.display = "inline-flex";
+    $("resolutionInfo").textContent = "Оригінал не змінено · прев’ю потребує повтору";
+    console.error("Retouch Studio preview error", error);
+    openLogDrawer();
+    toast("Журнал відкрито внизу — натисніть «У файл» і надішліть мені.");
+  }
+}
+
+/* ---------- Пошук облич ---------- */
+function clearOverlay(overlay) {
+  /* UXP: replaceChildren може мовчки не спрацювати — чистимо трьома способами,
+     інакше старі рамки лишаються і дублюються («Обличчя 2» двічі). */
+  try { overlay.replaceChildren(); } catch (_) {}
+  try { while (overlay.firstChild) overlay.removeChild(overlay.firstChild); } catch (_) {}
+  try { overlay.innerHTML = ""; } catch (_) {}
+}
+function renderFaceChips() {
+  const wrap = $("faceChips");
+  if (!wrap) return;
+  wrap.replaceChildren();
+  const faces = detectedFaces || [];
+  if (!faces.length) { wrap.style.display = "none"; return; }
+  wrap.style.display = "inline-flex";
+  faces.forEach((_, index) => {
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.className = "face-chip" + (selectedFaces.has(index) ? " selected" : "");
+    chip.textContent = selectedFaces.has(index) ? "\u2713" : String(index + 1);
+    chip.title = `Обличчя ${index + 1}: клік — ретушувати лише його (повторний клік — зняти вибір)`;
+    chip.addEventListener("click", () => toggleFaceSelect(index));
+    wrap.appendChild(chip);
+  });
+}
+function toggleFaceSelect(index) {
+  if (selectedFaces.has(index)) selectedFaces.delete(index);
+  else selectedFaces.add(index);
+  diag(`ВИБІР: клік по обличчю ${index + 1} · тепер вибрано: ${selectedFaces.size ? [...selectedFaces].sort((a, b) => a - b).join(", ") : "усі"}`);
+  const overlay = $("faceOverlay");
+  if (overlay) overlay.style.display = "block";
+  document.querySelectorAll("#faceOverlay .face-box").forEach((box, i) => {
+    box.classList.toggle("selected", selectedFaces.has(i));
+  });
+  overlay.classList.toggle("has-selection", selectedFaces.size > 0);
+  renderFaceChips();
+  updateStepsPill();
+  armOverlayFade();
+  const sel = selectedFaces.size;  toast(sel === 0
+    ? `Вибрано: усі обличчя (${(detectedFaces || []).length})`
+    : `Вибрано обличчя: ${[...selectedFaces].sort((a, b) => a - b).join(", ")}`);
+}
+function updateStepsPill() {
+  const pill = $("stepsPill");
+  if (!pill) return;
+  const faces = detectedFaces || [];
+  if (!faces.length) {
+    pill.textContent = "Крок 1 · натисніть «1 · Знайти обличчя» у верхній панелі";
+    return;
+  }
+  const sel = selectedFaces.size;
+  const selText = sel === 0
+    ? `вибрано: усі (${faces.length}) · клікніть квадратик, щоб ретушувати лише це обличчя`
+    : `вибрано: ${sel} з ${faces.length} (галочка на квадратику)`;
+  pill.textContent = `Крок 2 · ${selText} · опційно: пензлем виділіть шкіру рук/ніг → потім «3 · Ретуш шкіри»`;
+}
+let overlayFadeTimer = null;
+/* 1.0.3: зелена рамка обличчя через 5 с гасне (0.28 прозорості), щоб не
+   заважала дивитись на фото; вибране обличчя лишається помітним. Оживає
+   при русі миші над фото, кліку по рамці чи квадратику вибору. */
+function armOverlayFade() {
+  const overlay = $("faceOverlay");
+  if (!overlay) return;
+  overlay.classList.remove("faded");
+  if (overlayFadeTimer) { clearTimeout(overlayFadeTimer); overlayFadeTimer = null; }
+  if (!(detectedFaces || []).length) return;
+  overlayFadeTimer = setTimeout(() => { try { overlay.classList.add("faded"); } catch (_) {} }, 5000);
+}
+function drawFaceOverlay(faces) {
+  const overlay = $("faceOverlay");
+  clearOverlay(overlay);
+  layoutPhoto();
+  faces.forEach((face, index) => {
+    const box = document.createElement("div");
+    box.className = "face-box" + (selectedFaces.has(index) ? " selected" : "");
+    box.style.left = `${face.x * 100}%`;
+    box.style.top = `${face.y * 100}%`;
+    box.style.width = `${face.w * 100}%`;
+    box.style.height = `${face.h * 100}%`;
+    box.textContent = `Обличчя ${index + 1}`;
+    box.title = "Клікніть, щоб ретушувати лише це обличчя (повторний клік — зняти вибір)";
+    box.addEventListener("pointerdown", (e) => { if (e.stopPropagation) e.stopPropagation(); });
+    box.addEventListener("click", () => {
+      if (selectedFaces.has(index)) { selectedFaces.delete(index); box.classList.remove("selected"); }
+      else { selectedFaces.add(index); box.classList.add("selected"); }
+      updateStepsPill();
+      armOverlayFade();
+    });
+    overlay.appendChild(box);
+  });
+  overlay.classList.toggle("has-selection", selectedFaces.size > 0);
+  overlay.style.display = "block";
+  renderFaceChips();
+  updateStepsPill();
+  armOverlayFade();
+}
+/* Рух миші над фото оживляє згаслу рамку. */
+(function () {
+  try {
+    const frame = $("maskLayer") && $("maskLayer").parentElement;
+    const overlay = $("faceOverlay");
+    if (frame && overlay) frame.addEventListener("pointermove", () => {
+      if (overlay.classList.contains("faded")) armOverlayFade();
+    });
+  } catch (_) {}
+})();
+function bytesToBase64(bytes) {
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let start = 0; start < bytes.length; start += chunkSize) {
+    const end = Math.min(start + chunkSize, bytes.length);
+    for (let i = start; i < end; i++) binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary);
+}
+async function findFaces() {
+  const doc = getDocument();
+  if (!doc) { toast("Спершу відкрийте фото у Photoshop."); return; }
+  if (!localEngineReady) {
+    openLogDrawer();
+    probeEngine(true);
+    toast("Рушій не підключено. Журнал відкрито — там подробиці кожної спроби.");
+    return;
+  }
+  const button = $("findFacesButton");
+  button.disabled = true;
+  button.textContent = "Шукаю обличчя…";
+  diag(`Пошук облич: старт · рушій ${engineUrl}`);
+  $("canvasMessage").textContent = "Локальний пошук облич · аналіз оглядового прев’ю";
+  let image = null;
+  try {
+    const result = await imaging.getPixels({
+      documentID: doc.id,
+      targetSize: { width: 1600 },
+      colorSpace: "RGB",
+      componentSize: 8,
+      applyAlpha: true
+    });
+    image = result.imageData;
+    const width = image.width, height = image.height;
+    diag(`Пошук: getPixels OK ${width}×${height}`);
+    const pixels = await image.getData({ chunky: true });
+    diag(`Пошук: getData OK ${pixels.length} байт`);
+    const payload = bytesToBase64(pixels);
+    diag(`Пошук: base64 готовий, ${payload.length} символів`);
+    const body = JSON.stringify({ width, height, pixels: payload });
+    const urls = [engineUrl].concat(ENGINE_URLS.filter(u => u !== engineUrl));
+    let lastError = null, data = null, usedUrl = null;
+    for (const base of urls) {
+      const t3 = Date.now();
+      try {
+        diag(`Пошук: POST ${base}/detect (${Math.round(body.length / 1024)} КБ, таймаут 90 с)…`);
+        const controller = typeof AbortController === "function" ? new AbortController() : null;
+        const timer = controller ? setTimeout(() => controller.abort(), 90000) : null;
+        let response;
+        try {
+          response = await fetch(`${base}/detect`, {
+            method: "POST",
+            headers: { "Content-Type": "text/plain" },
+            body,
+            signal: controller ? controller.signal : undefined
+          });
+        } finally { if (timer) clearTimeout(timer); }
+        const text = await response.text();
+        diag(`Пошук: відповідь HTTP ${response.status} за ${Date.now() - t3} мс · ${text.slice(0, 160)}`);
+        let parsed = {};
+        try { parsed = JSON.parse(text); } catch (_) { parsed = {}; }
+        if (!response.ok || !parsed.ok) throw new Error(parsed.error || `HTTP ${response.status}`);
+        data = parsed; usedUrl = base;
+        break;
+      } catch (error) {
+        lastError = error;
+        diag(`Пошук: ${base} не спрацював → ${errorText(error)}`);
+      }
+    }
+    if (!data) throw new Error(lastError ? errorText(lastError) : "усі адреси рушія недоступні");
+    diag(`Пошук: успіх через ${usedUrl} · детектор: ${data.detector || "?"} · облич: ${(data.faces || []).length}`);
+    detectedFaces = data.faces || [];
+    detectedDocId = doc.id;
+    lastSkinRef = null;
+    personToken = data.person_token || null;
+    personModel = data.person_model || null;
+    if (personToken) diag(`Силует людини готовий (${personModel || "модель"}) — шкіра шукатиметься ЛИШЕ всередині силуету (стільчики/тіні/фон відсічені).`);
+    else diag("Силует людини: рушій не повернув маску (потрібен рушій 0.10.0 + birefnet_portrait.onnx у D:\\model AI fotoshop) — ретуш без силуету.");
+    if (data.engine_version && !/^0\.(1[0-9]|[2-9][0-9])/.test(String(data.engine_version))) {
+      diag(`УВАГА: рушій v${data.engine_version} — оновіть до 0.10.0 (ЯК_ОНОВИТИ.txt): там силует людини і останні виправлення.`);
+    }
+    selectedFaces = new Set();
+    lastRetouchLayers = [];
+    compareHidden = false;
+    drawFaceOverlay(detectedFaces);
+    $("canvasMessage").textContent = detectedFaces.length
+      ? `Знайдено облич: ${detectedFaces.length} · детектор: ${data.detector || "?"} · фото не змінено`
+      : "Облич не знайдено на оглядовому прев’ю · фото не змінено";
+  } catch (error) {
+    diag(`ПОШУК НЕ ВИКОНАНО: ${errorText(error)}`);
+    $("canvasMessage").textContent = `Пошук не виконано: ${errorText(error)}`;
+    toast("Помилка пошуку облич — подробиці у Журналі.");
+    openLogDrawer();
+    console.error("Local face detection error", error);
+  } finally {
+    if (image) image.dispose();
+    button.disabled = !localEngineReady || !getDocument();
+    button.textContent = "Знайти обличчя";
+  }
+}
+
+/* Надійне створення шару з ДОВЕДЕНОЮ новизною (закон після інциденту 1.0.0).
+   У версії Photoshop користувача batchPlay «make» НЕ повертає ID (лог 1.0.1),
+   а doc.createLayer() повертає null — тому вирішує РІЗНИЦЯ списку шарів:
+   новим вважається ТІЛЬКИ шар, чого ID немає у списку до створення. Це той
+   самий критерій «доведеної новизни ID», тільки не залежний від відповіді
+   Photoshop. Якщо довести новизну не вдалося — жодних пікселів, а порожні
+   шари цієї спроби прибираємо, щоб не накопичувались прозорі шари. */
+async function createPixelLayer(doc, name) {
+  const bp = require("photoshop").action.batchPlay;
+  const freshLayers = () => { try { return (doc.layers || []).slice(); } catch (_) { return []; } };
+  const before = freshLayers();
+  const beforeIds = new Set(before.map(l => l.id));
+  diag(`createPixelLayer: шарів до створення: ${beforeIds.size}`);
+  let results = null;
+  try {
+    results = await bp([{
+      _obj: "make",
+      _target: [{ _ref: "layer" }],
+      layer: { _obj: "layer", name }
+    }], {});
+    if (results && results[0]) {
+      try { diag(`createPixelLayer: відповідь Photoshop: ${JSON.stringify(results).slice(0, 220)}`); } catch (_) {}
+    }
+  } catch (error) {
+    diag(`createPixelLayer: batchPlay помилка: ${errorText(error)}`);
+  }
+  /* 1) ID з відповіді: стандартні поля + глибокий пошук будь-якого поля *ID*
+        (у частині версій відповідь містить layerID, у частині — нічого). */
+  const r0 = results && results[0];
+  let claimedId = null;
+  if (r0) {
+    claimedId = r0.ID || r0.id || r0.layerID || (r0.layer && (r0.layer.ID || r0.layer.id || r0.layer.layerID)) || null;
+    if (claimedId == null) {
+      try {
+        const m = /"(?:ID|layerID)"\s*:\s*(\d+)/.exec(JSON.stringify(results));
+        if (m) claimedId = parseInt(m[1], 10);
+      } catch (_) {}
+    }
+    diag(`createPixelLayer: Photoshop повернув ID: ${claimedId}`);
+  }
+  /* 2) Різниця списків шарів: нові = ті, чого не було до створення. */
+  const after = freshLayers();
+  const afterById = new Map(after.map(l => [l.id, l]));
+  let layer = null;
+  const newLayers = after.filter(l => l.id != null && !beforeIds.has(l.id));
+  if (newLayers.length === 1) {
+    layer = newLayers[0];
+  } else if (newLayers.length > 1) {
+    const claimed = claimedId != null ? newLayers.find(l => l.id === claimedId) : null;
+    layer = claimed || newLayers.reduce((a, b) => ((b.itemIndex || 0) > (a.itemIndex || 0) ? b : a));
+    diag(`createPixelLayer: нових шарів ${newLayers.length} — беру верхній id=${layer.id}`);
+  }
+  /* 3) Доведення новизни: шар існує зараз і його НЕ БУЛО до створення. */
+  if (layer && !(layer.id != null && !beforeIds.has(layer.id) && afterById.has(layer.id))) {
+    diag(`createPixelLayer: шар id=${layer && layer.id} не пройшов перевірку новизни — відхилено`);
+    layer = null;
+  }
+  /* 4) Якщо batchPlay нічого не створив — запасний шлях doc.createLayer()
+        з тією ж перевіркою різниці (шар, якого не було ані до make, ані після). */
+  if (!layer) {
+    diag("createPixelLayer: пробую запасний шлях doc.createLayer() з перевіркою новизни…");
+    try {
+      const cand = await doc.createLayer();
+      const again = freshLayers();
+      const againIds = new Set(again.map(l => l.id));
+      const candId = cand && cand.id != null ? cand.id : null;
+      const found = (candId != null && againIds.has(candId) && !beforeIds.has(candId))
+        ? again.find(l => l.id === candId)
+        : again.find(l => l.id != null && !beforeIds.has(l.id) && !afterById.has(l.id));
+      if (found) layer = found;
+      else diag(`createPixelLayer: запасний шлях не дав доведено нового шару (cand.id=${candId == null ? "null" : candId})`);
+    } catch (error) {
+      diag(`createPixelLayer: doc.createLayer() помилка: ${errorText(error)}`);
+    }
+  }
+  /* 5) Невдача: прибираємо шари-сироти цієї спроби (вони порожні й прозорі). */
+  if (!layer || layer.id == null) {
+    try {
+      const orphans = freshLayers().filter(l => l.id != null && !beforeIds.has(l.id));
+      for (const orph of orphans) {
+        try {
+          await bp([{ _obj: "delete", _target: [{ _ref: "layer", _id: orph.id }] }], {});
+          diag(`createPixelLayer: порожній шар id=${orph.id} видалено (чистка після невдачі)`);
+        } catch (_) {}
+      }
+    } catch (_) {}
+    throw new Error("Не вдалося створити й ПІДТВЕРДИТИ новий шар. Пікселі НЕ записувались — ваші шари в безпеці. Спробуйте ще раз або надішліть журнал.");
+  }
+  diag(`createPixelLayer: новий шар ПІДТВЕРДЖЕНИЙ id=${layer.id} (не існував до створення)`);
+  return layer;
+}
+
+/* ---------- Тестова копія документа (duplicate за ID; активність не важлива) ---------- */
+async function createTestDocument() {
+  const orig = getDocument();
+  if (!orig) { toast("Спершу відкрийте фото у Photoshop."); return; }
+  diag("ТЕСТ-КОПІЯ: duplicate документа + зменшення до 1800 px…");
+  const button = $("testDocButton");
+  button.disabled = true;
+  try {
+    let newId = null;
+    await withTimeout(core.executeAsModal(async () => {
+      const bp = require("photoshop").action.batchPlay;
+      const results = await bp([{ _obj: "duplicate", _target: [{ _ref: "document", _enum: "ordinal", _value: "targetEnum" }] }], {});
+      const r0 = results && results[0];
+      newId = r0 ? (r0.documentID || (r0.document && (r0.document._id || r0.document.documentID))) : null;
+      if (!newId) {
+        const cand = getDocument();
+        if (cand && cand.id !== orig.id) newId = cand.id;
+      }
+      if (!newId) throw new Error("Photoshop не повернув ID копії документа (див. журнал).");
+      const srcW = Math.round(Number(orig.width) || 0);
+      const srcH = Math.round(Number(orig.height) || 1);
+      const iw = Math.min(1800, Math.max(64, srcW));
+      const ih = Math.max(1, Math.round(iw * srcH / Math.max(1, srcW)));
+      const targetRef = [{ _ref: "document", _id: newId }];
+      await bp([{ _obj: "select", _target: targetRef }], {});
+      if (iw !== srcW) {
+        /* imageSize ЗАВИЖДО з _target на копію — оригінал гарантовано не змінюється */
+        await bp([{
+          _obj: "imageSize", _target: targetRef,
+          width: { _unit: "pixelsUnit", _value: iw },
+          height: { _unit: "pixelsUnit", _value: ih }
+        }], {});
+      }
+    }), 60000, "Photoshop не створив копію за 60 с.");
+    let newDoc = null;
+    try { newDoc = (app.documents || []).find(d => d.id === newId) || null; } catch (_) {}
+    if (!newDoc) { const cand = getDocument(); if (cand && cand.id === newId) newDoc = cand; }
+    if (!newDoc) throw new Error(`Копію створено (id=${newId}), але не знайшов її у списку документів.`);
+    const finalW = Math.round(Number(newDoc.width) || 0);
+    const finalH = Math.round(Number(newDoc.height) || 0);
+    diag(`ТЕСТ-КОПІЯ: готово — «${newDoc.name}» ${finalW}×${finalH} (id=${newId}). Оригінал «${orig.name}» недоторканий.`);
+    toast(`Тестова копія готова: «${newDoc.name}» ${finalW}×${finalH}. Тепер «Знайти обличчя» → «Ретуш шкіри».`);
+    $("canvasMessage").textContent = "Тестова копія готова · «Знайти обличчя» → «Ретуш шкіри»";
+    detectedFaces = []; detectedDocId = null; selectedFaces = new Set();
+    personToken = null; personModel = null; lastSkinRef = null;
+    lastRetouchLayers = []; compareHidden = false;
+    const overlay = $("faceOverlay");
+    if (overlay) { clearOverlay(overlay); overlay.style.display = "none"; }
+    renderFaceChips();
+    updateStepsPill();
+    runPreviewWithLog(newDoc);
+  } catch (error) {
+    diag(`ТЕСТ-КОПІЯ ПОМИЛКА: ${errorText(error)}`);
+    toast(`Не вдалося створити тестову копію: ${errorText(error)}`);
+    openLogDrawer();
+  } finally {
+    button.disabled = false;
+  }
+}
+
+/* POST /retouch-skin з повторними спробами: UXP fetch іноді влучає у
+   закрите з'єднання («Network request failed») — тоді пробуємо ще раз
+   і решту адрес рушія. */
+async function postRetouch(body) {
+  const urls = [engineUrl].concat(ENGINE_URLS.filter(u => u !== engineUrl));
+  let lastError = null;
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    for (const base of urls) {
+      const t0 = Date.now();
+      const controller = typeof AbortController === "function" ? new AbortController() : null;
+      const timer = controller ? setTimeout(() => controller.abort(), 120000) : null;
+      try {
+        diag(`РЕТУШ: POST ${base}/retouch-skin (спроба ${attempt}, ${Math.round(body.length / 1024)} КБ)…`);
+        const response = await fetch(`${base}/retouch-skin`, {
+          method: "POST",
+          headers: { "Content-Type": "text/plain" },
+          body, signal: controller ? controller.signal : undefined
+        });
+        const text = await response.text();
+        diag(`РЕТУШ: відповідь HTTP ${response.status} за ${Date.now() - t0} мс · ${text.slice(0, 120)}`);
+        if (!response.ok) { lastError = new Error(`HTTP ${response.status}: ${text.slice(0, 200)}`); continue; }
+        const data = JSON.parse(text);
+        if (!data.ok) { lastError = new Error(data.error || "рушій повернув помилку"); continue; }
+        return data;
+      } catch (error) {
+        lastError = error;
+        diag(`РЕТУШ: ${base} не відповів (${errorText(error)}) — пробую іншу адресу/спробу…`);
+      } finally { if (timer) clearTimeout(timer); }
+    }
+    if (attempt === 1) await new Promise(r => setTimeout(r, 700));
+  }
+  throw lastError || new Error("Рушій не відповів на /retouch-skin");
+}
+
+/* ---------- Намальовані пензлем зони -> прямокутники для ретуші ---------- */
+function gatherPaintedZones() {
+  /* Беремо лише точки ПЕНЗЛЯ (стирка видаляє точки зі штрихів, тож маска
+     завжди актуальна). Клітина 0.022 фото (~2.2% ширини) -> злиті сусідні
+     клітини = прямокутник-зона. Руки/ноги користувач малює саме там, де
+     видно шкіру — плагін не вгадує. */
+  const dots = [];
+  (strokes || []).forEach(st => { if (st.mode === "brush") (st.dots || []).forEach(d => dots.push(d)); });
+  if (!dots.length || !lastPhotoRect) return [];
+  const cell = 0.022;
+  const cells = new Set();
+  for (const d of dots) {
+    if (typeof d.x !== "number" || typeof d.y !== "number") continue;
+    const cx = Math.floor(d.x / cell), cy = Math.floor(d.y / cell);
+    const rFrac = (d.d / 2) / Math.max(1, lastPhotoRect.width);
+    const r = Math.max(0, Math.min(6, Math.round(rFrac / cell)));
+    for (let ox = -r; ox <= r; ox++) for (let oy = -r; oy <= r; oy++) {
+      if (ox * ox + oy * oy <= r * r + 0.01) cells.add((cx + ox) + "," + (cy + oy));
+    }
+  }
+  if (!cells.size) return [];
+  const seen = new Set();
+  const rects = [];
+  const clamp01 = v => Math.min(1, Math.max(0, v));
+  for (const key of Array.from(cells)) {
+    if (seen.has(key)) continue;
+    const stack = [key];
+    seen.add(key);
+    let minx = Infinity, miny = Infinity, maxx = -Infinity, maxy = -Infinity;
+    while (stack.length) {
+      const cur = stack.pop();
+      const [cx, cy] = cur.split(",").map(Number);
+      if (cx < minx) minx = cx; if (cx > maxx) maxx = cx;
+      if (cy < miny) miny = cy; if (cy > maxy) maxy = cy;
+      [[1,0],[-1,0],[0,1],[0,-1]].forEach(([dx, dy]) => {
+        const nk = (cx + dx) + "," + (cy + dy);
+        if (cells.has(nk) && !seen.has(nk)) { seen.add(nk); stack.push(nk); }
+      });
+    }
+    const pad = 0.01;
+    rects.push({
+      x: clamp01(minx * cell - pad),
+      y: clamp01(miny * cell - pad),
+      w: Math.min(1 - clamp01(minx * cell - pad), (maxx - minx + 1) * cell + 2 * pad),
+      h: Math.min(1 - clamp01(miny * cell - pad), (maxy - miny + 1) * cell + 2 * pad)
+    });
+  }
+  rects.sort((a, b) => b.w * b.h - a.w * a.h);
+  return rects.slice(0, 8);
+}
+
+/* ---------- Ретуш шкіри: ділянками по вибраних обличчях + намальованих зонах ---------- */
+async function retouchSkinTest() {
+  const doc = getDocument();
+  if (!doc) { toast("Немає активного документа."); return; }
+  if (!localEngineReady) { openLogDrawer(); probeEngine(true); toast("Рушій не підключено — журнал відкрито."); return; }
+  const button = $("applyButton");
+  button.disabled = true;
+  const label = button.textContent;
+  button.textContent = "Ретуш…";
+  diag("РЕТУШ: старт (шкіра, результат на новому шарі)");
+  let image = null;
+  let created = null;
+  let resultLayer = null;   // шар цієї спроби — для чистки, якщо пікселі так і не записались
+  let wrotePixels = false;  // стало true лише після першого успішного putPixels
+  try {
+    if (detectedDocId !== doc.id || !(detectedFaces || []).length) {
+      diag("РЕТУШ: для цього документа облич ще немає — спершу «Знайти обличчя»…");
+      await findFaces();
+      if (!(detectedFaces || []).length) throw new Error("Облич не знайдено — ретушувати ніде.");
+    }
+    const faceOn = $("faceOn") ? $("faceOn").checked : true;
+    const neckOn = $("neckOn") ? $("neckOn").checked : true;
+    const paintedOn = ($("handsOn") && $("handsOn").checked) || ($("legsOn") && $("legsOn").checked);
+    const faceBoxes = faceOn
+      ? (selectedFaces.size ? (detectedFaces || []).filter((_, i) => selectedFaces.has(i)) : (detectedFaces || []).slice())
+      : [];
+    diag(`РЕТУШ: облич у роботі: ${faceBoxes.length}${selectedFaces.size ? " (вибрані кліком)" : " (усі)"} · лице:${faceOn ? "так" : "ні"} шия:${neckOn ? "так" : "ні"}`);
+    const paintedZones = paintedOn ? gatherPaintedZones() : [];
+    if (paintedOn && paintedZones.length) diag(`РЕТУШ: намальованих зон (руки/ноги): ${paintedZones.length}`);
+    if (!faceBoxes.length && !paintedZones.length) {
+      throw new Error(faceOn || paintedOn
+        ? "Немає облич (натисніть «1 · Знайти обличчя») і немає намальованих зон (пензлем по шкірі рук/ніг)."
+        : "Увімкніть зони ретуші справа (Лице/Шия або Руки/Ноги).");
+    }
+    const strength = (() => {
+      const el = $("blemishOut");
+      const m = /\d+/.exec((el && el.textContent) || "");
+      return m ? Math.min(100, Math.max(0, parseInt(m[0], 10))) : 35;
+    })();
+    const result = await withTimeout(imaging.getPixels({
+      documentID: doc.id, colorSpace: "RGB", componentSize: 8, applyAlpha: true
+    }), 60000, "Photoshop не відповів на запит зображення за 60 с.");
+    image = result.imageData;
+    const W = image.width, H = image.height;
+    diag(`РЕТУШ: зчитано повний документ ${W}×${H}`);
+    if (W * H > 100000000) throw new Error(`Документ надто великий (${W}×${H}) — створіть тестову копію.`);
+    const pixels = await withTimeout(image.getData({ chunky: true }), 60000, "Photoshop не передав дані за 60 с.");
+    diag(`РЕТУШ: getData OK ${pixels.length} байт`);
+    const crops = [];
+    const bottomPad = neckOn ? 0.30 : 0.06;
+    const pushCrop = (f, label, smallPad) => {
+      const ps = smallPad || 0.30;
+      const x0 = Math.max(0, Math.round((f.x - ps * f.w) * W));
+      const y0 = Math.max(0, Math.round((f.y - 0.20 * f.h) * H));
+      const x1 = Math.min(W, Math.round((f.x + f.w + ps * f.w) * W));
+      const y1 = Math.min(H, Math.round((f.y + f.h + bottomPad * f.h) * H));
+      const cw = x1 - x0, ch = y1 - y0;
+      if (cw < 32 || ch < 32) { diag(`РЕТУШ: ${label} — ділянка занадто мала, пропущена`); return; }
+      const bytes = new Uint8Array(cw * ch * 3);
+      for (let row = 0; row < ch; row++) {
+        const src = ((y0 + row) * W + x0) * 3;
+        bytes.set(pixels.subarray(src, src + cw * 3), row * cw * 3);
+      }
+      crops.push({
+        left: x0, top: y0, width: cw, height: ch,
+        b64: bytesToBase64(bytes),
+        face: { x: (f.x * W - x0) / cw, y: (f.y * H - y0) / ch, w: (f.w * W) / cw, h: (f.h * H) / ch },
+        kind: label.startsWith("обличчя") ? "face" : "zone",
+        label
+      });
+    };
+    faceBoxes.forEach((f) => pushCrop(f, `обличчя ${(detectedFaces || []).indexOf(f) + 1}`, 0.30));
+    paintedZones.forEach((z, k) => pushCrop(z, `малюнок ${k + 1} (руки/ноги)`, 0.15));
+    if (!crops.length) throw new Error("Жодної придатної ділянки для ретуші.");
+    const layer = await createPixelLayer(doc, "Дефекти шкіри (авто)");
+    resultLayer = layer;
+    try { layer.name = "Дефекти шкіри (авто)"; } catch (_) {}
+    let spotsTotal = 0;
+    for (let i = 0; i < crops.length; i++) {
+      const c = crops[i];
+      diag(`РЕТУШ: ${c.label} · ділянка ${c.width}×${c.height} @(${c.left},${c.top}) → рушій…`);
+      const reqObj = { width: c.width, height: c.height, pixels: c.b64, faces: [{ ...c.face, kind: c.kind }], strength };
+      if (personToken) reqObj.person_token = personToken;
+      reqObj.origin_x = c.left; reqObj.origin_y = c.top; reqObj.doc_w = W; reqObj.doc_h = H;
+      if (c.kind === "zone" && lastSkinRef) reqObj.skin_ref = lastSkinRef;
+      const data = await postRetouch(JSON.stringify(reqObj));
+      if (c.kind === "face" && data.skin_ref) { lastSkinRef = data.skin_ref; diag(`РЕТУШ: еталон шкіри Cr=${Math.round(data.skin_ref.Cr)}, Cb=${Math.round(data.skin_ref.Cb)} — для намальованих зон`); }
+      spotsTotal += data.spots || 0;
+      diag(`РЕТУШ: ${c.label} — прибрано ${data.spots} дефектів за ${data.elapsed_ms || "?"} мс (рушій)`);
+      const binary = atob(data.pixels);
+      const bytes = new Uint8Array(binary.length);
+      for (let j = 0; j < binary.length; j++) bytes[j] = binary.charCodeAt(j);
+      diag(`РЕТУШ: результат ${bytes.length} байт (очік. ${c.width * c.height * 3}) → createImageDataFromBuffer`);
+      /* УВАГА: createImageDataFromBuffer повертає PROMISE — без await у
+         putPixels летів Promise, і Photoshop відповідав «Invalid image». */
+      const outImageData = await imaging.createImageDataFromBuffer(bytes, {
+        width: c.width, height: c.height, components: 3, colorSpace: "RGB"
+      });
+      created = outImageData;
+      diag(`РЕТУШ: запис ${outImageData.width}×${outImageData.height} @(${c.left},${c.top}) у шар id=${layer.id}…`);
+      /* replace:false — пікселі лише ДОДАЮТЬСЯ. Стирати нічого не можна
+         ніколи: шар порожній, а страховка від інциденту 1.0.1. */
+      await withTimeout(imaging.putPixels({
+        layerID: layer.id, imageData: outImageData,
+        replace: false, targetBounds: { left: c.left, top: c.top },
+        commandName: "Retouch Studio: дефекти шкіри"
+      }), 60000, "putPixels не відповів за 60 с.");
+      wrotePixels = true;
+      try { created.dispose(); created = null; } catch (_) {}
+    }
+    lastRetouchLayers = [layer.id];
+    compareHidden = false;
+    diag(`РЕТУШ: готово — ${crops.length} ділянок на новому шарі «${layer.name}» id=${layer.id}. Оригінальні шари не чіпалися.`);
+    toast(`Готово: ${spotsTotal} дефектів на шарі «${layer.name}». «До / Після» перемикає показ.`);
+    $("canvasMessage").textContent = `Ретуш: ${spotsTotal} дефектів (обличчя${paintedZones.length ? " + намальовані зони" : ""}) на шарі «${layer.name}» · оригінал недоторканий`;
+    $("resolutionInfo").textContent = "Оригінальні шари недоторкані · результат на окремому шарі";
+    updateStepsPill();
+  } catch (error) {
+    diag(`РЕТУШ ПОМИЛКА: ${errorText(error)}`);
+    /* Якщо пікселі так і не записались — прибираємо порожній шар цієї
+       спроби, щоб прозорі шари не накопичувались. */
+    if (resultLayer && resultLayer.id != null && !wrotePixels) {
+      try {
+        await core.executeAsModal(async () => {
+          const bp = require("photoshop").action.batchPlay;
+          await bp([{ _obj: "delete", _target: [{ _ref: "layer", _id: resultLayer.id }] }], {});
+        });
+        diag(`РЕТУШ: порожній шар id=${resultLayer.id} видалено (пікселі так і не записались).`);
+      } catch (_) {
+        diag(`РЕТУШ: не вдалося видалити порожній шар id=${resultLayer.id} — видаліть його вручну (він порожній і прозорий).`);
+      }
+      resultLayer = null;
+    }
+    toast(`Ретуш не вдалося: ${errorText(error)}`);
+    openLogDrawer();
+  } finally {
+    if (image) image.dispose();
+    if (created) { try { created.dispose(); } catch (_) {} }
+    button.disabled = !localEngineReady || !getDocument();
+    button.textContent = label;
+  }
+}
+
+/* ---------- До / Після: показати або приховати шар результату ---------- */
+async function toggleCompare() {
+  const doc = getDocument();
+  if (!doc || !lastRetouchLayers.length) {
+    toast("Спершу зробіть «Ретуш шкіри» — тоді «До / Після» перемкне шар результату.");
+    return;
+  }
+  try {
+    await core.executeAsModal(async () => {
+      const bp = require("photoshop").action.batchPlay;
+      for (const layerId of lastRetouchLayers) {
+        await bp([{
+          _obj: "set",
+          _target: [{ _ref: "layer", _id: layerId }],
+          to: { _obj: "layer", visible: compareHidden }
+        }], {});
+      }
+    });
+    compareHidden = !compareHidden;
+    toast(compareHidden ? "ДО: шар результату приховано." : "ПІСЛЯ: шар результату показано.");
+    $("canvasMessage").textContent = compareHidden
+      ? "ДО — результат приховано (бачите оригінал)"
+      : "ПІСЛЯ — результат показано (шар «Дефекти шкіри (авто)»)";
+  } catch (error) {
+    diag(`ДО/ПІСЛЯ помилка: ${errorText(error)}`);
+    toast(`Не вдалося перемкнути: ${errorText(error)}`);
+  }
+}
+
+/* ---------- Вікно ---------- */
+function syncWorkspaceSize() {
+  const shell = document.querySelector(".workspace");
+  const rect = dialog.getBoundingClientRect();
+  if (!shell || rect.width < 100 || rect.height < 100) return;
+  shell.style.width = `${Math.round(rect.width - 2)}px`;
+  shell.style.height = `${Math.round(rect.height - 2)}px`;
+  layoutPhoto();
+}
+async function openWorkspace() {
+  const doc = getDocument();
+  if (!doc) {
+    setPanelState();
+    $("panelStatus").textContent = "Не бачу активного фото: клацніть його у Photoshop і натисніть ↻.";
+    return;
+  }
+  currentDocument = doc;
+  await checkLocalEngine();
+  previewImage = null;
+  refW = null;
+  if (hiResTimer) { clearTimeout(hiResTimer); hiResTimer = null; }
+  detectedFaces = [];
+  detectedDocId = null;
+  selectedFaces = new Set();
+  personToken = null;
+  personModel = null;
+  lastSkinRef = null;
+  lastRetouchLayers = [];
+  compareHidden = false;
+  renderFaceChips();
+  updateStepsPill();
+  strokes = [];
+  redoStack = [];
+  currentStroke = null;
+  maskLayerEl().replaceChildren();
+  $("workspaceDocName").textContent = `· ${doc.name || "відкритий документ"}`;
+  $("loadingText").textContent = "Читаю прев’ю з Photoshop…";
+  $("retryPreview").style.display = "none";
+  $("loading").style.display = "block";
+  $("photoImage").style.display = "none";
+  $("faceOverlay").style.display = "none";
+  $("maskLayer").style.display = "block";
+  try {
+    const modalResult = dialog.uxpShowModal({
+      title: "Retouch Studio v1.0.3",
+      resize: "both",
+      size: { width: 1260, height: 860 },
+      minSize: { width: 850, height: 560 },
+      maxSize: { width: 1700, height: 1200 }
+    });
+    setTimeout(() => {
+      syncWorkspaceSize();
+      runPreviewWithLog(doc);
+    }, 120);
+    await modalResult;
+  } catch (error) {
+    $("panelStatus").textContent = `Не вдалося відкрити робоче вікно: ${errorText(error)}`;
+  }
+}
+
+/* ---------- Події ---------- */
+$("openWorkspace").addEventListener("click", openWorkspace);
+$("refreshDoc").addEventListener("click", setPanelState);
+$("retryPreview").addEventListener("click", () => {
+  const doc = getDocument();
+  if (doc) { $("loading").style.display = "block"; runPreviewWithLog(doc); }
+});
+setInterval(() => { currentDocument = getDocument(); checkLocalEngine(); }, 4000);
+window.addEventListener("resize", syncWorkspaceSize);
+$("closeWindow").addEventListener("click", () => dialog.close());
+$("cancelButton").addEventListener("click", () => dialog.close());
+$("presetSelect").addEventListener("change", event => usePreset(event.target.value));
+document.querySelectorAll(".setting-slider").forEach(input => input.addEventListener("input", () => updateOutput(input)));
+$("mixSlider").addEventListener("input", event => { $("mixValue").textContent = `${event.target.value}%`; });
+
+/* Журнал */
+$("logDrawerButton").addEventListener("click", () => {
+  if ($("logDrawer").classList.contains("show")) closeLogDrawer(); else openLogDrawer();
+});
+$("copyLogButton").addEventListener("click", copyDiagLog);
+$("saveLogButton").addEventListener("click", saveLogToFile);
+$("probeEngineButton").addEventListener("click", () => { openLogDrawer(); probeEngine(true); });
+$("closeLogButton").addEventListener("click", closeLogDrawer);
+
+/* Зум: кнопки + коліщатко */
+$("zoomIn").addEventListener("click", () => setZoom(zoom * 1.25, null));
+$("zoomOut").addEventListener("click", () => setZoom(zoom / 1.25, null));
+try {
+  let wheelSeen = false;
+  frameEl.addEventListener("wheel", (event) => {
+    if (!wheelSeen) { wheelSeen = true; diag("wheel: подію коліщатка отримано — зум працює."); }
+    if (event.preventDefault) event.preventDefault();
+    const delta = event.deltaY || 0;
+    if (!delta) return;
+    const factor = delta < 0 ? 1.12 : 1 / 1.12;
+    setZoom(zoom * factor, localPoint(event));
+  }, { passive: false });
+  diag("Коліщатко миші для зуму підключено.");
+} catch (error) {
+  diag(`Коліщатко недоступне (${errorText(error)}) — користуйтеся кнопками −/+`);
+}
+
+/* Перетягування (панорама) + малювання маски */
+const DOWN_EVENT = ("onpointerdown" in frameEl) ? "pointerdown" : "mousedown";
+const MOVE_EVENT = ("onpointermove" in window) ? "pointermove" : "mousemove";
+const UP_EVENT = ("onpointerup" in window) ? "pointerup" : "mouseup";
+frameEl.addEventListener(DOWN_EVENT, (event) => {
+  const point = localPoint(event);
+  if (!point) return;
+  if (brushMode) {
+    const fraction = photoFraction(point);
+    if (!fraction) return;
+    currentStroke = { mode: brushMode, dots: [] };
+    if (brushMode === "brush") addDot(fraction, brushSize, currentStroke);
+    else eraseAt(point);
+  } else {
+    dragging = { sx: point.x, sy: point.y, panX0: panX, panY0: panY };
+  }
+  if (event.preventDefault) event.preventDefault();
+});
+window.addEventListener(MOVE_EVENT, (event) => {
+  const point = localPoint(event);
+  if (!point) return;
+  if (dragging) {
+    panX = dragging.panX0 + (point.x - dragging.sx);
+    panY = dragging.panY0 + (point.y - dragging.sy);
+    layoutPhoto();
+  } else if (currentStroke) {
+    if (currentStroke.mode === "erase") {
+      eraseAt(point);
+    } else {
+      const fraction = photoFraction(point);
+      if (!fraction) return;
+      const dots = currentStroke.dots;
+      const last = dots.length ? dots[dots.length - 1] : null;
+      const minStep = Math.max(3, brushSize * 0.3);
+      if (last && lastPhotoRect) {
+        const dx = (fraction.x - last.x) * lastPhotoRect.width;
+        const dy = (fraction.y - last.y) * lastPhotoRect.height;
+        if (Math.sqrt(dx * dx + dy * dy) < minStep) return;
+      }
+      addDot(fraction, brushSize, currentStroke);
+    }
+  }
+});
+window.addEventListener(UP_EVENT, () => {
+  if (dragging) dragging = null;
+  if (currentStroke) {
+    if (currentStroke.dots.length) { strokes.push(currentStroke); redoStack = []; }
+    currentStroke = null;
+  }
+});
+
+/* Інструменти ліворуч */
+$("moveTool").addEventListener("click", () => setBrushMode(null));
+$("brushTool").addEventListener("click", () => setBrushMode("brush"));
+$("eraseTool").addEventListener("click", () => setBrushMode("erase"));
+$("maskButton").addEventListener("click", () => setBrushMode("brush"));
+$("showHide").addEventListener("click", () => {
+  const mask = maskLayerEl();
+  const hidden = mask.style.display === "none";
+  mask.style.display = hidden ? "block" : "none";
+  $("showHide").classList.toggle("active", !hidden && false);
+  toast(hidden ? "Маску прев’ю показано." : "Маску прев’ю приховано (лишається в пам’яті).");
+});
+$("undoButton").addEventListener("click", () => {
+  const stroke = strokes.pop();
+  if (!stroke) { toast("Немає дій для скасування."); return; }
+  undoStroke(stroke);
+  redoStack.push(stroke);
+  toast(stroke.mode === "brush" ? "Штрих маски скасовано." : "Стирання скасовано.");
+});
+$("redoButton").addEventListener("click", () => {
+  const stroke = redoStack.pop();
+  if (!stroke) { toast("Немає дій для повернення."); return; }
+  redoStroke(stroke);
+  strokes.push(stroke);
+  toast("Дію повернуто.");
+});
+
+/* Розмір пензля: ] і [ плюс кнопки */
+try {
+  window.addEventListener("keydown", (event) => {
+    const key = event.key || "";
+    const code = event.code || "";
+    if (key === "]" || code === "BracketRight") changeBrushSize(1.15);
+    else if (key === "[" || code === "BracketLeft") changeBrushSize(1 / 1.15);
+  });
+  diag("Гарячі клавіші ] і [ для розміру пензля підключено.");
+} catch (error) {
+  diag(`Гарячі клавіші недоступні (${errorText(error)}) — користуйтеся кнопками розміру`);
+}
+$("brushSmaller").addEventListener("click", () => changeBrushSize(1 / 1.15));
+$("brushBigger").addEventListener("click", () => changeBrushSize(1.15));
+
+/* Запуск рушія кнопкою: протокол retouchstudio:// (одноразова реєстрація
+   файлом РЕЄСТРАЦІЯ_КНОПКИ_ЗАПУСКУ.bat у папці рушія — як у Clean Vinyl). */
+async function launchEngineViaProtocol() {
+  if (localEngineReady) { toast("Рушій уже працює."); return; }
+  try {
+    const uxp = require("uxp");
+    let launched = false;
+    if (uxp.shell && typeof uxp.shell.openExternal === "function") {
+      try {
+        await uxp.shell.openExternal("retouchstudio://start");
+        launched = true;
+      } catch (error) {
+        diag(`ЗАПУСК: openExternal відхилив протокол (${errorText(error)}) — пробую window.open…`);
+      }
+    }
+    if (!launched) {
+      try { window.open("retouchstudio://start"); launched = true; } catch (_) {}
+    }
+    if (launched) {
+      diag("ЗАПУСК: retouchstudio://start надіслано у Windows — чекайте «listening» у вікні рушія.");
+      toast("Команду запуску надіслано. Чіп стане зеленим до ~30 с (якщо Windows питає «Відкрити?» — Відкрити).");
+      let tries = 0;
+      const timer = setInterval(async () => {
+        tries++;
+        await checkLocalEngine();
+        if (localEngineReady || tries > 15) clearInterval(timer);
+      }, 2000);
+    } else {
+      diag("ЗАПУСК: shell.openExternal відсутній у цій версії UXP — запустіть START_LOCAL_ENGINE.bat вручну.");
+      toast("Протокол недоступний у цій версії UXP — запустіть .bat вручну (подробиці в Журналі).");
+      openLogDrawer();
+    }
+  } catch (error) {
+    diag(`ЗАПУСК помилка: ${errorText(error)} — якщо Windows питав «Відкрити?», натисніть Відкрити; інакше запустіть .bat вручну.`);
+    toast("Не вдалося запустити — подробиці в Журналі.");
+    openLogDrawer();
+  }
+}
+
+/* Поки без обробки */
+$("compareButton").addEventListener("click", toggleCompare);
+$("findFacesButton").addEventListener("click", findFaces);
+$("startEngineButton").addEventListener("click", launchEngineViaProtocol);
+$("testDocButton").addEventListener("click", createTestDocument);
+$("applyButton").addEventListener("click", retouchSkinTest);
+
+setPanelState();
