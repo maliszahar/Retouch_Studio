@@ -2,11 +2,53 @@
   "manifestVersion": 5,
   "id": "ua.agentmode.retouchstudio",
   "name": "Retouch Studio",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "main": "index.html",
   "requiredPermissions": {
+    "network": {
+      "domains": [
+        "localhost",
+        "127.0.0.1",
+        "http://localhost",
+        "http://localhost:8765",
+        "http://127.0.0.1",
+        "http://127.0.0.1:8765",
+        "https://localhost",
+        "https://127.0.0.1"
+      ]
+    },
+    "clipboard": "readAndWrite",
     "localFileSystem": "request"
   },
+  "icons": [
+    {
+      "width": 23,
+      "height": 23,
+      "path": "icons/panel-dark.png",
+      "scale": [
+        1,
+        2
+      ],
+      "theme": [
+        "darkest",
+        "dark",
+        "medium"
+      ]
+    },
+    {
+      "width": 23,
+      "height": 23,
+      "path": "icons/panel-light.png",
+      "scale": [
+        1,
+        2
+      ],
+      "theme": [
+        "lightest",
+        "light"
+      ]
+    }
+  ],
   "host": {
     "app": "PS",
     "minVersion": "25.0.0"
@@ -16,23 +58,52 @@
       "type": "panel",
       "id": "retouchStudioPanel",
       "label": {
-        "default": "Retouch Studio"
+        "default": "Retouch Studio v1.0.0-beta"
       },
+      "icons": [
+        {
+          "width": 23,
+          "height": 23,
+          "path": "icons/panel-dark.png",
+          "scale": [
+            1,
+            2
+          ],
+          "theme": [
+            "darkest",
+            "dark",
+            "medium"
+          ]
+        },
+        {
+          "width": 23,
+          "height": 23,
+          "path": "icons/panel-light.png",
+          "scale": [
+            1,
+            2
+          ],
+          "theme": [
+            "lightest",
+            "light"
+          ]
+        }
+      ],
       "minimumSize": {
-        "width": 300,
-        "height": 500
+        "width": 250,
+        "height": 150
       },
       "maximumSize": {
-        "width": 1400,
-        "height": 1800
+        "width": 900,
+        "height": 1400
       },
       "preferredDockedSize": {
-        "width": 380,
-        "height": 850
+        "width": 320,
+        "height": 280
       },
       "preferredFloatingSize": {
-        "width": 600,
-        "height": 900
+        "width": 420,
+        "height": 360
       }
     }
   ]

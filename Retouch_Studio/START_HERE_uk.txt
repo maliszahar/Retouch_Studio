@@ -1,4 +1,4 @@
-Retouch Studio 1.0.0-beta — з чого почати
+Retouch Studio 1.0.0-beta · by malysh — з чого почати
 
 1. Подвійний клік local_engine\INSTALL_REQUIREMENTS.bat (один раз, потрібен інтернет).
 2. Подвійний клік START_LOCAL_ENGINE.bat — чорне вікно тримайте відкритим.
