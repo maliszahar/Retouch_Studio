@@ -97,7 +97,7 @@ async function onSliderLive(input) {
   if (!doc) return;
   const val = sliderVal(outId, RETOUCH_DEFAULTS[def.id]);
   const opacity = Math.round(val * readMix() / 100);
-  try { await setLayerStyle(doc, id, opacity, def.blend); }
+  try { await setLayerStyle(doc, id, opacity, def.blend); scheduleRetouchPreviewRefresh(); }
   catch (e) { diag(`live ${def.id}: ${errorText(e)}`); }
 }
 
@@ -353,7 +353,7 @@ function usePreset(name) {
   });
   const doc = getDocument();
   if (doc && lastRetouchLayers.length) {
-    refreshAllOpacities(doc).catch(() => {});
+    refreshAllOpacities(doc).then(() => scheduleRetouchPreviewRefresh()).catch(() => {});
     toast("Пресет застосовано до шарів ретуші.");
   } else {
     toast("Пресет вибрано — повзунці оновлено. Натисніть «3 · Ретуш шкіри», щоб застосувати.");
@@ -756,7 +756,7 @@ function updateStepsPill() {
   const selText = sel === 0
     ? `вибрано: усі (${faces.length}) · клікніть квадратик, щоб ретушувати лише це обличчя`
     : `вибрано: ${sel} з ${faces.length} (галочка на квадратику)`;
-  pill.textContent = `Крок 2 · ${selText} · опційно: пензлем виділіть шкіру рук/ніг → потім «3 · Ретуш шкіри»`;
+  pill.textContent = `Крок 2 · ${selText} → потім «3 · Ретуш шкіри» (за замовчуванням — УСЯ шкіра на фото)`;
 }
 let overlayFadeTimer = null;
 /* 1.0.3: зелена рамка обличчя через 5 с гасне (0.28 прозорості), щоб не
@@ -1235,19 +1235,20 @@ async function retouchSkinTest() {
       await findFaces();
       if (!(detectedFaces || []).length) throw new Error("Облич не знайдено — ретушувати ніде.");
     }
+    const skinAllOn = $("skinAllOn") ? $("skinAllOn").checked : false;
     const faceOn = $("faceOn") ? $("faceOn").checked : true;
     const neckOn = $("neckOn") ? $("neckOn").checked : true;
     const paintedOn = ($("handsOn") && $("handsOn").checked) || ($("legsOn") && $("legsOn").checked);
     const faceBoxes = faceOn
       ? (selectedFaces.size ? (detectedFaces || []).filter((_, i) => selectedFaces.has(i)) : (detectedFaces || []).slice())
       : [];
-    diag(`РЕТУШ: облич у роботі: ${faceBoxes.length}${selectedFaces.size ? " (вибрані кліком)" : " (усі)"} · лице:${faceOn ? "так" : "ні"} шия:${neckOn ? "так" : "ні"}`);
-    const paintedZones = paintedOn ? gatherPaintedZones() : [];
-    if (paintedOn && paintedZones.length) diag(`РЕТУШ: намальованих зон (руки/ноги): ${paintedZones.length}`);
-    if (!faceBoxes.length && !paintedZones.length) {
-      throw new Error(faceOn || paintedOn
-        ? "Немає облич (натисніть «1 · Знайти обличчя») і немає намальованих зон (пензлем по шкірі рук/ніг)."
-        : "Увімкніть зони ретуші справа (Лице/Шия або Руки/Ноги).");
+    diag(`РЕТУШ: уся шкіра:${skinAllOn ? "так" : "ні"} · облич у роботі: ${faceBoxes.length}${selectedFaces.size ? " (вибрані кліком)" : " (усі)"}`);
+    /* У режимі «Уся шкіра» пензель не потрібен: обробляється весь документ.
+       Пензель (Руки/Ноги) — для точкового коригування, коли «Уся шкіра» вимкнена. */
+    const paintedZones = paintedOn && !skinAllOn ? gatherPaintedZones() : [];
+    if (paintedZones.length) diag(`РЕТУШ: намальованих зон (пензель): ${paintedZones.length}`);
+    if (!skinAllOn && !faceBoxes.length && !paintedZones.length) {
+      throw new Error("Немає чого ретушувати: увімкніть «Уся шкіра», або знайдіть обличчя («1 · Знайти обличчя»), або намалюйте зону пензлем.");
     }
     const params = readRetouchParams();
     diag(`РЕТУШ: параметри ${JSON.stringify(params)}`);
@@ -1262,71 +1263,113 @@ async function retouchSkinTest() {
     diag(`РЕТУШ: getData OK ${pixels.length} байт`);
     const crops = [];
     const bottomPad = neckOn ? 0.30 : 0.06;
-    const TILE = 1024, TILE_OVERLAP = 96, TILE_MAX = TILE * TILE;   // 1024² = ~1 Мп на запит
-    const tileStarts = (lo, hi) => {
+    const TILE = 1024, TILE_MAX = TILE * TILE;   // 1024² = ~1 Мп на запит; без перекриття,
+                                                 // щоб ефект не подвоювався у смугах перекриття
+    const tileStarts = (lo, hi, step) => {
       const s = new Set();
       let v = lo;
       while (v < hi) {
         if (v + TILE >= hi) { s.add(Math.max(lo, hi - TILE)); break; }
-        s.add(v); v += TILE - TILE_OVERLAP;
+        s.add(v); v += step;
       }
       if (!s.size) s.add(lo);
       return Array.from(s).sort((a, b) => a - b);
     };
-    const pushCrop = (f, label, smallPad) => {
-      const ps = smallPad || 0.30;
-      const x0 = Math.max(0, Math.round((f.x - ps * f.w) * W));
-      const y0 = Math.max(0, Math.round((f.y - 0.20 * f.h) * H));
-      const x1 = Math.min(W, Math.round((f.x + f.w + ps * f.w) * W));
-      const y1 = Math.min(H, Math.round((f.y + f.h + bottomPad * f.h) * H));
-      const cw = x1 - x0, ch = y1 - y0;
-      if (cw < 32 || ch < 32) { diag(`РЕТУШ: ${label} — ділянка занадто мала, пропущена`); return; }
-      const pushRect = (rx0, ry0, rw, rh, faceRect) => {
-        const bytes = new Uint8Array(rw * rh * 3);
-        for (let row = 0; row < rh; row++) {
-          const src = ((ry0 + row) * W + rx0) * 3;
-          bytes.set(pixels.subarray(src, src + rw * 3), row * rw * 3);
-        }
-        crops.push({
-          left: rx0, top: ry0, width: rw, height: rh,
-          b64: bytesToBase64(bytes),
-          face: faceRect, kind: faceRect ? "face" : "zone",
-          label
-        });
-      };
-      if (cw * ch <= TILE_MAX) {
-        /* Мала ділянка — одним кропом (як раніше). */
-        pushRect(x0, y0, cw, ch, {
-          x: (f.x * W - x0) / cw, y: (f.y * H - y0) / ch, w: (f.w * W) / cw, h: (f.h * H) / ch
-        });
-        return;
+    const pushRect = (rx0, ry0, rw, rh, faceRect, label) => {
+      const bytes = new Uint8Array(rw * rh * 3);
+      for (let row = 0; row < rh; row++) {
+        const src = ((ry0 + row) * W + rx0) * 3;
+        bytes.set(pixels.subarray(src, src + rw * 3), row * rw * 3);
       }
-      /* Велика ділянка — тили 1024² з перекриттям 96 px: рушій і плагін
-         працюють із малими блоками (без гігантських відповідей і падінь UXP). */
-      const fx = f.x * W, fw = f.w * W, fy = f.y * H, fh = f.h * H;   // прямокутник обличчя/зони у пікселях документа
-      const tileFaces = [];
-      let n = 0;
-      for (const ty of tileStarts(y0, y1)) {
-        const th = Math.min(TILE, y1 - ty);
-        for (const tx of tileStarts(x0, x1)) {
-          const tw = Math.min(TILE, x1 - tx);
-          const ix0 = Math.max(fx, tx), ix1 = Math.min(fx + fw, tx + tw);
-          const iy0 = Math.max(fy, ty), iy1 = Math.min(fy + fh, ty + th);
-          let faceRect = null;
-          const inter = (ix1 - ix0) * (iy1 - iy0);
-          if (ix1 - ix0 > 32 && iy1 - iy0 > 32 && inter >= 0.2 * tw * th) {
-            faceRect = { x: (ix0 - tx) / tw, y: (iy0 - ty) / th, w: (ix1 - ix0) / tw, h: (iy1 - iy0) / th };
-          }
-          pushRect(tx, ty, tw, th, faceRect);
-          tileFaces.push(faceRect ? "лице" : "зона");
-          n++;
-        }
-      }
-      diag(`РЕТУШ: ${label} — ${cw}×${ch} розбито на ${n} тилів (${tileFaces.filter(t => t === "лице").length} з обличчям)`);
+      crops.push({
+        left: rx0, top: ry0, width: rw, height: rh,
+        b64: bytesToBase64(bytes),
+        face: faceRect, kind: faceRect ? "face" : "zone",
+        label
+      });
     };
-    faceBoxes.forEach((f) => pushCrop(f, `обличчя ${(detectedFaces || []).indexOf(f) + 1}`, 0.30));
-    paintedZones.forEach((z, k) => pushCrop(z, `малюнок ${k + 1} (руки/ноги)`, 0.15));
-    if (!crops.length) throw new Error("Жодної придатної ділянки для ретуші.");
+    /* Прямокутник обличчя всередині тила (найбільший перетин), якщо є. */
+    const faceRectForTile = (tx, ty, tw, th) => {
+      let best = null, bestArea = 0;
+      for (const f of faceBoxes) {
+        const fx = f.x * W, fw = f.w * W, fy = f.y * H, fh = f.h * H;
+        const ix0 = Math.max(fx, tx), ix1 = Math.min(fx + fw, tx + tw);
+        const iy0 = Math.max(fy, ty), iy1 = Math.min(fy + fh, ty + th);
+        const area = (ix1 - ix0) * (iy1 - iy0);
+        if (ix1 - ix0 > 32 && iy1 - iy0 > 32 && area > bestArea) {
+          bestArea = area;
+          best = { x: (ix0 - tx) / tw, y: (iy0 - ty) / th, w: (ix1 - ix0) / tw, h: (iy1 - iy0) / th };
+        }
+      }
+      return best;
+    };
+    /* Швидкий клієнтський фільтр «чи є тут шкіра»: консервативна евристика
+       за кольором (крок 6 px). Тило без обличчя і без схожих на шкіру
+       пікселів пропускаємо — економимо десятки секунд на фоні й одязі.
+       Краще зайвий тил, ніж пропущена шкіра. */
+    const tileHasSkinLike = (x, y, w, h) => {
+      let checked = 0, hits = 0;
+      for (let row = y; row < y + h; row += 6) {
+        for (let col = x; col < x + w; col += 6) {
+          const i = (row * W + col) * 3;
+          const r = pixels[i], g = pixels[i + 1], b = pixels[i + 2];
+          checked++;
+          if (r > 55 && g > 28 && r > g && (r - b) > 10 && (g - b) > -8 && (r - g) < 90) hits++;
+        }
+      }
+      return checked > 0 && hits / checked > 0.004;
+    };
+    if (skinAllOn) {
+      /* РЕЖИМ «УСЯ ШКІРА»: сітка тилів на ВЕСЬ документ — шкіра обробляється
+         всюди: руки, ноги, шия, декольте, спина. Тили без обличчя і без
+         схожих на шкіру пікселів пропускаються. Спершу тили з обличчям —
+         вони дають рушію еталон тону шкіри (skin_ref) для решти тилів. */
+      const pending = [];
+      for (const ty of tileStarts(0, H, TILE)) {
+        const th = Math.min(TILE, H - ty);
+        for (const tx of tileStarts(0, W, TILE)) {
+          const tw = Math.min(TILE, W - tx);
+          const faceRect = faceRectForTile(tx, ty, tw, th);
+          if (!faceRect && !tileHasSkinLike(tx, ty, tw, th)) continue;
+          pending.push({ tx, ty, tw, th, faceRect });
+        }
+      }
+      pending.sort((a, b) => (b.faceRect ? 1 : 0) - (a.faceRect ? 1 : 0));
+      const withFace = pending.filter(t => t.faceRect).length;
+      pending.forEach(t => pushRect(t.tx, t.ty, t.tw, t.th, t.faceRect, "уся шкіра"));
+      diag(`РЕТУШ: «уся шкіра» — тилів у роботі: ${pending.length} (з обличчям: ${withFace}); фон/одяг пропущено`);
+    } else {
+      const pushCrop = (f, label, smallPad) => {
+        const ps = smallPad || 0.30;
+        const x0 = Math.max(0, Math.round((f.x - ps * f.w) * W));
+        const y0 = Math.max(0, Math.round((f.y - 0.20 * f.h) * H));
+        const x1 = Math.min(W, Math.round((f.x + f.w + ps * f.w) * W));
+        const y1 = Math.min(H, Math.round((f.y + f.h + bottomPad * f.h) * H));
+        const cw = x1 - x0, ch = y1 - y0;
+        if (cw < 32 || ch < 32) { diag(`РЕТУШ: ${label} — ділянка занадто мала, пропущена`); return; }
+        if (cw * ch <= TILE_MAX) {
+          pushRect(x0, y0, cw, ch, {
+            x: (f.x * W - x0) / cw, y: (f.y * H - y0) / ch, w: (f.w * W) / cw, h: (f.h * H) / ch
+          }, label);
+          return;
+        }
+        let n = 0, nf = 0;
+        for (const ty of tileStarts(y0, y1, TILE)) {
+          const th = Math.min(TILE, y1 - ty);
+          for (const tx of tileStarts(x0, x1, TILE)) {
+            const tw = Math.min(TILE, x1 - tx);
+            const faceRect = faceRectForTile(tx, ty, tw, th);
+            if (faceRect) nf++;
+            pushRect(tx, ty, tw, th, faceRect, label);
+            n++;
+          }
+        }
+        diag(`РЕТУШ: ${label} — ${cw}×${ch} розбито на ${n} тилів (${nf} з обличчям)`);
+      };
+      faceBoxes.forEach((f) => pushCrop(f, `обличчя ${(detectedFaces || []).indexOf(f) + 1}`, 0.30));
+      paintedZones.forEach((z, k) => pushCrop(z, `малюнок ${k + 1} (руки/ноги)`, 0.15));
+    }
+    if (!crops.length) throw new Error("Жодної придатної ділянки для ретуші (шкіру не знайдено).");
     /* ОДИН шар на кожен ефект (безпечне створення з доведеною новизною). */
     for (const def of EFFECT_DEFS) {
       const layer = await createPixelLayer(doc, def.name);
@@ -1422,10 +1465,11 @@ async function retouchSkinTest() {
 /* ---------- До / Після: показати або приховати шар результату ---------- */
 /* ПІСЛЯ ретуші: показати у вікні плагіна композит документу (з шарами ретуші).
    Тепер «До / Після» перемикає прев'ю плагіна ОРИГІНАЛ ↔ РЕЗУЛЬТАТ. */
-async function refreshRetouchPreview(doc) {
+async function refreshRetouchPreview(doc, silent) {
   if (!doc) return;
+  const log = (m) => { if (!silent) diag(m); };
   try {
-    diag("ПІСЛЯ: зчитую композит документу для прев’ю результату…");
+    log("ПІСЛЯ: зчитую композит документу для прев’ю результату…");
     const result = await withTimeout(imaging.getPixels({
       documentID: doc.id, targetSize: { width: 2000 },
       colorSpace: "RGB", componentSize: 8, applyAlpha: true
@@ -1440,10 +1484,23 @@ async function refreshRetouchPreview(doc) {
     photo.style.display = "block";
     await smartWaitImage(photo, retouchedPreviewURI, 12000, "RS·композит dataURI");
     previewIsRetouched = true;
-    diag("ПІСЛЯ: прев’ю показує результат. «До / Після» перемикає оригінал ↔ результат.");
+    log("ПІСЛЯ: прев’ю показує результат. «До / Після» перемикає оригінал ↔ результат.");
   } catch (error) {
-    diag(`ПІСЛЯ: прев’ю результату не вдалось (${errorText(error)}) — результат дивіться у документі Photoshop.`);
+    log(`ПІСЛЯ: прев’ю результату не вдалось (${errorText(error)}) — результат дивіться у документі Photoshop.`);
   }
+}
+
+/* ЖИВІ ПОВЗУНКИ: під час тяги оновлюємо і прев'ю плагіна (із невеликим
+   debounce, бо зчитування композита ~1 с), не лише шари в Photoshop. */
+let previewRefreshTimer = null;
+function scheduleRetouchPreviewRefresh() {
+  if (!lastRetouchLayers.length) return;
+  if (previewRefreshTimer) clearTimeout(previewRefreshTimer);
+  previewRefreshTimer = setTimeout(() => {
+    previewRefreshTimer = null;
+    const doc = getDocument();
+    if (doc && retouchedPreviewURI) refreshRetouchPreview(doc, true);
+  }, 400);
 }
 
 async function toggleCompare() {
@@ -1563,7 +1620,7 @@ document.querySelectorAll(".setting-slider").forEach(input => input.addEventList
 $("mixSlider").addEventListener("input", event => {
   $("mixValue").textContent = `${event.target.value}%`;
   const doc = getDocument();
-  if (doc && lastRetouchLayers.length) refreshAllOpacities(doc).catch(() => {});
+  if (doc && lastRetouchLayers.length) refreshAllOpacities(doc).then(() => scheduleRetouchPreviewRefresh()).catch(() => {});
 });
 
 /* Журнал */
