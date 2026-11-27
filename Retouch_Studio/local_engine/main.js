@@ -226,7 +226,7 @@ async function saveLogToFile() {
 }
 
 /* ---------- Локальний рушій (пошук облич) ---------- */
-const ENGINE_URLS = ["http://localhost:8765", "http://127.0.0.1:8765", "http://[::1]:8765"];
+const ENGINE_URLS = ["http://localhost:8765", "http://127.0.0.1:8765"];   // localhost основна: у частині версій UXP 127.0.0.1 вимагає окремого дозволу
 let engineUrl = null;
 let lastEngineState = null;
 async function tryEngineUrl(base, milliseconds) {
@@ -628,7 +628,7 @@ async function drawDocumentPreview(doc) {
   let objectUrl = null;
   try {
     diag(`Photoshop ${app.version || "версія невідома"} · документ «${doc.name || "без назви"}»`);
-    diag("1.0.3: шар за РІЗНИЦЕЮ списку шарів (новий = ID, якого не було до створення; працює навіть без ID у відповіді Photoshop), чистка порожніх шарів, силует людини з рушія 0.10.0, putPixels без стирання, рамка обличчя гасне за 5 с, квадрати вибору поверх фото.");
+    diag("1.0.0-beta: кожен ефект ретуші — окремий шар зі своїм повзунком; бінарний обмін RS02; тайли 1024²; рамка обличчя зникає за 5 с; квадрати вибору поверх фото.");
     loadingText.textContent = "Читаю прев’ю з Photoshop…";
     const result = await withTimeout(imaging.getPixels({
       documentID: doc.id,
@@ -781,6 +781,7 @@ function drawFaceOverlay(faces) {
     box.addEventListener("click", () => {
       if (selectedFaces.has(index)) { selectedFaces.delete(index); box.classList.remove("selected"); }
       else { selectedFaces.add(index); box.classList.add("selected"); }
+      renderFaceChips();   // галочка збоку має оновлюватись одразу з рамкою
       updateStepsPill();
       armOverlayFade();
     });
@@ -879,9 +880,9 @@ async function findFaces() {
     personToken = data.person_token || null;
     personModel = data.person_model || null;
     if (personToken) diag(`Силует людини готовий (${personModel || "модель"}) — шкіра шукатиметься ЛИШЕ всередині силуету (стільчики/тіні/фон відсічені).`);
-    else diag("Силует людини: рушій не повернув маску (потрібен рушій 0.10.0 + birefnet_portrait.onnx у D:\\model AI fotoshop) — ретуш без силуету.");
-    if (data.engine_version && !/^0\.(1[0-9]|[2-9][0-9])/.test(String(data.engine_version))) {
-      diag(`УВАГА: рушій v${data.engine_version} — оновіть до 0.10.0 (ЯК_ОНОВИТИ.txt): там силует людини і останні виправлення.`);
+    else diag("Силует людини: рушій не повернув маску — ретуш працює без силуету (це нормально для 1.0.0-beta).");
+    if (data.engine_version && String(data.engine_version) !== "1.0.0-beta") {
+      diag(`УВАГА: рушій v${data.engine_version}, а плагін розрахований на 1.0.0-beta — оновіть server.py (HOW_TO_UPDATE.txt у папці рушія).`);
     }
     selectedFaces = new Set();
     lastRetouchLayers = [];
@@ -1058,6 +1059,27 @@ async function createTestDocument() {
 /* POST /retouch-skin з повторними спробами: UXP fetch іноді влучає у
    закрите з'єднання («Network request failed») — тоді пробуємо ще раз
    і решту адрес рушія. */
+/* UXP не має TextDecoder — сумісний ручний декодер UTF-8 (кирилиця = 2 байти). */
+function utf8Decode(u8) {
+  let out = "";
+  let i = 0;
+  while (i < u8.length) {
+    const c = u8[i];
+    if (c < 0x80) { out += String.fromCharCode(c); i += 1; }
+    else if (c < 0xE0) { out += String.fromCharCode(((c & 0x1F) << 6) | (u8[i + 1] & 0x3F)); i += 2; }
+    else if (c < 0xF0) {
+      out += String.fromCharCode(((c & 0x0F) << 12) | ((u8[i + 1] & 0x3F) << 6) | (u8[i + 2] & 0x3F));
+      i += 3;
+    } else {
+      let cp = ((c & 0x07) << 18) | ((u8[i + 1] & 0x3F) << 12) | ((u8[i + 2] & 0x3F) << 6) | (u8[i + 3] & 0x3F);
+      cp -= 0x10000;
+      out += String.fromCharCode(0xD800 + (cp >> 10), 0xDC00 + (cp & 0x3FF));
+      i += 4;
+    }
+  }
+  return out;
+}
+
 /* Бінарна відповідь рушія (contract 2): [RS02][u32 metaLen][u32 blobs][meta JSON][RGBA шари].
    Економимо ~2.7× пам'яті порівняно з base64-JSON. */
 function parseBinaryRetouch(buf) {
@@ -1069,7 +1091,9 @@ function parseBinaryRetouch(buf) {
   const metaLen = dv.getUint32(4, true);
   const blobCount = dv.getUint32(8, true);
   const metaBytes = u8.subarray(12, 12 + metaLen);
-  const meta = JSON.parse(new TextDecoder("utf-8").decode(metaBytes));
+  const meta = JSON.parse(typeof TextDecoder === "function"
+    ? new TextDecoder("utf-8").decode(metaBytes)
+    : utf8Decode(metaBytes));
   const layers = meta.layers || [];
   if (layers.length !== blobCount) throw new Error(`рушій: шарів у meta ${layers.length}, а блоків ${blobCount}`);
   const base = 12 + metaLen;
