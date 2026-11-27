@@ -16,6 +16,88 @@ let lastSkinRef = null;           // еталон кольору шкіри ві
 let personToken = null;           // токен маски СИЛУЕТУ ЛЮДИНИ від рушія 0.10.0+ (шкіра лише всередині людини)
 let personModel = null;           // яка модель дала силует (birefnet_portrait / bria-rmbg-2.0)
 
+/* ---------- Ефекти ретуші v1.0.0-beta: кожен повзунок = свій шар ---------- */
+let effectLayerIdMap = {};        // id ефекту -> id шару Photoshop (для живих повзунців)
+const RETOUCH_DEFAULTS = { smoothing:35, wrinkles:30, blemish:35, moles:0, redness:30, dodge:20, burn:18, texture:90, sharp:12 };
+const EFFECT_DEFS = [
+  { id:"smoothing", out:"smoothingOut", blend:"normal",    name:"Retouch · Згладжування" },
+  { id:"wrinkles",  out:"wrinklesOut",  blend:"normal",    name:"Retouch · Зморшки" },
+  { id:"blemish",   out:"blemishOut",   blend:"normal",    name:"Retouch · Плями й прищі" },
+  { id:"moles",     out:"molesOut",     blend:"normal",    name:"Retouch · Родинки" },
+  { id:"redness",   out:"rednessOut",   blend:"normal",    name:"Retouch · Почервоніння" },
+  { id:"dodge",     out:"dodgeOut",     blend:"normal",    name:"Retouch · Dodge" },
+  { id:"burn",      out:"burnOut",      blend:"normal",    name:"Retouch · Burn" },
+  { id:"sharpen",   out:"sharpOut",     blend:"normal",    name:"Retouch · Різкість" },
+];
+const OUT_TO_DEF = {};
+EFFECT_DEFS.forEach(d => { OUT_TO_DEF[d.out] = d; });
+
+function sliderVal(outId, def) {
+  const el = $(outId);
+  if (!el) return def;
+  const v = parseInt(el.value, 10);
+  return isNaN(v) ? def : Math.max(0, Math.min(100, v));
+}
+function readMix() {
+  const el = $("mixSlider");
+  const v = el ? parseInt(el.value, 10) : 100;
+  return isNaN(v) ? 100 : Math.max(0, Math.min(100, v));
+}
+function readRetouchParams() {
+  return {
+    smoothing: sliderVal("smoothingOut", 35),
+    wrinkles:  sliderVal("wrinklesOut", 30),
+    blemish:   sliderVal("blemishOut", 35),
+    moles:     sliderVal("molesOut", 0),
+    redness:   sliderVal("rednessOut", 30),
+    dodge:     sliderVal("dodgeOut", 20),
+    burn:      sliderVal("burnOut", 18),
+    texture:   sliderVal("textureOut", 90),
+    sharp:     sliderVal("sharpOut", 12),
+  };
+}
+async function setLayerStyle(doc, layerId, opacity, blendMode) {
+  await core.executeAsModal(async () => {
+    const bp = require("photoshop").action.batchPlay;
+    await bp([{ _obj: "set", _target: [{ _ref: "layer", _id: layerId }],
+      to: { _obj: "layer", opacity: opacity, mode: blendMode } }], {});
+  });
+}
+async function deleteLayer(doc, layerId) {
+  await core.executeAsModal(async () => {
+    const bp = require("photoshop").action.batchPlay;
+    await bp([{ _obj: "delete", _target: [{ _ref: "layer", _id: layerId }] }], {});
+  });
+}
+/* opacity кожному шару ефекту = повзунок × мікс. Після запису пікселів і щоразу,
+   коли користувач рухає повзунком / мікс — без повторного виклику рушія. */
+async function refreshAllOpacities(doc) {
+  if (!doc) return;
+  const mix = readMix();
+  for (const def of EFFECT_DEFS) {
+    const id = effectLayerIdMap[def.id];
+    if (id == null) continue;
+    const val = sliderVal(def.out, RETOUCH_DEFAULTS[def.id]);
+    const opacity = Math.round(val * mix / 100);
+    try { await setLayerStyle(doc, id, opacity, def.blend); }
+    catch (e) { diag(`opacity ${def.id}: ${errorText(e)}`); }
+  }
+}
+async function onSliderLive(input) {
+  const outId = input.getAttribute("data-output");
+  updateOutput(input);
+  const def = OUT_TO_DEF[outId];
+  if (!def) return;
+  const id = effectLayerIdMap[def.id];
+  if (id == null) return;
+  const doc = getDocument();
+  if (!doc) return;
+  const val = sliderVal(outId, RETOUCH_DEFAULTS[def.id]);
+  const opacity = Math.round(val * readMix() / 100);
+  try { await setLayerStyle(doc, id, opacity, def.blend); }
+  catch (e) { diag(`live ${def.id}: ${errorText(e)}`); }
+}
+
 /* Перегляд: зум/панорама */
 let zoom = 1;
 let panX = 0;
@@ -245,27 +327,34 @@ function updateOutput(input) {
 }
 function usePreset(name) {
   const presets = {
-    studio: {blemish:35,dodge:20,burn:18,hairFace:25,hairNeck:40,sharp:12,texture:90},
-    medium: {blemish:32,dodge:18,burn:18,hairFace:24,hairNeck:36,sharp:13,texture:90},
-    close: {blemish:25,dodge:15,burn:14,hairFace:20,hairNeck:32,sharp:10,texture:94},
-    far: {blemish:42,dodge:25,burn:22,hairFace:30,hairNeck:45,sharp:18,texture:84},
-    "dark-studio": {blemish:28,dodge:13,burn:24,hairFace:22,hairNeck:38,sharp:10,texture:92},
-    "dark-medium": {blemish:26,dodge:12,burn:23,hairFace:21,hairNeck:35,sharp:11,texture:92},
-    "dark-close": {blemish:20,dodge:10,burn:19,hairFace:18,hairNeck:30,sharp:9,texture:95},
-    "dark-far": {blemish:34,dodge:17,burn:29,hairFace:27,hairNeck:42,sharp:15,texture:87}
+    studio:      {smoothing:35,wrinkles:30,blemish:35,moles:0,redness:30,dodge:20,burn:18,sharp:12,texture:90},
+    medium:      {smoothing:32,wrinkles:28,blemish:32,moles:0,redness:28,dodge:18,burn:18,sharp:13,texture:90},
+    close:       {smoothing:25,wrinkles:22,blemish:25,moles:0,redness:24,dodge:15,burn:14,sharp:10,texture:94},
+    far:         {smoothing:42,wrinkles:36,blemish:42,moles:0,redness:34,dodge:25,burn:22,sharp:18,texture:84},
+    "dark-studio":{smoothing:28,wrinkles:26,blemish:28,moles:0,redness:22,dodge:13,burn:24,sharp:10,texture:92},
+    "dark-medium":{smoothing:26,wrinkles:24,blemish:26,moles:0,redness:20,dodge:12,burn:23,sharp:11,texture:92},
+    "dark-close": {smoothing:20,wrinkles:18,blemish:20,moles:0,redness:18,dodge:10,burn:19,sharp:9,texture:95},
+    "dark-far":   {smoothing:34,wrinkles:30,blemish:34,moles:0,redness:30,dodge:17,burn:29,sharp:15,texture:87}
   };
   const values = presets[name];
   if (!values) return;
   const map = {
-    blemish:"blemishOut", dodge:"dodgeOut", burn:"burnOut",
-    hairFace:"hairFaceOut", hairNeck:"hairNeckOut", sharp:"sharpOut", texture:"textureOut"
+    smoothing:"smoothingOut", wrinkles:"wrinklesOut", blemish:"blemishOut", moles:"molesOut",
+    redness:"rednessOut", dodge:"dodgeOut", burn:"burnOut",
+    sharp:"sharpOut", texture:"textureOut"
   };
   Object.keys(map).forEach(key => {
     const output = $(map[key]);
     const slider = document.querySelector(`.setting-slider[data-output="${map[key]}"]`);
-    if (slider && output) { slider.value = values[key]; output.textContent = `${values[key]}%`; }
+    if (slider && output && values[key] != null) { slider.value = values[key]; output.textContent = `${values[key]}%`; }
   });
-  toast("Пресет вибрано. Наразі це лише значення інтерфейсу — ефект ще не застосовується.");
+  const doc = getDocument();
+  if (doc && lastRetouchLayers.length) {
+    refreshAllOpacities(doc).catch(() => {});
+    toast("Пресет застосовано до шарів ретуші.");
+  } else {
+    toast("Пресет вибрано — повзунці оновлено. Натисніть «3 · Ретуш шкіри», щоб застосувати.");
+  }
 }
 function withTimeout(promise, milliseconds, label) {
   let timer;
@@ -969,6 +1058,28 @@ async function createTestDocument() {
 /* POST /retouch-skin з повторними спробами: UXP fetch іноді влучає у
    закрите з'єднання («Network request failed») — тоді пробуємо ще раз
    і решту адрес рушія. */
+/* Бінарна відповідь рушія (contract 2): [RS02][u32 metaLen][u32 blobs][meta JSON][RGBA шари].
+   Економимо ~2.7× пам'яті порівняно з base64-JSON. */
+function parseBinaryRetouch(buf) {
+  const u8 = new Uint8Array(buf);
+  if (u8.length < 12) throw new Error("бінарна відповідь рушія занадто мала");
+  const magic = String.fromCharCode(u8[0], u8[1], u8[2], u8[3]);
+  if (magic !== "RS02") throw new Error(`невідома бінарна відповідь рушія: «${magic}»`);
+  const dv = new DataView(buf);
+  const metaLen = dv.getUint32(4, true);
+  const blobCount = dv.getUint32(8, true);
+  const metaBytes = u8.subarray(12, 12 + metaLen);
+  const meta = JSON.parse(new TextDecoder("utf-8").decode(metaBytes));
+  const layers = meta.layers || [];
+  if (layers.length !== blobCount) throw new Error(`рушій: шарів у meta ${layers.length}, а блоків ${blobCount}`);
+  const base = 12 + metaLen;
+  for (const L of layers) {
+    if (base + L.offset + L.length > u8.length) throw new Error(`рушій: обрізані дані шару «${L.id}»`);
+    L.bytes = u8.subarray(base + L.offset, base + L.offset + L.length);   // вид без копіювання
+  }
+  return meta;
+}
+
 async function postRetouch(body) {
   const urls = [engineUrl].concat(ENGINE_URLS.filter(u => u !== engineUrl));
   let lastError = null;
@@ -976,7 +1087,7 @@ async function postRetouch(body) {
     for (const base of urls) {
       const t0 = Date.now();
       const controller = typeof AbortController === "function" ? new AbortController() : null;
-      const timer = controller ? setTimeout(() => controller.abort(), 120000) : null;
+      const timer = controller ? setTimeout(() => controller.abort(), 180000) : null;
       try {
         diag(`РЕТУШ: POST ${base}/retouch-skin (спроба ${attempt}, ${Math.round(body.length / 1024)} КБ)…`);
         const response = await fetch(`${base}/retouch-skin`, {
@@ -984,10 +1095,23 @@ async function postRetouch(body) {
           headers: { "Content-Type": "text/plain" },
           body, signal: controller ? controller.signal : undefined
         });
-        const text = await response.text();
-        diag(`РЕТУШ: відповідь HTTP ${response.status} за ${Date.now() - t0} мс · ${text.slice(0, 120)}`);
-        if (!response.ok) { lastError = new Error(`HTTP ${response.status}: ${text.slice(0, 200)}`); continue; }
-        const data = JSON.parse(text);
+        const ctype = (response.headers.get("Content-Type") || "").toLowerCase();
+        if (!response.ok) {
+          const text = await response.text();
+          lastError = new Error(`HTTP ${response.status}: ${text.slice(0, 200)}`);
+          diag(`РЕТУШ: помилка HTTP ${response.status}: ${text.slice(0, 160)}`);
+          continue;
+        }
+        let data;
+        if (ctype.indexOf("octet-stream") !== -1) {
+          const buf = await response.arrayBuffer();
+          data = parseBinaryRetouch(buf);
+          diag(`РЕТУШ: відповідь HTTP 200 (RS02, ${Math.round(buf.byteLength / 1024)} КБ) за ${Date.now() - t0} мс`);
+        } else {
+          const text = await response.text();
+          diag(`РЕТУШ: відповідь HTTP 200 (JSON, ${Math.round(text.length / 1024)} КБ) за ${Date.now() - t0} мс`);
+          data = JSON.parse(text);
+        }
         if (!data.ok) { lastError = new Error(data.error || "рушій повернув помилку"); continue; }
         return data;
       } catch (error) {
@@ -1060,11 +1184,11 @@ async function retouchSkinTest() {
   button.disabled = true;
   const label = button.textContent;
   button.textContent = "Ретуш…";
-  diag("РЕТУШ: старт (шкіра, результат на новому шарі)");
-  let image = null;
-  let created = null;
-  let resultLayer = null;   // шар цієї спроби — для чистки, якщо пікселі так і не записались
-  let wrotePixels = false;  // стало true лише після першого успішного putPixels
+  diag("РЕТУШ: старт (багатошаровий конвеєр v1.0.0-beta)");
+  let image = null, created = null;
+  const effectLayers = effectLayerIdMap;   // id ефекту -> id шару Photoshop (глобально, для живих повзунців)
+  const freshLayerIds = [];   // тільки шари ЦІЄЇ спроби — їх і чистимо при помилці
+  let createdAny = false;
   try {
     if (detectedDocId !== doc.id || !(detectedFaces || []).length) {
       diag("РЕТУШ: для цього документа облич ще немає — спершу «Знайти обличчя»…");
@@ -1085,11 +1209,8 @@ async function retouchSkinTest() {
         ? "Немає облич (натисніть «1 · Знайти обличчя») і немає намальованих зон (пензлем по шкірі рук/ніг)."
         : "Увімкніть зони ретуші справа (Лице/Шия або Руки/Ноги).");
     }
-    const strength = (() => {
-      const el = $("blemishOut");
-      const m = /\d+/.exec((el && el.textContent) || "");
-      return m ? Math.min(100, Math.max(0, parseInt(m[0], 10))) : 35;
-    })();
+    const params = readRetouchParams();
+    diag(`РЕТУШ: параметри ${JSON.stringify(params)}`);
     const result = await withTimeout(imaging.getPixels({
       documentID: doc.id, colorSpace: "RGB", componentSize: 8, applyAlpha: true
     }), 60000, "Photoshop не відповів на запит зображення за 60 с.");
@@ -1101,6 +1222,17 @@ async function retouchSkinTest() {
     diag(`РЕТУШ: getData OK ${pixels.length} байт`);
     const crops = [];
     const bottomPad = neckOn ? 0.30 : 0.06;
+    const TILE = 1024, TILE_OVERLAP = 96, TILE_MAX = TILE * TILE;   // 1024² = ~1 Мп на запит
+    const tileStarts = (lo, hi) => {
+      const s = new Set();
+      let v = lo;
+      while (v < hi) {
+        if (v + TILE >= hi) { s.add(Math.max(lo, hi - TILE)); break; }
+        s.add(v); v += TILE - TILE_OVERLAP;
+      }
+      if (!s.size) s.add(lo);
+      return Array.from(s).sort((a, b) => a - b);
+    };
     const pushCrop = (f, label, smallPad) => {
       const ps = smallPad || 0.30;
       const x0 = Math.max(0, Math.round((f.x - ps * f.w) * W));
@@ -1109,80 +1241,132 @@ async function retouchSkinTest() {
       const y1 = Math.min(H, Math.round((f.y + f.h + bottomPad * f.h) * H));
       const cw = x1 - x0, ch = y1 - y0;
       if (cw < 32 || ch < 32) { diag(`РЕТУШ: ${label} — ділянка занадто мала, пропущена`); return; }
-      const bytes = new Uint8Array(cw * ch * 3);
-      for (let row = 0; row < ch; row++) {
-        const src = ((y0 + row) * W + x0) * 3;
-        bytes.set(pixels.subarray(src, src + cw * 3), row * cw * 3);
+      const pushRect = (rx0, ry0, rw, rh, faceRect) => {
+        const bytes = new Uint8Array(rw * rh * 3);
+        for (let row = 0; row < rh; row++) {
+          const src = ((ry0 + row) * W + rx0) * 3;
+          bytes.set(pixels.subarray(src, src + rw * 3), row * rw * 3);
+        }
+        crops.push({
+          left: rx0, top: ry0, width: rw, height: rh,
+          b64: bytesToBase64(bytes),
+          face: faceRect, kind: faceRect ? "face" : "zone",
+          label
+        });
+      };
+      if (cw * ch <= TILE_MAX) {
+        /* Мала ділянка — одним кропом (як раніше). */
+        pushRect(x0, y0, cw, ch, {
+          x: (f.x * W - x0) / cw, y: (f.y * H - y0) / ch, w: (f.w * W) / cw, h: (f.h * H) / ch
+        });
+        return;
       }
-      crops.push({
-        left: x0, top: y0, width: cw, height: ch,
-        b64: bytesToBase64(bytes),
-        face: { x: (f.x * W - x0) / cw, y: (f.y * H - y0) / ch, w: (f.w * W) / cw, h: (f.h * H) / ch },
-        kind: label.startsWith("обличчя") ? "face" : "zone",
-        label
-      });
+      /* Велика ділянка — тили 1024² з перекриттям 96 px: рушій і плагін
+         працюють із малими блоками (без гігантських відповідей і падінь UXP). */
+      const fx = f.x * W, fw = f.w * W, fy = f.y * H, fh = f.h * H;   // прямокутник обличчя/зони у пікселях документа
+      const tileFaces = [];
+      let n = 0;
+      for (const ty of tileStarts(y0, y1)) {
+        const th = Math.min(TILE, y1 - ty);
+        for (const tx of tileStarts(x0, x1)) {
+          const tw = Math.min(TILE, x1 - tx);
+          const ix0 = Math.max(fx, tx), ix1 = Math.min(fx + fw, tx + tw);
+          const iy0 = Math.max(fy, ty), iy1 = Math.min(fy + fh, ty + th);
+          let faceRect = null;
+          const inter = (ix1 - ix0) * (iy1 - iy0);
+          if (ix1 - ix0 > 32 && iy1 - iy0 > 32 && inter >= 0.2 * tw * th) {
+            faceRect = { x: (ix0 - tx) / tw, y: (iy0 - ty) / th, w: (ix1 - ix0) / tw, h: (iy1 - iy0) / th };
+          }
+          pushRect(tx, ty, tw, th, faceRect);
+          tileFaces.push(faceRect ? "лице" : "зона");
+          n++;
+        }
+      }
+      diag(`РЕТУШ: ${label} — ${cw}×${ch} розбито на ${n} тилів (${tileFaces.filter(t => t === "лице").length} з обличчям)`);
     };
     faceBoxes.forEach((f) => pushCrop(f, `обличчя ${(detectedFaces || []).indexOf(f) + 1}`, 0.30));
     paintedZones.forEach((z, k) => pushCrop(z, `малюнок ${k + 1} (руки/ноги)`, 0.15));
     if (!crops.length) throw new Error("Жодної придатної ділянки для ретуші.");
-    const layer = await createPixelLayer(doc, "Дефекти шкіри (авто)");
-    resultLayer = layer;
-    try { layer.name = "Дефекти шкіри (авто)"; } catch (_) {}
+    /* ОДИН шар на кожен ефект (безпечне створення з доведеною новизною). */
+    for (const def of EFFECT_DEFS) {
+      const layer = await createPixelLayer(doc, def.name);
+      try { layer.name = def.name; } catch (_) {}
+      effectLayerIdMap[def.id] = layer.id;
+      freshLayerIds.push(layer.id);
+      diag(`РЕТУШ: створено шар ефекту «${def.id}» id=${layer.id}`);
+    }
     let spotsTotal = 0;
+    const writtenIds = new Set();   // шари, що реально отримали пікселі
     for (let i = 0; i < crops.length; i++) {
       const c = crops[i];
       diag(`РЕТУШ: ${c.label} · ділянка ${c.width}×${c.height} @(${c.left},${c.top}) → рушій…`);
-      const reqObj = { width: c.width, height: c.height, pixels: c.b64, faces: [{ ...c.face, kind: c.kind }], strength };
+      const reqObj = { contract: 2, width: c.width, height: c.height, pixels: c.b64, faces: [{ ...c.face, kind: c.kind }], params };
       if (personToken) reqObj.person_token = personToken;
       reqObj.origin_x = c.left; reqObj.origin_y = c.top; reqObj.doc_w = W; reqObj.doc_h = H;
       if (c.kind === "zone" && lastSkinRef) reqObj.skin_ref = lastSkinRef;
       const data = await postRetouch(JSON.stringify(reqObj));
-      if (c.kind === "face" && data.skin_ref) { lastSkinRef = data.skin_ref; diag(`РЕТУШ: еталон шкіри Cr=${Math.round(data.skin_ref.Cr)}, Cb=${Math.round(data.skin_ref.Cb)} — для намальованих зон`); }
+      if (c.kind === "face" && data.skin_ref) {
+        lastSkinRef = data.skin_ref;
+        diag(`РЕТУШ: еталон шкіри Cr=${Math.round(data.skin_ref.Cr)}, Cb=${Math.round(data.skin_ref.Cb)} — для намальованих зон`);
+      }
+      const layers = data.layers || [];
       spotsTotal += data.spots || 0;
-      diag(`РЕТУШ: ${c.label} — прибрано ${data.spots} дефектів за ${data.elapsed_ms || "?"} мс (рушій)`);
-      const binary = atob(data.pixels);
-      const bytes = new Uint8Array(binary.length);
-      for (let j = 0; j < binary.length; j++) bytes[j] = binary.charCodeAt(j);
-      diag(`РЕТУШ: результат ${bytes.length} байт (очік. ${c.width * c.height * 3}) → createImageDataFromBuffer`);
-      /* УВАГА: createImageDataFromBuffer повертає PROMISE — без await у
-         putPixels летів Promise, і Photoshop відповідав «Invalid image». */
-      const outImageData = await imaging.createImageDataFromBuffer(bytes, {
-        width: c.width, height: c.height, components: 3, colorSpace: "RGB"
-      });
-      created = outImageData;
-      diag(`РЕТУШ: запис ${outImageData.width}×${outImageData.height} @(${c.left},${c.top}) у шар id=${layer.id}…`);
-      /* replace:false — пікселі лише ДОДАЮТЬСЯ. Стирати нічого не можна
-         ніколи: шар порожній, а страховка від інциденту 1.0.1. */
-      await withTimeout(imaging.putPixels({
-        layerID: layer.id, imageData: outImageData,
-        replace: false, targetBounds: { left: c.left, top: c.top },
-        commandName: "Retouch Studio: дефекти шкіри"
-      }), 60000, "putPixels не відповів за 60 с.");
-      wrotePixels = true;
-      try { created.dispose(); created = null; } catch (_) {}
+      diag(`РЕТУШ: ${c.label} — ${layers.length} шарів ефектів за ${data.elapsed_ms || "?"} мс`);
+      for (const L of layers) {
+        const layerId = effectLayers[L.id];
+        if (layerId == null) { diag(`РЕТУШ: невідомий шар ефекту «${L.id}» — пропущено`); continue; }
+        let bytes;
+        if (L.bytes) {
+          bytes = L.bytes;               // бінарний транспорт (contract 2)
+        } else {
+          const binary = atob(L.pixels); // запасний шлях: base64 (contract 1)
+          bytes = new Uint8Array(binary.length);
+          for (let j = 0; j < binary.length; j++) bytes[j] = binary.charCodeAt(j);
+        }
+        /* Шар приходить обрізаним до bbox альфи: L.left/top — зміщення ВСЕРЕДИНІ кропу. */
+        const outImageData = await imaging.createImageDataFromBuffer(bytes, {
+          width: L.width, height: L.height, components: 4, colorSpace: "RGB"
+        });
+        created = outImageData;
+        const dstLeft = c.left + (L.left || 0), dstTop = c.top + (L.top || 0);
+        diag(`РЕТУШ: запис ${L.width}×${L.height} (RGBA) @(${dstLeft},${dstTop}) → шар «${L.id}» id=${layerId}`);
+        await withTimeout(imaging.putPixels({
+          layerID: layerId, imageData: outImageData,
+          replace: false, targetBounds: { left: dstLeft, top: dstTop },
+          commandName: `Retouch Studio: ${L.id}`
+        }), 60000, "putPixels не відповів за 60 с.");
+        writtenIds.add(layerId);
+        createdAny = true;
+        try { created.dispose(); created = null; } catch (_) {}
+      }
     }
-    lastRetouchLayers = [layer.id];
+    /* Шари ефектів, у які не потрапило жодного пікселя (наприклад, родинки при 0%),
+       прибираємо — щоб не накопичувались порожні шари. */
+    for (const def of EFFECT_DEFS) {
+      const id = effectLayerIdMap[def.id];
+      if (id != null && !writtenIds.has(id)) {
+        try { await deleteLayer(doc, id); } catch (_) {}
+        delete effectLayerIdMap[def.id];
+        diag(`РЕТУШ: шар «${def.id}» порожній (ефект нічого не змінив) — видалено.`);
+      }
+    }
+    /* Після запису пікселів — opacity = повзунок × мікс, режим змішування. */
+    await refreshAllOpacities(doc);
+    lastRetouchLayers = Object.values(effectLayerIdMap);
     compareHidden = false;
-    diag(`РЕТУШ: готово — ${crops.length} ділянок на новому шарі «${layer.name}» id=${layer.id}. Оригінальні шари не чіпалися.`);
-    toast(`Готово: ${spotsTotal} дефектів на шарі «${layer.name}». «До / Після» перемикає показ.`);
-    $("canvasMessage").textContent = `Ретуш: ${spotsTotal} дефектів (обличчя${paintedZones.length ? " + намальовані зони" : ""}) на шарі «${layer.name}» · оригінал недоторканий`;
-    $("resolutionInfo").textContent = "Оригінальні шари недоторкані · результат на окремому шарі";
+    diag(`РЕТУШ: готово — ${lastRetouchLayers.length} шарів на окремих шарах. Оригінальні шари не чіпалися.`);
+    toast(`Готово: ${spotsTotal} дефектів. Кожен повзунок керує своїм шаром — рухайте їх і дивіться «До / Після».`);
+    $("canvasMessage").textContent = `Ретуш: ${spotsTotal} дефектів на ${lastRetouchLayers.length} шарах · оригінал недоторканий`;
+    $("resolutionInfo").textContent = "Оригінальні шари недоторкані · кожен ефект на своєму шарі";
     updateStepsPill();
   } catch (error) {
     diag(`РЕТУШ ПОМИЛКА: ${errorText(error)}`);
-    /* Якщо пікселі так і не записались — прибираємо порожній шар цієї
-       спроби, щоб прозорі шари не накопичувались. */
-    if (resultLayer && resultLayer.id != null && !wrotePixels) {
-      try {
-        await core.executeAsModal(async () => {
-          const bp = require("photoshop").action.batchPlay;
-          await bp([{ _obj: "delete", _target: [{ _ref: "layer", _id: resultLayer.id }] }], {});
-        });
-        diag(`РЕТУШ: порожній шар id=${resultLayer.id} видалено (пікселі так і не записались).`);
-      } catch (_) {
-        diag(`РЕТУШ: не вдалося видалити порожній шар id=${resultLayer.id} — видаліть його вручну (він порожній і прозорий).`);
+    /* Якщо жодного пікселя не записалось — прибираємо порожні шари цієї спроби. */
+    if (!createdAny) {
+      for (const id of freshLayerIds) {
+        try { await deleteLayer(doc, id); } catch (_) {}
       }
-      resultLayer = null;
+      diag("РЕТУШ: порожні шари цієї спроби видалено (пікселі не записались).");
     }
     toast(`Ретуш не вдалося: ${errorText(error)}`);
     openLogDrawer();
@@ -1295,8 +1479,12 @@ window.addEventListener("resize", syncWorkspaceSize);
 $("closeWindow").addEventListener("click", () => dialog.close());
 $("cancelButton").addEventListener("click", () => dialog.close());
 $("presetSelect").addEventListener("change", event => usePreset(event.target.value));
-document.querySelectorAll(".setting-slider").forEach(input => input.addEventListener("input", () => updateOutput(input)));
-$("mixSlider").addEventListener("input", event => { $("mixValue").textContent = `${event.target.value}%`; });
+document.querySelectorAll(".setting-slider").forEach(input => input.addEventListener("input", () => onSliderLive(input)));
+$("mixSlider").addEventListener("input", event => {
+  $("mixValue").textContent = `${event.target.value}%`;
+  const doc = getDocument();
+  if (doc && lastRetouchLayers.length) refreshAllOpacities(doc).catch(() => {});
+});
 
 /* Журнал */
 $("logDrawerButton").addEventListener("click", () => {

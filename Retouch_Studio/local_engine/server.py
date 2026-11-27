@@ -1,4 +1,4 @@
-# Retouch Studio — локальний рушій пошуку облич + ретуш шкіри (0.8.9)
+# Retouch Studio — локальний рушій пошуку облич + ретуш шкіри (1.0.0-beta)
 # КРИТИЧНИЙ ФІКС 0.8.9: protocol_version = HTTP/1.1.
 #   Сервер 0.8.x відповідав по HTTP/1.0 і закривав з'єднання після кожної
 #   відповіді. Перша відповідь (наприклад /detect) проходила, а НАСТУПНИЙ
@@ -50,13 +50,25 @@ import base64
 import glob
 import hashlib
 import json
+import math
 import os
+import struct
 import sys
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-HOST = "127.0.0.1"
-PORT = 8765
+# numpy/cv2 потрібні для ретуші й детекції. Імпорт на старті: якщо бібліотеки
+# не встановлені — сервер УСЕ ОДНО запуститься і /health покаже проблему
+# (встановлюються через INSTALL_REQUIREMENTS.bat).
+try:
+    import numpy as np
+    import cv2
+except ImportError:
+    np = None
+    cv2 = None
+
+HOST = os.environ.get("RS_HOST", "127.0.0.1")
+PORT = int(os.environ.get("RS_PORT", "8765"))
 MODEL_PATH = os.environ.get("RS_MODEL_PATH") or r"D:\model AI fotoshop\face_landmarker.task"
 OFFICIAL_MODEL_SIZE = 3758596
 ENGINE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -608,8 +620,283 @@ def retouch_skin(pixels, width, height, faces_in, strength=35):
     return result.tobytes(), spots_total, faces_used, per_face, detector_used
 
 
+# ---------- Ретуш шкіри v1.0.0-beta: багатоефектний конвеєр із шарами ----------
+# КОЖЕН ефект повертається окремим RGBA-шаром (альфа = де змінено), щоб у
+# Photoshop кожен повзунок керував opacity свого шару (див. main.js).
+# moles=0 ЗА ЗАМОВЧУВАННЯМ → родинки ЗАЛИШАЮТЬСЯ (користувач сам вмикає їх прибирання).
+
+ENGINE_VERSION = "1.0.0-beta"
+
+EFFECT_DEFAULTS = {
+    "smoothing": 35, "blemish": 35, "wrinkles": 30, "moles": 0,
+    "redness": 30, "dodge": 20, "burn": 18, "texture": 90, "sharp": 12,
+    "hair": 25,
+}
+
+
+def _to_uint8(arr):
+    return np.clip(arr, 0, 255).astype(np.uint8)
+
+
+def _feather(alpha_bool, k=3):
+    """Розтушувати бінарну маску (0/1) у м'який альфа-канал 0..255."""
+    a = alpha_bool.astype(np.float32)
+    if k > 0:
+        a = cv2.GaussianBlur(a, (k * 2 + 1, k * 2 + 1), 0)
+    return np.clip(a * 255, 0, 255).astype(np.uint8)
+
+
+def _skin_mask(arr, box, kind):
+    """Адаптивна маска шкіри (медіана Cr/Cb із центру обличчя / кропу)."""
+    ycrcb = cv2.cvtColor(_to_uint8(arr), cv2.COLOR_RGB2YCrCb).astype(np.float32)
+    Y, Cr, Cb = ycrcb[:, :, 0], ycrcb[:, :, 1], ycrcb[:, :, 2]
+    h, w = arr.shape[:2]
+    if kind == "zone" or box is None:
+        sub = ycrcb[(Y > 25) & (Cr > 90) & (Cr < 160) & (Cb > 60) & (Cb < 150)]
+        if sub.size:
+            refCr, refCb = float(np.median(sub[:, 1])), float(np.median(sub[:, 2]))
+        else:
+            refCr, refCb = 145.0, 108.0
+    else:
+        x0 = int((box[0] + 0.15 * box[2]) * w); x1 = int((box[0] + 0.85 * box[2]) * w)
+        y0 = int((box[1] + 0.15 * box[3]) * h); y1 = int((box[1] + 0.85 * box[3]) * h)
+        sub = ycrcb[y0:y1, x0:x1]
+        sub = sub[sub[:, :, 0] > 25]
+        if sub.size:
+            refCr, refCb = float(np.median(sub[:, 1])), float(np.median(sub[:, 2]))
+        else:
+            refCr, refCb = 145.0, 108.0
+    tol = 18.0
+    skin = ((np.abs(Cr - refCr) < tol) & (np.abs(Cb - refCb) < tol) & (Y > 25)).astype(np.uint8)
+    if int(skin.sum()) < 300:
+        skin = ((Cr >= 128) & (Cr <= 185) & (Cb >= 70) & (Cb <= 140) & (Y > 25)).astype(np.uint8)
+    k = np.ones((5, 5), np.uint8)
+    skin = cv2.morphologyEx(skin, cv2.MORPH_CLOSE, k)
+    skin = cv2.morphologyEx(skin, cv2.MORPH_OPEN, k)
+    return skin
+
+
+def _lab(arr):
+    lab = cv2.cvtColor(_to_uint8(arr), cv2.COLOR_RGB2LAB).astype(np.float32)
+    return lab[:, :, 0], lab[:, :, 1], lab[:, :, 2]
+
+
+def _area_filter(spots, min_abs, max_abs, min_rel, max_rel):
+    n, labels, stats, _ = cv2.connectedComponentsWithStats(spots, 8)
+    out = np.zeros_like(spots)
+    area = spots.shape[0] * spots.shape[1]
+    lo = max(min_abs, int(area * min_rel)); hi = max(max_abs, int(area * max_rel))
+    for i in range(1, n):
+        a = int(stats[i, cv2.CC_STAT_AREA])
+        if lo <= a <= hi:
+            out[labels == i] = 255
+    out = cv2.dilate(out, np.ones((3, 3), np.uint8))
+    return out
+
+
+def _apply_smoothing(running, skin, smoothing, texture):
+    if smoothing <= 0:
+        return running, np.zeros(skin.shape, np.uint8)
+    r = 2 + (smoothing / 100.0) * 18
+    ksize = int(2 * math.ceil(r) + 1) | 1
+    low = cv2.GaussianBlur(_to_uint8(running), (ksize, ksize), r).astype(np.float32)
+    high = running - low
+    out = low + high * (texture / 100.0)
+    out = np.where(skin[..., None] > 0, out, running)
+    diff = np.mean(np.abs(out - running), axis=2)
+    alpha = ((skin > 0) & (diff > 2))
+    return out, alpha.astype(np.uint8)
+
+
+def _apply_blemish(running, skin, blemish):
+    if blemish <= 0:
+        return running, np.zeros(skin.shape, np.uint8)
+    L, a, _ = _lab(running)
+    medL = cv2.medianBlur(L.astype(np.uint8), 21).astype(np.float32)
+    dark = L < (medL - (12 - 0.08 * blemish))
+    medA = np.median(a[skin > 0]) if int(skin.sum()) else 0
+    red = a > (medA + (14 - 0.09 * blemish))
+    spots = ((dark | red) & (skin > 0)).astype(np.uint8) * 255
+    mask = _area_filter(spots, 6, 600, 0.000002, 0.006)
+    if not mask.any():
+        return running, np.zeros(skin.shape, np.uint8)
+    out = cv2.inpaint(_to_uint8(running), mask, 3, cv2.INPAINT_TELEA).astype(np.float32)
+    return out, mask
+
+
+def _apply_moles(running, skin, moles):
+    if moles <= 0:
+        return running, np.zeros(skin.shape, np.uint8)   # 0 → родинки ЗАЛИШАЮТЬСЯ
+    L, a, _ = _lab(running)
+    medL = cv2.medianBlur(L.astype(np.uint8), 21).astype(np.float32)
+    dark = L < (medL - (10 - 0.05 * moles))
+    medA = np.median(a[skin > 0]) if int(skin.sum()) else 0
+    # Допуск на "не червоне" росте з силою: темні родинки мають підвищений a*,
+    # тому при слабкій силі ловимо лише сіро-коричневі, при сильній — і темні.
+    tol = 6 + 0.12 * moles
+    notred = a < (medA + tol)
+    spots = ((dark & notred & (skin > 0))).astype(np.uint8) * 255
+    mask = _area_filter(spots, 40, 4000, 0.00002, 0.03)
+    if not mask.any():
+        return running, np.zeros(skin.shape, np.uint8)
+    out = cv2.inpaint(_to_uint8(running), mask, 3, cv2.INPAINT_TELEA).astype(np.float32)
+    return out, mask
+
+
+def _apply_wrinkles(running, skin, wrinkles):
+    if wrinkles <= 0:
+        return running, np.zeros(skin.shape, np.uint8)
+    L, _, _ = _lab(running)
+    gx = cv2.Sobel(L, cv2.CV_32F, 1, 0, ksize=3)
+    gy = cv2.Sobel(L, cv2.CV_32F, 0, 1, ksize=3)
+    grad = np.sqrt(gx * gx + gy * gy)
+    medL = cv2.medianBlur(L.astype(np.uint8), 15).astype(np.float32)
+    lines = (grad > 6) & (L < medL - 4) & (skin > 0)
+    if not lines.any():
+        return running, np.zeros(skin.shape, np.uint8)
+    r = 2 + (wrinkles / 100.0) * 10
+    ksize = int(2 * math.ceil(r) + 1) | 1
+    low = cv2.GaussianBlur(_to_uint8(running), (ksize, ksize), r).astype(np.float32)
+    t = wrinkles / 100.0
+    out = np.where(lines[..., None], running * (1 - t) + low * t, running)
+    return out, lines.astype(np.uint8)
+
+
+def _apply_redness(running, skin, redness):
+    if redness <= 0:
+        return running, np.zeros(skin.shape, np.uint8)
+    L, a, b = _lab(running)
+    medA = np.median(a[skin > 0]) if int(skin.sum()) else 0
+    # Ціль — тільки ділянки ЧЕРВОНІШІ за медіану шкіри (щоки/ніс/прищі).
+    # Рівномірно "знебарвлювати" все обличчя — неправильно.
+    excess = a - medA
+    t = np.clip(excess / 20.0, 0.0, 1.0) * (redness / 100.0) * 0.8
+    t = t * (skin > 0)
+    out_a = a * (1.0 - t)
+    out = cv2.cvtColor(_to_uint8(np.stack([L, out_a, b], 2)), cv2.COLOR_LAB2RGB).astype(np.float32)
+    out = np.where(skin[..., None] > 0, out, running)
+    alpha = (t > 0.03) & (skin > 0)
+    return out, alpha.astype(np.uint8)
+
+
+def _apply_dodge(running, skin, amount):
+    if amount <= 0:
+        return running, np.zeros(skin.shape, np.uint8)
+    g = cv2.cvtColor(_to_uint8(running), cv2.COLOR_RGB2GRAY).astype(np.float32)
+    medG = float(np.median(g[skin > 0])) if int(skin.sum()) else 128.0
+    # Відносно тону ШКІРИ, а не абсолютних 128: темна шкіра не "спалюється",
+    # світла не пересвічується. Підсвітлюємо тіні (тіні під очима, складки).
+    lift = np.clip((medG - g) / 255.0, 0, 1) * (amount / 100.0) * 0.6
+    out = running * (1 + lift[..., None])
+    out = np.where(skin[..., None] > 0, out, running)
+    delta = np.abs(out - running).mean(axis=2)
+    alpha = ((skin > 0) & (delta > 1.0))   # тільки там, де це видно
+    return out, alpha.astype(np.uint8)
+
+
+def _apply_burn(running, skin, amount):
+    if amount <= 0:
+        return running, np.zeros(skin.shape, np.uint8)
+    g = cv2.cvtColor(_to_uint8(running), cv2.COLOR_RGB2GRAY).astype(np.float32)
+    medG = float(np.median(g[skin > 0])) if int(skin.sum()) else 128.0
+    # Затемнюємо ЛИШЕ ділянки світліші за медіану шкіри (блиски лоба/носа/вилиць).
+    drop = np.clip((g - medG) / 255.0, 0, 1) * (amount / 100.0) * 0.6
+    out = running * (1 - drop[..., None])
+    out = np.where(skin[..., None] > 0, out, running)
+    delta = np.abs(out - running).mean(axis=2)
+    alpha = ((skin > 0) & (delta > 1.0))   # тільки там, де це видно
+    return out, alpha.astype(np.uint8)
+
+
+def _apply_sharpen(running, skin, sharp):
+    if sharp <= 0:
+        return running, np.zeros(skin.shape, np.uint8)
+    blur = cv2.GaussianBlur(_to_uint8(running), (0, 0), 1.5).astype(np.float32)
+    high = running - blur
+    out = running + high * (sharp / 100.0) * 0.8
+    g = cv2.cvtColor(_to_uint8(running), cv2.COLOR_RGB2GRAY).astype(np.float32)
+    gx = cv2.Sobel(g, cv2.CV_32F, 1, 0, ksize=3); gy = cv2.Sobel(g, cv2.CV_32F, 0, 1, ksize=3)
+    edge = np.sqrt(gx * gx + gy * gy) > 12
+    # Різкість — для рис (очі/губи/брови): беремо краї ПОВЗ шкіри (розширену),
+    # щоб тканина/прикраси поза обличчям не чіпались.
+    skin_wide = cv2.dilate(skin, np.ones((31, 31), np.uint8))
+    alpha = edge & (skin_wide > 0)
+    return out, alpha.astype(np.uint8)
+
+
+def _layer_bytes(rgb_float, alpha_bool, feather=3):
+    rgba = np.dstack([_to_uint8(rgb_float), _feather(alpha_bool, feather)])
+    return base64.b64encode(rgba.tobytes()).decode("ascii")
+
+
+def retouch_pipeline(pixels, width, height, faces_in, params, skin_ref=None, person_token=None):
+    p = {}
+    for k in EFFECT_DEFAULTS:
+        try:
+            p[k] = max(0, min(100, float(params.get(k, EFFECT_DEFAULTS[k]))))
+        except Exception:
+            p[k] = EFFECT_DEFAULTS[k]
+    expected = width * height * 3
+    if len(pixels) != expected:
+        raise ValueError(f"Розмір даних не збігається: {len(pixels)} замість {expected}")
+    arr = np.frombuffer(bytes(pixels), dtype=np.uint8).reshape((height, width, 3)).astype(np.float32)
+    box = None; kind = "face"
+    for f in (faces_in or []):
+        try:
+            x, y, w, h = float(f["x"]), float(f["y"]), float(f["w"]), float(f["h"])
+            if 0 <= x <= 1 and 0 <= y <= 1 and w > 0.01 and h > 0.01:
+                box = (x, y, w, h); kind = f.get("kind", "face"); break
+        except Exception:
+            pass
+    skin = _skin_mask(arr, box, kind)
+    new_skin_ref = skin_ref
+    if skin.any():
+        ycrcb = cv2.cvtColor(_to_uint8(arr), cv2.COLOR_RGB2YCrCb).astype(np.float32)
+        m = skin > 0
+        if m.any():
+            new_skin_ref = {"Cr": round(float(np.median(ycrcb[:, :, 1][m]))),
+                            "Cb": round(float(np.median(ycrcb[:, :, 2][m])))}
+    base = arr.copy()
+    layers = []
+    spots_total = 0
+
+    def step(eid, out, alpha):
+        """Шар ефекту: ПІКСЕЛІ = оригінал + ТІЛЬКИ цей ефект; альфа = де змінено.
+        Обрізаємо до bounding box альфи — економимо трафік і пам'ять UXP.
+        Усі шари в режимі normal (вміст уже скомпонований), opacity керує силою."""
+        m = alpha > 0
+        if not bool(m.any()):
+            return
+        ys, xs = np.where(m)
+        x0, x1 = int(xs.min()), int(xs.max()) + 1
+        y0, y1 = int(ys.min()), int(ys.max()) + 1
+        layers.append({
+            "id": eid, "blend": "normal",
+            "left": x0, "top": y0,
+            "width": x1 - x0, "height": y1 - y0,
+            "pixels": _layer_bytes(out[y0:y1, x0:x1], alpha[y0:y1, x0:x1]),
+        })
+
+    # КОЖЕН ефект рахується від ОРИГІНАЛУ: шар містить лише свій ефект, тож
+    # повзунки (opacity шарів) працюють незалежно один від одного.
+    o, a = _apply_smoothing(base, skin, p["smoothing"], p["texture"]); step("smoothing", o, a)
+    o, a = _apply_wrinkles(base, skin, p["wrinkles"]); step("wrinkles", o, a)
+    o, a = _apply_blemish(base, skin, p["blemish"])
+    if a.any(): spots_total += int(cv2.connectedComponents(a)[0] - 1)
+    step("blemish", o, a)
+    o, a = _apply_moles(base, skin, p["moles"])
+    if a.any(): spots_total += int(cv2.connectedComponents(a)[0] - 1)
+    step("moles", o, a)
+    o, a = _apply_redness(base, skin, p["redness"]); step("redness", o, a)
+    o, a = _apply_dodge(base, skin, p["dodge"]); step("dodge", o, a)
+    o, a = _apply_burn(base, skin, p["burn"]); step("burn", o, a)
+    o, a = _apply_sharpen(base, skin, p["sharp"]); step("sharpen", o, a)
+    step("hair", base, np.zeros(skin.shape, np.uint8))  # заглушка (допилюємо): порожня альфа → не потрапить у відповідь
+    return layers, spots_total, new_skin_ref
+
+
 class Handler(BaseHTTPRequestHandler):
-    server_version = "RetouchStudioLocalEngine/0.8.9"
+    server_version = "RetouchStudioLocalEngine/1.0.0-beta"
     # HTTP/1.1 із keep-alive: без цього другий запит підряд від UXP fetch
     # падає з «Network request failed» (з'єднання вже закрито сервером).
     protocol_version = "HTTP/1.1"
@@ -640,7 +927,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, {
                 "ok": True,
                 "service": "retouch-studio-local-engine",
-                "version": "0.8.9",
+                "version": ENGINE_VERSION,
                 "model": model_info(),
                 "extras": {
                     "blaze_full": bool(find_model_file("blaze_face_full_range*.tflite")),
@@ -688,6 +975,7 @@ class Handler(BaseHTTPRequestHandler):
             last_diag["elapsed_ms"] = elapsed_ms
             self._json(200, {
                 "ok": True,
+                "engine_version": ENGINE_VERSION,
                 "faces": faces,
                 "count": len(faces),
                 "detector": detector,
@@ -711,24 +999,57 @@ class Handler(BaseHTTPRequestHandler):
             height = int(payload["height"])
             pixels = base64.b64decode(payload["pixels"], validate=False)
             faces_in = payload.get("faces") or []
-            strength = payload.get("strength", 35)
-            log(f"Ретуш: {width}×{height}, {len(pixels)} байт, облич надано: {len(faces_in)}, strength={strength}")
+            params = payload.get("params") or {}
+            skin_ref = payload.get("skin_ref")
+            person_token = payload.get("person_token")
+            log(f"РЕТУШ v1.0.0-beta: {width}×{height}, облич: {len(faces_in)}, "
+                f"параметри: " + ", ".join(f"{k}={params.get(k, EFFECT_DEFAULTS[k])}" for k in EFFECT_DEFAULTS))
             t0 = time.time()
-            out_bytes, spots, faces_used, per_face, detector_used = retouch_skin(pixels, width, height, faces_in, strength)
-            out_b64 = base64.b64encode(out_bytes).decode("ascii")
+            layers, spots, new_skin_ref = retouch_pipeline(pixels, width, height, faces_in, params, skin_ref, person_token)
             elapsed = int((time.time() - t0) * 1000)
-            log(f"Ретуш: готово за {elapsed} мс · дефектів: {spots}")
-            self._json(200, {
-                "ok": True,
-                "width": width,
-                "height": height,
-                "pixels": out_b64,
-                "spots": spots,
-                "faces_used": faces_used,
-                "per_face": per_face,
-                "detector": detector_used,
-                "elapsed_ms": elapsed,
-            })
+            log(f"РЕТУШ: {len(layers)} шарів, {spots} дефектів, {elapsed} мс")
+            if int(payload.get("contract") or 1) >= 2:
+                # БІНАРНИЙ ВІДПОВІДЬ (contract 2): без base64 і без JSON-рядків із
+                # пікселями — у 2.7 раза менше пам'яті на обох сторонах.
+                # Формат: [магія "RS02"][u32 довжина meta][meta JSON utf8][сирі RGBA шари по черзі]
+                meta_layers = []
+                blobs = []
+                offset = 0
+                for L in layers:
+                    pix = base64.b64decode(L["pixels"])
+                    meta_layers.append({
+                        "id": L["id"], "blend": L["blend"],
+                        "left": L["left"], "top": L["top"],
+                        "width": L["width"], "height": L["height"],
+                        "offset": offset, "length": len(pix),
+                    })
+                    blobs.append(pix)
+                    offset += len(pix)
+                meta = {
+                    "ok": True, "contract": 2, "engine_version": ENGINE_VERSION,
+                    "width": width, "height": height, "layers": meta_layers,
+                    "spots": spots, "skin_ref": new_skin_ref, "elapsed_ms": elapsed,
+                }
+                mb = json.dumps(meta, ensure_ascii=False).encode("utf-8")
+                body = struct.pack("<4sII", b"RS02", len(mb), len(blobs)) + mb + b"".join(blobs)
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Content-Length", str(len(body)))
+                self._cors()
+                self.end_headers()
+                self.wfile.write(body)
+            else:
+                self._json(200, {
+                    "ok": True,
+                    "contract": 1,
+                    "engine_version": ENGINE_VERSION,
+                    "width": width,
+                    "height": height,
+                    "layers": layers,
+                    "spots": spots,
+                    "skin_ref": new_skin_ref,
+                    "elapsed_ms": elapsed,
+                })
         except Exception as error:
             log("ПОМИЛКА /retouch-skin:", repr(error))
             self._json(500, {"ok": False, "error": str(error)})
@@ -738,7 +1059,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    log(f"Запуск локального рушія Retouch Studio 0.8.9 · python {sys.version.split()[0]}")
+    log(f"Запуск локального рушія Retouch Studio 1.0.0-beta · python {sys.version.split()[0]}")
     info = model_info()
     if "size" in info:
         log(f"Модель (тільки читання): {info['path']} · {info['size']} байт · sha1 {info['sha1_8']} · "

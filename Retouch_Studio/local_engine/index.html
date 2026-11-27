@@ -2,11 +2,11 @@
 <html lang="uk">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Retouch Studio v1.0.3</title><link rel="stylesheet" href="styles.css">
+<title>Retouch Studio v1.0.0-beta</title><link rel="stylesheet" href="styles.css">
 </head>
 <body>
   <main class="launcher">
-    <header><img src="icons/panel-dark@2x.png" alt=""><div><b>Retouch Studio v1.0.3</b><small>Ретуш у великому робочому вікні</small></div></header>
+    <header><img src="icons/panel-dark@2x.png" alt=""><div><b>Retouch Studio v1.0.0-beta</b><small>Ретуш у великому робочому вікні</small></div></header>
     <div class="doc-strip"><span class="status-dot"></span><span id="docName">Перевіряю документ Photoshop…</span><button id="refreshDoc" class="refresh" title="Оновити документ" aria-label="Оновити документ"><img class="ui-icon" src="icons/refresh.png" alt=""></button></div>
     <div id="docMeta" class="doc-meta">Відкрийте фото у Photoshop.</div>
     <button id="openWorkspace" class="primary">Відкрити ретуш</button>
@@ -15,7 +15,7 @@
 
   <dialog id="workspace" aria-label="Робоче вікно Retouch Studio">
     <div class="workspace">
-      <div class="titlebar"><div class="title-left"><img class="brand-mark" src="icons/panel-dark@2x.png" alt=""><b>Retouch Studio v1.0.3</b><span class="filename" id="workspaceDocName"></span></div><div class="window-controls"><button id="closeWindow" class="close" aria-label="Закрити">×</button></div></div>
+      <div class="titlebar"><div class="title-left"><img class="brand-mark" src="icons/panel-dark@2x.png" alt=""><b>Retouch Studio v1.0.0-beta</b><span class="filename" id="workspaceDocName"></span></div><div class="window-controls"><button id="closeWindow" class="close" aria-label="Закрити">×</button></div></div>
       <div class="topbar">
         <button id="compareButton" class="tool" title="Показати або приховати шар результату ретуші: ДО — приховано, ПІСЛЯ — показано"><img class="ui-icon" src="icons/compare.png" alt="">До / Після</button>
         <button id="maskButton" class="tool"><img class="ui-icon" src="icons/mask.png" alt="">Маска</button>
@@ -46,11 +46,14 @@
           </select></label>
           <p class="intro">Попередній перегляд змінюється окремо від оригіналу</p>
           <section class="group"><h2>Зони ретуші</h2><div class="check-grid"><label><input type="checkbox" id="faceOn" checked> Лице</label><label><input type="checkbox" id="neckOn" checked> Шия</label><label><input type="checkbox" id="handsOn" checked> Руки</label><label><input type="checkbox" id="legsOn" checked> Ноги</label></div><div class="hint">Руки/Ноги: пензлем (зліва) намалюйте шкіру — зони підуть у ретуш</div></section>
-          <details class="group" open><summary>Шкіра · дрібні дефекти</summary><label class="check-line"><input type="checkbox" checked> Прищики й плями</label><div class="slider-row"><span>Сила</span><output id="blemishOut">35%</output></div><input class="setting-slider" data-output="blemishOut" type="range" min="0" max="100" value="35"><div class="hint">Зберігати пори й природну текстуру</div></details>
+          <details class="group" open><summary>Згладжування шкіри</summary><div class="slider-row"><span>Сила згладжування</span><output id="smoothingOut">35%</output></div><input class="setting-slider" data-output="smoothingOut" type="range" min="0" max="100" value="35"><div class="hint">Шовковиста шкіра зі збереженням пір. Забагато — зменшіть повзунок.</div></details>
+          <details class="group"><summary>Зморшки</summary><div class="slider-row"><span>Пом'якшення зморшок</span><output id="wrinklesOut">30%</output></div><input class="setting-slider" data-output="wrinklesOut" type="range" min="0" max="100" value="30"><div class="hint">0% — залишити як є.</div></details>
+          <details class="group"><summary>Плями й прищі</summary><div class="slider-row"><span>Сила очищення</span><output id="blemishOut">35%</output></div><input class="setting-slider" data-output="blemishOut" type="range" min="0" max="100" value="35"><div class="hint">Тимчасові плями та прищі.</div></details>
+          <details class="group"><summary>Родинки</summary><div class="slider-row"><span>Прибрати родинки</span><output id="molesOut">0%</output></div><input class="setting-slider" data-output="molesOut" type="range" min="0" max="100" value="0"><div class="hint">0% — родинки ЗАЛИШАЮТЬСЯ. Посуньте вгору, щоб прибрати; на 0 — повернуться.</div></details>
+          <details class="group"><summary>Почервоніння</summary><div class="slider-row"><span>Прибрати почервоніння</span><output id="rednessOut">30%</output></div><input class="setting-slider" data-output="rednessOut" type="range" min="0" max="100" value="30"><div class="hint">Зменшує червоність шкіри.</div></details>
           <details class="group"><summary>Dodge &amp; Burn</summary><div class="slider-row"><span>Dodge · висвітлити</span><output id="dodgeOut">20%</output></div><input class="setting-slider" data-output="dodgeOut" type="range" min="0" max="100" value="20"><div class="slider-row"><span>Burn · затемнити</span><output id="burnOut">18%</output></div><input class="setting-slider" data-output="burnOut" type="range" min="0" max="100" value="18"></details>
-          <details class="group"><summary>Волоски на шкірі</summary><div class="slider-row"><label><input type="checkbox" checked> Обличчя</label><output id="hairFaceOut">25%</output></div><input class="setting-slider" data-output="hairFaceOut" type="range" min="0" max="100" value="25"><div class="slider-row"><label><input type="checkbox" checked> Шия</label><output id="hairNeckOut">40%</output></div><input class="setting-slider" data-output="hairNeckOut" type="range" min="0" max="100" value="40"><div class="hint">Окреме регулювання для обличчя й шиї</div></details>
-          <details class="group"><summary>Різкість · окремо від ретуші</summary><div class="slider-row"><span>Сила різкості</span><output id="sharpOut">12%</output></div><input class="setting-slider" data-output="sharpOut" type="range" min="0" max="100" value="12"><div class="hint">Застосувати різкість до:</div><div class="check-grid"><label><input type="checkbox" checked> Очі</label><label><input type="checkbox"> Губи</label><label><input type="checkbox"> Брови</label><label><input type="checkbox"> Волосся</label></div></details>
-          <details class="group"><summary>Текстура</summary><div class="slider-row"><span>Зберегти текстуру шкіри</span><output id="textureOut">90%</output></div><input class="setting-slider" data-output="textureOut" type="range" min="0" max="100" value="90"></details>
+          <details class="group"><summary>Різкість · окремо від ретуші</summary><div class="slider-row"><span>Сила різкості</span><output id="sharpOut">12%</output></div><input class="setting-slider" data-output="sharpOut" type="range" min="0" max="100" value="12"><div class="hint">Різкість рис (очі/губи/брови).</div></details>
+          <details class="group"><summary>Текстура</summary><div class="slider-row"><span>Зберегти текстуру шкіри</span><output id="textureOut">90%</output></div><input class="setting-slider" data-output="textureOut" type="range" min="0" max="100" value="90"><div class="hint">Скільки пір залишити (вище — натуральніше).</div></details>
           <div class="layer-note">☑ Оригінал не змінюється · маска прев’ю — візуальна, ретуш буде на окремих шарах</div>
         </aside>
       </div>
