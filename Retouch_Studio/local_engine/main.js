@@ -5,6 +5,9 @@ const frameEl = document.querySelector(".image-frame");
 
 let currentDocument = null;
 let previewImage = null;          // {width, height} джерела прев’ю
+let originalPreviewURI = null;    // dataURI/BlobURL оригіналу (ДО ретуші)
+let retouchedPreviewURI = null;   // dataURI композита з шарами ретуші (ПІСЛЯ)
+let previewIsRetouched = false;   // що зараз показано у вікні плагіна
 let localEngineReady = false;
 let healthCheckInFlight = null;
 let detectedFaces = [];
@@ -641,6 +644,7 @@ async function drawDocumentPreview(doc) {
     previewImage = { width: image.width, height: image.height };
     refW = image.width;
     zoom = 1; panX = 0; panY = 0;
+    originalPreviewURI = null; retouchedPreviewURI = null; previewIsRetouched = false;
     $("zoomValue").textContent = "100%";
     diag(`getPixels OK: ${image.width}×${image.height}, каналів ${image.components}`);
     loadingText.textContent = "Кодую JPEG в самому Photoshop (офіційний шлях)…";
@@ -655,6 +659,7 @@ async function drawDocumentPreview(doc) {
     layoutPhoto();
     try {
       await smartWaitImage(photo, `data:image/jpeg;base64,${jpegBase64}`, 12000, "A·JPEG dataURI");
+      originalPreviewURI = `data:image/jpeg;base64,${jpegBase64}`;
       diag("Шлях A успішний (офіційний).");
     } catch (errorA) {
       const msgA = errorText(errorA);
@@ -667,6 +672,7 @@ async function drawDocumentPreview(doc) {
       diag(`BMP готовий: ${blob.size} байт`);
       objectUrl = URL.createObjectURL(blob);
       await smartWaitImage(photo, objectUrl, 8000, "B·BMP objectURL");
+      originalPreviewURI = objectUrl;
       diag("Шлях B успішний (запасний).");
     }
     layoutPhoto();
@@ -1005,16 +1011,26 @@ async function createTestDocument() {
   button.disabled = true;
   try {
     let newId = null;
+    /* КРИТИЧНО: batchPlay duplicate НЕ повертає ID — як і зі шарами,
+       шукаємо копію за РІЗНИЦЕЮ списку документів до/після створення. */
+    const beforeDocIds = new Set((app.documents || []).map(d => d.id));
     await withTimeout(core.executeAsModal(async () => {
       const bp = require("photoshop").action.batchPlay;
       const results = await bp([{ _obj: "duplicate", _target: [{ _ref: "document", _enum: "ordinal", _value: "targetEnum" }] }], {});
       const r0 = results && results[0];
       newId = r0 ? (r0.documentID || (r0.document && (r0.document._id || r0.document.documentID))) : null;
-      if (!newId) {
-        const cand = getDocument();
-        if (cand && cand.id !== orig.id) newId = cand.id;
-      }
-      if (!newId) throw new Error("Photoshop не повернув ID копії документа (див. журнал).");
+    }), 60000, "Photoshop не створив копію за 60 с.");
+    if (!newId) {
+      const added = (app.documents || []).filter(d => !beforeDocIds.has(d.id));
+      if (added.length) newId = added[0].id;
+    }
+    if (!newId) {
+      const cand = getDocument();
+      if (cand && cand.id !== orig.id) newId = cand.id;
+    }
+    if (!newId) throw new Error("Photoshop не повернув ID копії документа (див. журнал).");
+    await withTimeout(core.executeAsModal(async () => {
+      const bp = require("photoshop").action.batchPlay;
       const srcW = Math.round(Number(orig.width) || 0);
       const srcH = Math.round(Number(orig.height) || 1);
       const iw = Math.min(1800, Math.max(64, srcW));
@@ -1379,6 +1395,7 @@ async function retouchSkinTest() {
     lastRetouchLayers = Object.values(effectLayerIdMap);
     compareHidden = false;
     diag(`РЕТУШ: готово — ${lastRetouchLayers.length} шарів на окремих шарах. Оригінальні шари не чіпалися.`);
+    await refreshRetouchPreview(doc);   // показати результат у вікні плагіна (ДО/ПІСЛЯ працює і тут)
     toast(`Готово: ${spotsTotal} дефектів. Кожен повзунок керує своїм шаром — рухайте їх і дивіться «До / Після».`);
     $("canvasMessage").textContent = `Ретуш: ${spotsTotal} дефектів на ${lastRetouchLayers.length} шарах · оригінал недоторканий`;
     $("resolutionInfo").textContent = "Оригінальні шари недоторкані · кожен ефект на своєму шарі";
@@ -1403,10 +1420,36 @@ async function retouchSkinTest() {
 }
 
 /* ---------- До / Після: показати або приховати шар результату ---------- */
+/* ПІСЛЯ ретуші: показати у вікні плагіна композит документу (з шарами ретуші).
+   Тепер «До / Після» перемикає прев'ю плагіна ОРИГІНАЛ ↔ РЕЗУЛЬТАТ. */
+async function refreshRetouchPreview(doc) {
+  if (!doc) return;
+  try {
+    diag("ПІСЛЯ: зчитую композит документу для прев’ю результату…");
+    const result = await withTimeout(imaging.getPixels({
+      documentID: doc.id, targetSize: { width: 2000 },
+      colorSpace: "RGB", componentSize: 8, applyAlpha: true
+    }), 30000, "Photoshop не відповів на запит композита за 30 с.");
+    const image = result.imageData;
+    const jpegBase64 = await withTimeout(
+      imaging.encodeImageData({ imageData: image, base64: true }),
+      20000, "encodeImageData (композит) не відповів за 20 с."
+    );
+    retouchedPreviewURI = `data:image/jpeg;base64,${jpegBase64}`;
+    const photo = $("photoImage");
+    photo.style.display = "block";
+    await smartWaitImage(photo, retouchedPreviewURI, 12000, "RS·композит dataURI");
+    previewIsRetouched = true;
+    diag("ПІСЛЯ: прев’ю показує результат. «До / Після» перемикає оригінал ↔ результат.");
+  } catch (error) {
+    diag(`ПІСЛЯ: прев’ю результату не вдалось (${errorText(error)}) — результат дивіться у документі Photoshop.`);
+  }
+}
+
 async function toggleCompare() {
   const doc = getDocument();
   if (!doc || !lastRetouchLayers.length) {
-    toast("Спершу зробіть «Ретуш шкіри» — тоді «До / Після» перемкне шар результату.");
+    toast("Спершу зробіть «Ретуш шкіри» — тоді «До / Після» перемкне оригінал ↔ результат.");
     return;
   }
   try {
@@ -1421,10 +1464,23 @@ async function toggleCompare() {
       }
     });
     compareHidden = !compareHidden;
-    toast(compareHidden ? "ДО: шар результату приховано." : "ПІСЛЯ: шар результату показано.");
+    /* Синхронно перемикаємо і прев’ю плагіна: ПІСЛЯ = композит, ДО = оригінал. */
+    const photo = $("photoImage");
+    if (photo && retouchedPreviewURI) {
+      const wantRetouched = !compareHidden;
+      if (wantRetouched !== previewIsRetouched) {
+        const uri = wantRetouched ? retouchedPreviewURI : originalPreviewURI;
+        if (uri) {
+          photo.style.display = "block";
+          try { await smartWaitImage(photo, uri, 12000, "До/Після прев’ю"); previewIsRetouched = wantRetouched; }
+          catch (e) { diag(`ДО/ПІСЛЯ: прев’ю не перемкнулось (${errorText(e)})`); }
+        }
+      }
+    }
+    toast(compareHidden ? "ДО: результат приховано — бачите оригінал." : "ПІСЛЯ: результат показано.");
     $("canvasMessage").textContent = compareHidden
-      ? "ДО — результат приховано (бачите оригінал)"
-      : "ПІСЛЯ — результат показано (шар «Дефекти шкіри (авто)»)";
+      ? "ДО — бачите оригінал без ретуші"
+      : "ПІСЛЯ — бачите результат ретуші";
   } catch (error) {
     diag(`ДО/ПІСЛЯ помилка: ${errorText(error)}`);
     toast(`Не вдалося перемкнути: ${errorText(error)}`);
@@ -1668,8 +1724,13 @@ async function launchEngineViaProtocol() {
         if (tries > 15) clearInterval(timer);
       }, 2000);
     } else {
-      diag("ЗАПУСК: shell.openExternal відсутній у цій версії UXP — запустіть START_LOCAL_ENGINE.bat вручну.");
-      toast("Протокол недоступний у цій версії UXP — запустіть .bat вручну (подробиці в Журналі).");
+      /* Ця версія UXP відхиляє retouchstudio:// навіть після реєстрації —
+         даємо користувачу чесну покрокову інструкцію запуску з папки. */
+      diag("ЗАПУСК: ця версія UXP не приймає протокол retouchstudio:// — запуск вручну:");
+      diag("ЗАПУСК: 1) відкрийте папку рушія (де лежить START_LOCAL_ENGINE.bat)");
+      diag("ЗАПУСК: 2) подвійний клік START_LOCAL_ENGINE.bat і тримайте чорне вікно відкритим");
+      diag("ЗАПУСК: 3) чіп у панелі стане зеленим за ~10 с");
+      toast("Кнопку заблокував UXP (протокол відхилено). Запустіть START_LOCAL_ENGINE.bat у папці рушія і тримайте вікно відкритим. Покроково — у Журналі.");
       openLogDrawer();
     }
   } catch (error) {
