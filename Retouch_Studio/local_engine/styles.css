@@ -11,9 +11,17 @@ body.ws-open .launcher{display:none !important}.workspace{position:relative;heig
 .settings-io{display:flex;gap:6px;margin:6px 0 2px}.settings-io .tool{flex:1;font-size:11px}
 
 /* Міні-панель: кнопка РОЗМІРОМ ПІД СЛОВО (не на всю ширину панелі). */
-.launcher-mini{padding:2px;display:flex;flex-direction:column;gap:2px;align-items:flex-start}
-.launcher-mini .primary{width:auto;min-width:0;min-height:16px;font-size:10px;padding:1px 4px;border-radius:3px;line-height:1.2;align-self:flex-start}
-.launcher-mini .tool{min-height:16px;font-size:10px;padding:1px 4px;border-radius:3px;width:auto}
+/* Міні-запускач: компактна картка ПО ЦЕНТРУ панелі — охайно виглядає за
+   будь-якого розміру, який Photoshop відновив після перезавантаження. */
+.launcher-mini{display:flex;align-items:center;justify-content:center;padding:10px;min-height:100%}
+.mini-card{display:flex;flex-direction:column;align-items:center;gap:7px;background:#262931;border:1px solid #3d414a;border-radius:10px;padding:18px 24px;box-shadow:0 8px 26px #00000055;max-width:280px;text-align:center}
+.mini-card img{width:36px;height:36px}
+.mini-card b{font-size:13px;color:#f0f0f2}
+.mini-card b span{color:#b9a6e6;font-weight:600;font-size:11px}
+.mini-card small{color:#9aa0ab;font-size:10px}
+.mini-card .primary{width:auto;min-width:170px;min-height:32px;font-size:12px;padding:7px 18px}
+.mini-card .tool{min-height:25px;font-size:11px;padding:4px 12px;width:auto;background:transparent}
+.mini-card .mini-hint{max-width:240px;line-height:1.5;margin-top:2px}
 
 /* --- 0.9.0: tochna heometriya, zoom, maska poperedn'oho perélyadu --- */
 .image-frame{overflow:hidden}

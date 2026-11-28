@@ -23,7 +23,7 @@ let currentDocument = null;
 let previewImage = null;          // {width, height} джерела прев’ю
 /* НОМЕР ЗБІРКИ: виден у заголовку вікна і в чіпі рушія — щоб завжди було
    видно, яка збірка встановлена (легко перевірити перед відкатом на стару). */
-const BUILD_VERSION = "1.2.9";
+const BUILD_VERSION = "1.3.0";
 let originalPreviewURI = null;    // dataURI/BlobURL оригіналу (ДО ретуші)
 let retouchedPreviewURI = null;   // dataURI композита з шарами ретуші (ПІСЛЯ)
 let previewIsRetouched = false;   // що зараз показано у вікні плагіна
@@ -1686,7 +1686,7 @@ function closeWorkspacePanel() {
   dialog.classList.remove("open");
   document.body.classList.remove("ws-open");
   const launcher = document.querySelector(".launcher");
-  if (launcher) launcher.style.display = "block";
+  if (launcher) launcher.style.display = "flex";
   if (hiResTimer) { clearTimeout(hiResTimer); hiResTimer = null; }
 }
 
@@ -1984,14 +1984,14 @@ async function openWorkspaceOnce() {
     await openWorkspace();
   } catch (error) {
     diag(`ВІДКРИТТЯ вікна не вдалось: ${errorText(error)}`);
-    if (launcher) launcher.style.display = "block";
+    if (launcher) launcher.style.display = "flex";
   }
 }
 
 function bootPanel() {
   try {
     const launcher = document.querySelector(".launcher");
-    if (launcher) launcher.style.display = "block";
+    if (launcher) launcher.style.display = "flex";
     const ws = $("workspace");
     if (ws && !ws.style.display) ws.style.display = "none";
     diag("Панель готова. Ретуш відкриється після кліку по ярлику RS або кнопки «Відкрити ретуш».");
