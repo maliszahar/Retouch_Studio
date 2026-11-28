@@ -23,7 +23,7 @@ let currentDocument = null;
 let previewImage = null;          // {width, height} джерела прев’ю
 /* НОМЕР ЗБІРКИ: виден у заголовку вікна і в чіпі рушія — щоб завжди було
    видно, яка збірка встановлена (легко перевірити перед відкатом на стару). */
-const BUILD_VERSION = "1.3.4";
+const BUILD_VERSION = "1.3.5";
 let originalPreviewURI = null;    // dataURI/BlobURL оригіналу (ДО ретуші)
 let retouchedPreviewURI = null;   // dataURI композита з шарами ретуші (ПІСЛЯ)
 let previewIsRetouched = false;   // що зараз показано у вікні плагіна
@@ -2013,6 +2013,8 @@ if (miniRetry) miniRetry.addEventListener("click", recoverEngine);
 try {
   const tbTitle = document.querySelector(".titlebar b");
   if (tbTitle) tbTitle.textContent = `Retouch Studio v1.0.0-beta · build ${BUILD_VERSION}`;
+  const miniBuild = $("miniBuild");
+  if (miniBuild) miniBuild.textContent = `збірка ${BUILD_VERSION}`;
 } catch (_) {}
 
 /* ---------- ПАНЕЛЬ СТАРТУЄ ТИХО (відгук користувача) ----------
@@ -2080,5 +2082,19 @@ try {
   window.addEventListener("focus", () => {
     if (Date.now() - BOOT_TIME < 2500) return;
     if (getDocument()) openWorkspaceOnce();
+  });
+  document.addEventListener("focusin", () => {
+    if (Date.now() - BOOT_TIME < 2500) return;
+    if (getDocument()) openWorkspaceOnce();
+  });
+} catch (_) {}
+/* Клік будь-де по картці запускача = «відкрити ретуш» (крім кнопки «⟳ Рушій»):
+   коли панель уже видима, клік по ярлику RS не досягає нашого DOM — цей
+   запасний клік робить відкриття одним дотиком у будь-якому разі. */
+try {
+  const miniCard = $("miniCard");
+  if (miniCard) miniCard.addEventListener("click", (event) => {
+    if (event.target && event.target.closest && event.target.closest("#engineRetryMini")) return;
+    openWorkspaceOnce();
   });
 } catch (_) {}
