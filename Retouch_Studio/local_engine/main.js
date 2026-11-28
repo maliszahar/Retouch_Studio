@@ -7,7 +7,7 @@ let currentDocument = null;
 let previewImage = null;          // {width, height} джерела прев’ю
 /* НОМЕР ЗБІРКИ: виден у заголовку вікна і в чіпі рушія — щоб завжди було
    видно, яка збірка встановлена (легко перевірити перед відкатом на стару). */
-const BUILD_VERSION = "1.1.5";
+const BUILD_VERSION = "1.1.6";
 let originalPreviewURI = null;    // dataURI/BlobURL оригіналу (ДО ретуші)
 let retouchedPreviewURI = null;   // dataURI композита з шарами ретуші (ПІСЛЯ)
 let previewIsRetouched = false;   // що зараз показано у вікні плагіна
@@ -1598,7 +1598,7 @@ async function openWorkspace() {
   $("maskLayer").style.display = "block";
   try {
     const modalResult = dialog.uxpShowModal({
-      title: "Retouch Studio v1.0.0-beta",
+      title: `Retouch Studio v1.0.0-beta · build ${BUILD_VERSION}`,
       resize: "both",
       size: { width: 1260, height: 860 },
       minSize: { width: 850, height: 560 },
@@ -1861,17 +1861,26 @@ try {
 } catch (_) {}
 
 /* Проміжний екран-лаунчер прибрано: велике меню відкривається ОДРАЗУ,
-   як тільки користувач натиснув іконку RS у панелі Photoshop. Кнопка
-   «Відкрити ретуш» лишається тільки як запасний шлях після закриття
-   великого вікна (тоді лаунчер з'являється знову). */
-(async () => {
+   як тільки користувач натиснув іконку RS у панелі Photoshop. ВАЖЛИВО:
+   відкриваємо ПІСЛЯ повного завантаження сторінки + пауза 350 мс — інакше
+   UXP встигає показати вікно до того, як CSS/вміст намальвались (чорний
+   екран у рамці). Кнопка «Відкрити ретуш» лишається запасним шляхом. */
+function bootOpenWorkspace() {
   try {
-    const launcher = document.querySelector(".launcher");
-    if (launcher) launcher.style.display = "none";
-    await openWorkspace();
+    setTimeout(async () => {
+      try {
+        const launcher = document.querySelector(".launcher");
+        if (launcher) launcher.style.display = "none";
+        await openWorkspace();
+      } catch (error) {
+        diag(`АВТОВІДКРИТТЯ вікна не вдалось: ${errorText(error)}`);
+        const launcher = document.querySelector(".launcher");
+        if (launcher) launcher.style.display = "block";
+      }
+    }, 350);
   } catch (error) {
-    diag(`АВТОВІДКРИТТЯ вікна не вдалось: ${errorText(error)}`);
-    const launcher = document.querySelector(".launcher");
-    if (launcher) launcher.style.display = "block";
+    diag(`АВТОСТАРТ: ${errorText(error)}`);
   }
-})();
+}
+if (document.readyState === "complete") bootOpenWorkspace();
+else window.addEventListener("load", bootOpenWorkspace);
