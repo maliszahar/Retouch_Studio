@@ -7,7 +7,7 @@ let currentDocument = null;
 let previewImage = null;          // {width, height} джерела прев’ю
 /* НОМЕР ЗБІРКИ: виден у заголовку вікна і в чіпі рушія — щоб завжди було
    видно, яка збірка встановлена (легко перевірити перед відкатом на стару). */
-const BUILD_VERSION = "1.2.2";
+const BUILD_VERSION = "1.2.3";
 let originalPreviewURI = null;    // dataURI/BlobURL оригіналу (ДО ретуші)
 let retouchedPreviewURI = null;   // dataURI композита з шарами ретуші (ПІСЛЯ)
 let previewIsRetouched = false;   // що зараз показано у вікні плагіна
@@ -1569,10 +1569,13 @@ async function toggleCompare() {
 /* ---------- Вікно ---------- */
 function syncWorkspaceSize() {
   const shell = document.querySelector(".workspace");
-  const rect = dialog.getBoundingClientRect();
-  if (!shell || rect.width < 100 || rect.height < 100) return;
-  shell.style.width = `${Math.round(rect.width)}px`;
-  shell.style.height = `${Math.round(rect.height)}px`;
+  if (!shell || !dialog.classList.contains("open")) return;
+  /* Панель = вікно: розміри беремо з html/body (панель керує ними сама),
+     внутрішній контейнер заповнює 100% — ніяких fixed-підводних каменів. */
+  const w = Math.max(300, window.innerWidth || document.documentElement.clientWidth || 0);
+  const h = Math.max(320, window.innerHeight || document.documentElement.clientHeight || 0);
+  shell.style.width = `${w}px`;
+  shell.style.height = `${h}px`;
   layoutPhoto();
 }
 async function openWorkspace() {
@@ -1588,7 +1591,11 @@ async function openWorkspace() {
   if (launcher) launcher.style.display = "none";
   dialog.classList.add("open");
   document.body.classList.add("ws-open");
+  /* Подвійний кадр syncWorkspaceSize: одразу і після першого рендера,
+     інакше панель встигає показати чорний квадрат нульового розміру. */
   syncWorkspaceSize();
+  setTimeout(syncWorkspaceSize, 60);
+  setTimeout(syncWorkspaceSize, 250);
   await checkLocalEngine();
   previewImage = null;
   refW = null;
