@@ -54,6 +54,7 @@ import math
 import os
 import struct
 import sys
+import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -77,7 +78,10 @@ DUMP_PATH = os.path.join(ENGINE_DIR, "last_detect_preview.bmp")
 FAKE_MODE = os.environ.get("RS_FAKE_FACES", "0") == "1"
 
 landmarker = None
+landmarker_last_used = 0.0    # час останнього використання моделі (для вивантаження при простої)
 last_diag = {}
+
+MODEL_IDLE_UNLOAD_SEC = 120   # модель вигружається з пам'яті після 2 хв простою
 
 
 def log(*args):
@@ -128,8 +132,9 @@ def model_info():
 
 
 def get_landmarker():
-    global landmarker
+    global landmarker, landmarker_last_used
     if landmarker is not None:
+        landmarker_last_used = time.time()
         return landmarker
     if not os.path.isfile(MODEL_PATH):
         raise RuntimeError(f"Модель не знайдено: {MODEL_PATH}")
@@ -147,6 +152,7 @@ def get_landmarker():
         output_facial_transformation_matrixes=False,
     )
     landmarker = mp_vision.FaceLandmarker.create_from_options(options)
+    landmarker_last_used = time.time()
     try:
         import mediapipe
         log("mediapipe версія:", getattr(mediapipe, "__version__", "невідома"))
@@ -154,6 +160,45 @@ def get_landmarker():
         pass
     log("FaceLandmarker готовий (IMAGE, num_faces=10, conf=0.2)")
     return landmarker
+
+
+def model_idle_unloader():
+    """Фонова нитка: модель FaceLandmarker вигружається з пам'яті після
+    MODEL_IDLE_UNLOAD_SEC секунд простою (вимога: «модель має вигружатись
+    за 2 хвилини простою»). Наступний запит завантажує її знову (~1-2 с)."""
+    global landmarker
+    while True:
+        time.sleep(20)
+        try:
+            if landmarker is not None and time.time() - landmarker_last_used > MODEL_IDLE_UNLOAD_SEC:
+                landmarker = None
+                import gc
+                gc.collect()
+                log(f"Модель вигружено з пам'яті ({MODEL_IDLE_UNLOAD_SEC} c простою) — завантажиться автоматично при наступному запиті.")
+        except Exception as e:
+            log("model_idle_unloader:", repr(e))
+
+
+SETTINGS_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "settings.json")
+
+
+def handle_settings(query, raw):
+    """GET /settings — повернути збережені налаштування повзунків;
+    POST /settings (тіло JSON у raw) — зберегти. Файл лежить у папці рушія,
+    тож ПЕРЕУСТАНОВКА плагіна його не чіпає (бекап/відновити)."""
+    if query == "POST":
+        data = json.loads(raw.decode("utf-8", "replace"))
+        with open(SETTINGS_PATH, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=1)
+        log("Налаштування повзунків збережено →", SETTINGS_PATH)
+        return {"ok": True, "saved": True, "path": SETTINGS_PATH}
+    if os.path.isfile(SETTINGS_PATH):
+        try:
+            with open(SETTINGS_PATH, encoding="utf-8") as f:
+                return {"ok": True, "settings": json.load(f)}
+        except Exception as e:
+            log("settings.json пошкоджений:", repr(e))
+    return {"ok": True, "settings": None}
 
 
 def fnum(value):
@@ -967,6 +1012,8 @@ class Handler(BaseHTTPRequestHandler):
                 "dump_available": os.path.isfile(DUMP_PATH),
                 "last_diag": last_diag,
             })
+        elif path == "/settings":
+            self._json(200, handle_settings("GET", b""))
         elif path == "/last_preview.bmp":
             try:
                 with open(DUMP_PATH, "rb") as f:
@@ -986,6 +1033,15 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.split("?")[0]
         if path == "/retouch-skin":
             self._handle_retouch()
+            return
+        if path == "/settings":
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+                raw = self.rfile.read(length) if length else b""
+                self._json(200, handle_settings("POST", raw))
+            except Exception as error:
+                log("ПОМИЛКА /settings:", repr(error))
+                self._json(500, {"ok": False, "error": str(error)})
             return
         if path != "/detect":
             self._json(404, {"ok": False, "error": f"Невідомий шлях {path}"})
@@ -1112,6 +1168,11 @@ def main():
     if FAKE_MODE:
         log("УВАГА: RS_FAKE_FACES=1 — тестовий режим без mediapipe")
     server = ThreadingHTTPServer((HOST, PORT), Handler)
+    try:
+        threading.Thread(target=model_idle_unloader, daemon=True).start()
+        log(f"Модель автоматично вигружається після {MODEL_IDLE_UNLOAD_SEC} c простою (економія пам'яті).")
+    except Exception as e:
+        log("Не вдалось запустити вивантаження моделі:", repr(e))
     log(f"Local face-preview engine listening on http://{HOST}:{PORT}")
     try:
         server.serve_forever()

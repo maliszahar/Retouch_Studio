@@ -257,15 +257,23 @@ function updateEngineUi() {
     ? `Рушій доступний через ${engineUrl}`
     : "Кнопка завжди тут; зараз рушій не підключено. Причину дивіться в Журналі → Перевірити рушій.";
   const apply = $("applyButton");
-  if (apply) apply.disabled = !localEngineReady || !currentDocument;
+  if (apply) {
+    apply.disabled = !localEngineReady || !currentDocument;
+    /* Як у Clean Vinyl: поки сервер не піднявся — кнопка каже «Чекаю на сервер…»,
+       як піднявся — стає головною дією. */
+    apply.textContent = localEngineReady ? "3 · Ретуш шкіри" : "Чекаю на сервер…";
+    apply.title = localEngineReady
+      ? "Крок 3: ретуш шкіри на НОВИХ шарах — оригінал не змінюється."
+      : "Чекаю, поки запуститься локальний рушій. Якщо довго: один раз запустіть REGISTER_START_BUTTON.bat (автостарт при вході Windows) або START_LOCAL_ENGINE.bat.";
+  }
   const testBtn = $("testDocButton");
   if (testBtn) testBtn.disabled = !currentDocument;
   const chip = $("engineChip");
   if (chip) {
     chip.classList.toggle("on", localEngineReady);
     chip.classList.toggle("off", !localEngineReady);
-    $("engineChipText").textContent = localEngineReady ? "рушій підключений" : "рушій не підключений";
-    chip.title = localEngineReady ? `Працює через ${engineUrl}` : "Немає відповіді від сервера пошуку облич · подробиці в Журналі";
+    $("engineChipText").textContent = localEngineReady ? "рушій готовий · 1.0.0-beta" : "Чекаю на сервер…";
+    chip.title = localEngineReady ? `Працює через ${engineUrl}` : "Чекаю, поки запуститься рушій. Якщо довго — один раз запустіть REGISTER_START_BUTTON.bat (робить автостарт при вході Windows).";
   }
   const status = $("engineStatusLine");
   if (status) {
@@ -1743,65 +1751,86 @@ try {
 $("brushSmaller").addEventListener("click", () => changeBrushSize(1 / 1.15));
 $("brushBigger").addEventListener("click", () => changeBrushSize(1.15));
 
-/* Запуск рушія кнопкою: протокол retouchstudio:// (одноразова реєстрація
-   файлом REGISTER_START_BUTTON.bat у папці рушія — як у Clean Vinyl). */
-async function launchEngineViaProtocol() {
-  if (localEngineReady) { toast("Рушій уже працює."); return; }
+/* Автозапуск рушія: кнопка в панелі прибрана. Після одноразового
+   REGISTER_START_BUTTON.bat рушій стартує САМ при вході Windows (автозапуск
+   у реєстрі) — папку відкривати більше не треба. UXP не вміє запускати
+   процеси сам, тому одноразова реєстрація залишається єдиним кроком. */
+
+$("compareButton").addEventListener("click", toggleCompare);
+$("findFacesButton").addEventListener("click", findFaces);
+$("applyButton").addEventListener("click", retouchSkinTest);
+
+/* ---------- Бекап / Відновлення налаштувань повзунків (через рушій на диск) ---------- */
+async function ensureEngineReady() {
+  if (localEngineReady && engineUrl) return;
+  await checkLocalEngine();
+  if (!localEngineReady) {
+    throw new Error("рушій не запущений — один раз запустіть REGISTER_START_BUTTON.bat (автостарт при вході Windows), зараз можна й START_LOCAL_ENGINE.bat у папці рушія");
+  }
+}
+function collectSettingsSnapshot() {
+  const ids = ["smoothingOut", "wrinklesOut", "blemishOut", "molesOut", "rednessOut", "dodgeOut", "burnOut", "sharpOut", "textureOut"];
+  const snapshot = { contract: 1, saved_at: new Date().toISOString(), sliders: {}, mix: readMix(), zones: {} };
+  for (const id of ids) snapshot.sliders[id] = sliderVal(id, 50);
+  for (const z of ["skinAllOn", "faceOn", "neckOn", "handsOn", "legsOn"]) {
+    const el = $(z); if (el) snapshot.zones[z] = !!el.checked;
+  }
+  return snapshot;
+}
+async function applySettingsSnapshot(snapshot) {
+  if (!snapshot || !snapshot.sliders) throw new Error("у бекапі немає значень повзунків");
+  const map = {
+    smoothingOut: "smoothing", wrinklesOut: "wrinkles", blemishOut: "blemish", molesOut: "moles",
+    rednessOut: "redness", dodgeOut: "dodge", burnOut: "burn", sharpOut: "sharp", textureOut: "texture"
+  };
+  for (const [outId, key] of Object.entries(map)) {
+    const v = snapshot.sliders[outId];
+    if (v == null) continue;
+    const output = $(outId);
+    const slider = document.querySelector(`.setting-slider[data-output="${outId}"]`);
+    if (slider && output) { slider.value = v; output.textContent = `${v}%`; }
+  }
+  if (snapshot.mix != null) { const m = $("mixSlider"); if (m) { m.value = snapshot.mix; $("mixValue").textContent = `${snapshot.mix}%`; } }
+  for (const [z, on] of Object.entries(snapshot.zones || {})) { const el = $(z); if (el) el.checked = !!on; }
+  const doc = getDocument();
+  if (doc && lastRetouchLayers.length) {
+    refreshAllOpacities(doc).then(() => scheduleRetouchPreviewRefresh()).catch(() => {});
+  }
+}
+async function backupSettings() {
   try {
-    const uxp = require("uxp");
-    let launched = false;
-    if (uxp.shell && typeof uxp.shell.openExternal === "function") {
-      try {
-        await uxp.shell.openExternal("retouchstudio://start");
-        launched = true;
-      } catch (error) {
-        diag(`ЗАПУСК: openExternal відхилив протокол (${errorText(error)}) — пробую window.open…`);
-      }
-    }
-    if (!launched) {
-      try { window.open("retouchstudio://start"); launched = true; } catch (_) {}
-    }
-    if (launched) {
-      diag("ЗАПУСК: retouchstudio://start надіслано у Windows — чекайте «listening» у вікні рушія.");
-      toast("Команду запуску надіслано. Чіп стане зеленим до ~30 с (якщо Windows питає «Відкрити?» — Відкрити).");
-      let warned = false;
-      let tries = 0;
-      const timer = setInterval(async () => {
-        tries++;
-        await checkLocalEngine();
-        if (localEngineReady) { clearInterval(timer); return; }
-        if (tries >= 8 && !warned) {
-          warned = true;
-          /* Кнопка працює ЛИШЕ після одноразової реєстрації протоколу.
-             Без неї Windows мовчки ігнорує команду — пояснюємо прямо. */
-          diag("ЗАПУСК: рушій не піднявся за 16 с. Кнопка спрацьовує лише після ОДНОРАЗОВОГО запуску REGISTER_START_BUTTON.bat (лежить у папці рушія). А найпростіше — подвійний клік START_LOCAL_ENGINE.bat у папці рушія і тримати вікно відкритим.");
-          toast("Кнопка не спрацювала: один раз запустіть REGISTER_START_BUTTON.bat (папка рушія) — або просто START_LOCAL_ENGINE.bat. Подробиці в Журналі.");
-          openLogDrawer();
-        }
-        if (tries > 15) clearInterval(timer);
-      }, 2000);
-    } else {
-      /* Ця версія UXP відхиляє retouchstudio:// навіть після реєстрації —
-         даємо користувачу чесну покрокову інструкцію запуску з папки. */
-      diag("ЗАПУСК: ця версія UXP не приймає протокол retouchstudio:// — запуск вручну:");
-      diag("ЗАПУСК: 1) відкрийте папку рушія (де лежить START_LOCAL_ENGINE.bat)");
-      diag("ЗАПУСК: 2) подвійний клік START_LOCAL_ENGINE.bat і тримайте чорне вікно відкритим");
-      diag("ЗАПУСК: 3) чіп у панелі стане зеленим за ~10 с");
-      toast("Кнопку заблокував UXP (протокол відхилено). Запустіть START_LOCAL_ENGINE.bat у папці рушія і тримайте вікно відкритим. Покроково — у Журналі.");
-      openLogDrawer();
-    }
+    await ensureEngineReady();
+    const response = await fetch(`${engineUrl}/settings`, {
+      method: "POST", headers: { "Content-Type": "text/plain" },
+      body: JSON.stringify(collectSettingsSnapshot())
+    });
+    const data = JSON.parse(await response.text());
+    if (!data.ok) throw new Error(data.error || "рушій відмовив у збереженні");
+    toast("Налаштування збережено на диск — перевстановлення плагіна їх не зачепить. «Відновити» поверне їх будь-коли.");
+    diag(`БЕКАП налаштувань збережено: ${data.path}`);
   } catch (error) {
-    diag(`ЗАПУСК помилка: ${errorText(error)} — якщо Windows питав «Відкрити?», натисніть Відкрити; інакше запустіть .bat вручну.`);
-    toast("Не вдалося запустити — подробиці в Журналі.");
+    diag(`БЕКАП помилка: ${errorText(error)}`);
+    toast(`Не вдалось зберегти налаштування: ${errorText(error)}`);
     openLogDrawer();
   }
 }
-
-/* Поки без обробки */
-$("compareButton").addEventListener("click", toggleCompare);
-$("findFacesButton").addEventListener("click", findFaces);
-$("startEngineButton").addEventListener("click", launchEngineViaProtocol);
-$("testDocButton").addEventListener("click", createTestDocument);
-$("applyButton").addEventListener("click", retouchSkinTest);
+async function restoreSettings() {
+  try {
+    await ensureEngineReady();
+    const response = await fetch(`${engineUrl}/settings`);
+    const data = JSON.parse(await response.text());
+    if (!data.ok) throw new Error(data.error || "рушій відмовив у читанні");
+    if (!data.settings) { toast("Бекапу ще немає — спершу натисніть «💾 Бекап налаштувань»."); return; }
+    await applySettingsSnapshot(data.settings);
+    toast("Налаштування відновлено з бекапу.");
+    diag("Налаштування повзунків відновлено з файлу бекапу.");
+  } catch (error) {
+    diag(`ВІДНОВЛЕННЯ помилка: ${errorText(error)}`);
+    toast(`Не вдалось відновити: ${errorText(error)}`);
+    openLogDrawer();
+  }
+}
+$("settingsBackup").addEventListener("click", backupSettings);
+$("settingsRestore").addEventListener("click", restoreSettings);
 
 setPanelState();

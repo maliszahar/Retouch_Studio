@@ -1,6 +1,13 @@
 @echo off
 setlocal
 cd /d "%~dp0local_engine"
+:: Якщо рушій уже працює (порт 8765 слухається) — другий примірник не треба.
+netstat -ano | findstr ":8765" | findstr /i "LISTENING" >nul 2>&1
+if not errorlevel 1 (
+  echo Retouch Studio engine is ALREADY RUNNING (port 8765). Nothing to do.
+  timeout /t 4 >nul
+  exit /b 0
+)
 set PYEXE="%LOCALAPPDATA%\Programs\Python\Python312\python.exe"
 if exist %PYEXE% (
   %PYEXE% -c "import sys; raise SystemExit(0 if (3,10) <= sys.version_info[:2] < (3,13) else 1)" >nul 2>&1

@@ -1,28 +1,67 @@
 @echo off
 setlocal
-title Retouch Studio - one-time registration of the Start-engine button
+title Retouch Studio - one-time setup (autostart + button)
+
+echo === Retouch Studio: ONE-TIME setup ===
+echo This script does two things:
+echo   1) Makes the ENGINE start automatically at every Windows login (minimized)
+echo      - after this you NEVER need to open the folder to start it again;
+echo   2) Registers the retouchstudio protocol for the plugin button.
+echo Running it a second time is harmless but not needed.
+echo.
+
 set "HERE=%~dp0"
 if exist "%HERE%START_LOCAL_ENGINE.bat" (
-  set "BATPATH=%HERE%START_LOCAL_ENGINE.bat"
-  goto register
+  set "ENGINE_BAT=%HERE%START_LOCAL_ENGINE.bat"
+  goto have
+)
+if exist "%HERE%local_engine\START_LOCAL_ENGINE.bat" (
+  set "ENGINE_BAT=%HERE%local_engine\START_LOCAL_ENGINE.bat"
+  goto have
 )
 echo START_LOCAL_ENGINE.bat not found next to this file.
-echo Put this file into the folder with START_LOCAL_ENGINE.bat and run again,
-echo or type the full path to START_LOCAL_ENGINE.bat and press Enter:
-set /p BATPATH=Path:
-set "BATPATH=%BATPATH:"=%"
-if not exist "%BATPATH%" (
-  echo File not found: %BATPATH%
+echo Type the FULL path to START_LOCAL_ENGINE.bat and press Enter:
+set /p ENGINE_BAT=Path:
+set "ENGINE_BAT=%ENGINE_BAT:"=%"
+if not exist "%ENGINE_BAT%" (
+  echo File not found: %ENGINE_BAT%
   pause
   exit /b 1
 )
-:register
-reg add "HKCU\Software\Classes\retouchstudio" /ve /d "URL:RetouchStudio Launcher" /f >nul
-reg add "HKCU\Software\Classes\retouchstudio" /v "URL Protocol" /ve /f >nul
-reg add "HKCU\Software\Classes\retouchstudio\shell\open\command" /ve /d "\"%BATPATH%\" \"%%1\"" /f >nul
+:have
+
+:: --- Registry via .reg import: reg.exe /d quoting breaks on some Windows
+::     builds with "Invalid syntax", so we import a generated .reg file. ---
+set "ESCP=%ENGINE_BAT:\=\\%"
+> "%TEMP%\retouchstudio.reg" echo Windows Registry Editor Version 5.00
+>>"%TEMP%\retouchstudio.reg" echo.
+>>"%TEMP%\retouchstudio.reg" echo [HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run]
+>>"%TEMP%\retouchstudio.reg" echo "RetouchStudioEngine"="cmd /c start /min \"%ESCP%\""
+>>"%TEMP%\retouchstudio.reg" echo.
+>>"%TEMP%\retouchstudio.reg" echo [HKEY_CURRENT_USER\Software\Classes\retouchstudio]
+>>"%TEMP%\retouchstudio.reg" echo @="URL:RetouchStudio Launcher"
+>>"%TEMP%\retouchstudio.reg" echo "URL Protocol"=""
+>>"%TEMP%\retouchstudio.reg" echo.
+>>"%TEMP%\retouchstudio.reg" echo [HKEY_CURRENT_USER\Software\Classes\retouchstudio\shell\open\command]
+>>"%TEMP%\retouchstudio.reg" echo @="\"%ESCP%\" \"%%1\""
+reg import "%TEMP%\retouchstudio.reg" >nul 2>&1
+if errorlevel 1 (
+  echo Registry import failed. Temp file content:
+  type "%TEMP%\retouchstudio.reg"
+  echo.
+  echo Send this text to the developer.
+  pause
+  exit /b 1
+)
+del "%TEMP%\retouchstudio.reg" >nul 2>&1
+
 echo.
-echo DONE. The "Start engine" button in Retouch Studio now launches:
-echo   %BATPATH%
-echo If Windows asks "Open RetouchStudio Launcher?" - click Open once.
+echo DONE.
+echo   - The engine now starts AUTOMATICALLY at every Windows login (minimized).
+echo   - Start it once manually now: START_LOCAL_ENGINE.bat (or just reboot).
+echo   - In Photoshop the yellow "Waiting for server..." pill turns green
+echo     within ~10 seconds of the engine starting.
+echo   - To UNDO the autostart:
+echo       reg delete "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v RetouchStudioEngine /f
 echo.
 pause

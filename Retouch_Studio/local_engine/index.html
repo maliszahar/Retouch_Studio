@@ -17,12 +17,10 @@
     <div class="workspace">
       <div class="titlebar"><div class="title-left"><img class="brand-mark" src="icons/panel-dark@2x.png" alt=""><b>Retouch Studio v1.0.0-beta</b><span class="filename" id="workspaceDocName"></span></div><div class="window-controls"><button id="closeWindow" class="close" aria-label="Закрити">×</button></div></div>
       <div class="topbar">
-        <button id="compareButton" class="tool" title="Показати або приховати шар результату ретуші: ДО — приховано, ПІСЛЯ — показано"><img class="ui-icon" src="icons/compare.png" alt="">До / Після</button>
+        <button id="compareButton" class="tool" title="Показати або приховати шар результату ретуші: ДО — приховано, ПІСЛЯ — показано; прев'ю теж перемикається"><img class="ui-icon" src="icons/compare.png" alt="">До / Після</button>
         <button id="maskButton" class="tool"><img class="ui-icon" src="icons/mask.png" alt="">Маска</button>
-        <button id="startEngineButton" class="tool" title="Спробує запустити рушій через протокол. У частині версій UXP протокол відхилено — тоді запустіть START_LOCAL_ENGINE.bat у папці рушія і тримайте вікно відкритим (підказка з'явиться в Журналі).">▶ Запустити рушій</button>
-        <span id="engineChip" class="engine-chip off" title="Стан локального рушія пошуку облич"><span class="dot"></span><span id="engineChipText">рушій не підключений</span></span>
+        <span id="engineChip" class="engine-chip off" title="Стан локального рушія. Після одноразової реєстрації (REGISTER_START_BUTTON.bat) рушій стартує САМ при вході Windows — чекати в папці не треба."><span class="dot"></span><span id="engineChipText">Чекаю на сервер…</span></span>
         <button id="findFacesButton" class="tool detect-button" disabled title="Крок 1: знайти обличчя на фото">1 · Знайти обличчя</button>
-        <button id="testDocButton" class="tool" disabled title="Створює зменшену КОПІЮ документа для безпечних проб. Не обов’язково: ретуш працює і прямо на вашому документі — результат усе одно на новому шарі.">Тестова копія</button>
         <span id="brushChip" class="brush-chip"><span>Розмір</span><button id="brushSmaller" title="Менший ([)">−</button><span id="brushSizeText">28</span><button id="brushBigger" title="Більший (])">+</button></span>
         <label class="mix">Змішування <input id="mixSlider" type="range" min="0" max="100" value="100"><span id="mixValue">100%</span></label>
         <span class="spacer"></span>
@@ -44,6 +42,7 @@
             <option value="studio">Студія · стандарт</option><option value="medium">Середній план</option><option value="close">Ближній план</option><option value="far">Дальній план</option>
             <option value="dark-studio">Темний ключ · студія</option><option value="dark-medium">Темний ключ · середній план</option><option value="dark-close">Темний ключ · ближній план</option><option value="dark-far">Темний ключ · дальній план</option>
           </select></label>
+          <div class="settings-io"><button id="settingsBackup" class="tool" title="Зберегти поточні позиції всіх повзунків у файл на диску (не губиться при перевстановленні плагіна)">💾 Бекап налаштувань</button><button id="settingsRestore" class="tool" title="Підвантажити збережені позиції повзунків">📂 Відновити</button></div>
           <p class="intro">Попередній перегляд змінюється окремо від оригіналу</p>
           <section class="group"><h2>Зони ретуші</h2><div class="check-grid"><label><input type="checkbox" id="skinAllOn" checked> Уся шкіра</label><label><input type="checkbox" id="faceOn" checked> Лице</label><label><input type="checkbox" id="neckOn" checked> Шия</label><label><input type="checkbox" id="handsOn" checked> Руки</label><label><input type="checkbox" id="legsOn" checked> Ноги</label></div><div class="hint"><b>Уся шкіра</b> (за замовчуванням) — ретуш ВСЬОЇ шкіри на фото: руки, ноги, шия, декольте. Хочете точково — зніміть галочку і намалюйте пензлем лише потрібне (Руки/Ноги).</div></section>
           <details class="group" open><summary>Згладжування шкіри</summary><div class="slider-row"><span>Сила згладжування</span><output id="smoothingOut">35%</output></div><input class="setting-slider" data-output="smoothingOut" type="range" min="0" max="100" value="35"><div class="hint">Шовковиста шкіра зі збереженням пір. Забагато — зменшіть повзунок.</div></details>
