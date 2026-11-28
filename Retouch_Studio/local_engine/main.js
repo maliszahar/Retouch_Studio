@@ -7,7 +7,7 @@ let currentDocument = null;
 let previewImage = null;          // {width, height} джерела прев’ю
 /* НОМЕР ЗБІРКИ: виден у заголовку вікна і в чіпі рушія — щоб завжди було
    видно, яка збірка встановлена (легко перевірити перед відкатом на стару). */
-const BUILD_VERSION = "1.2.0";
+const BUILD_VERSION = "1.2.1";
 let originalPreviewURI = null;    // dataURI/BlobURL оригіналу (ДО ретуші)
 let retouchedPreviewURI = null;   // dataURI композита з шарами ретуші (ПІСЛЯ)
 let previewIsRetouched = false;   // що зараз показано у вікні плагіна
@@ -261,13 +261,13 @@ function updateEngineUi() {
     : "Кнопка завжди тут; зараз рушій не підключено. Причину дивіться в Журналі → Перевірити рушій.";
   const apply = $("applyButton");
   if (apply) {
-    apply.disabled = !localEngineReady || !currentDocument;
-    /* Як у Clean Vinyl: поки сервер не піднявся — кнопка каже «Чекаю на сервер…»,
-       як піднявся — стає головною дією. */
-    apply.textContent = localEngineReady ? "3 · Ретуш шкіри" : "Чекаю на сервер…";
+    /* Рушій мертвий → кнопка НЕ disabled, а клікабельна: клік запускає
+       перевірку/відновлення (ніколи не буває глухого «Чекаю на сервер…»). */
+    apply.disabled = !currentDocument;
+    apply.textContent = localEngineReady ? "3 · Ретуш шкіри" : "Чекаю на сервер… → нажми";
     apply.title = localEngineReady
       ? "Крок 3: ретуш шкіри на НОВИХ шарах — оригінал не змінюється."
-      : "Чекаю, поки запуститься локальний рушій. Якщо довго: один раз запустіть REGISTER_START_BUTTON.bat (автостарт при вході Windows) або START_LOCAL_ENGINE.bat.";
+      : "Рушій не відповідає. НАЖМИ — перевірю ще раз і підкажу, як перезапустити без перезавантаження Photoshop.";
   }
   const testBtn = $("testDocButton");
   if (testBtn) testBtn.disabled = !currentDocument;
@@ -306,6 +306,10 @@ async function probeEngine(verbose) {
   localEngineReady = results.some(r => r.ok);
   updateEngineUi();
   const changed = lastEngineState !== null && lastEngineState !== localEngineReady;
+  if (changed && localEngineReady) {
+    toast("Рушій знову готовий ✔ — можна ретушувати.");
+    diag("РУШІЙ: з'єднання відновлено автоматично (Photoshop перезавантажувати не треба).");
+  }
   if (verbose) {
     diag("Перевірка рушія по черзі:");
     results.forEach(r => {
@@ -1785,7 +1789,10 @@ $("brushBigger").addEventListener("click", () => changeBrushSize(1.15));
 
 $("compareButton").addEventListener("click", toggleCompare);
 $("findFacesButton").addEventListener("click", findFaces);
-$("applyButton").addEventListener("click", retouchSkinTest);
+$("applyButton").addEventListener("click", () => {
+  if (!localEngineReady) { recoverEngine(); return; }   // «Чекаю на сервер…» = перевірка/відновлення рушія
+  retouchSkinTest();
+});
 
 /* ---------- Бекап / Відновлення налаштувань повзунків (через рушій на диск) ---------- */
 async function ensureEngineReady() {
@@ -1861,6 +1868,26 @@ $("settingsBackup").addEventListener("click", backupSettings);
 $("settingsRestore").addEventListener("click", restoreSettings);
 
 setPanelState();
+
+/* ---------- Відновлення рушія БЕЗ перезавантаження Photoshop ----------
+   Клік по чіпу «Чекаю на сервер…», по сірій кнопці ретуші або по «⟳ Рушій»
+   у міні-панелі: перевіряємо рушій; якщо мертвий — покрокова підказка.
+   Щойно рушій запуститься (хоч через START bat, хоч через автостарт),
+   панель позеленіє САМА за ~4 с. */
+async function recoverEngine() {
+  diag("РУШІЙ: перевірка за запитом…");
+  const ok = await probeEngine(true);
+  if (ok) { toast("Рушій знову готовий ✔"); return; }
+  diag("РУШІЙ не відповідає. Як перезапустити БЕЗ перезавантаження Photoshop:");
+  diag("РУШІЙ: 1) подивись на панель задач Windows — якщо там є згорнуте вікно «RS Engine», рушій ще живий: чіп позеленіє за кілька секунд;");
+  diag("РУШІЙ: 2) якщо немає — подвійний клік START_LOCAL_ENGINE.bat у папці рушія (він сам помітить, якщо рушій уже працює);");
+  diag("РУШІЙ: 3) чіп позеленіє САМ за ~5 секунд — перезавантажувати Photoshop не треба.");
+  diag("РУШІЙ: Закривати чорне вікно під час ретуші не варто — рушій живе саме в ньому.");
+  openLogDrawer();
+}
+$("engineChip").addEventListener("click", recoverEngine);
+const miniRetry = $("engineRetryMini");
+if (miniRetry) miniRetry.addEventListener("click", recoverEngine);
 
 /* Номер збірки у заголовку вікна: одне джерело правди (BUILD_VERSION). */
 try {
