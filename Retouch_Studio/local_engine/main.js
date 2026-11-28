@@ -7,7 +7,7 @@ let currentDocument = null;
 let previewImage = null;          // {width, height} джерела прев’ю
 /* НОМЕР ЗБІРКИ: виден у заголовку вікна і в чіпі рушія — щоб завжди було
    видно, яка збірка встановлена (легко перевірити перед відкатом на стару). */
-const BUILD_VERSION = "1.2.1";
+const BUILD_VERSION = "1.2.2";
 let originalPreviewURI = null;    // dataURI/BlobURL оригіналу (ДО ретуші)
 let retouchedPreviewURI = null;   // dataURI композита з шарами ретуші (ПІСЛЯ)
 let previewIsRetouched = false;   // що зараз показано у вікні плагіна
@@ -1571,17 +1571,24 @@ function syncWorkspaceSize() {
   const shell = document.querySelector(".workspace");
   const rect = dialog.getBoundingClientRect();
   if (!shell || rect.width < 100 || rect.height < 100) return;
-  shell.style.width = `${Math.round(rect.width - 2)}px`;
-  shell.style.height = `${Math.round(rect.height - 2)}px`;
+  shell.style.width = `${Math.round(rect.width)}px`;
+  shell.style.height = `${Math.round(rect.height)}px`;
   layoutPhoto();
 }
 async function openWorkspace() {
   const doc = getDocument();
   if (!doc) {
     setPanelState();
-    /* Продовжуємо: велике вікно відкривається і без фото — з підказкою. */
+    /* Продовжуємо: робочий простір відкривається і без фото — з підказкою. */
   }
   currentDocument = doc;
+  /* ПАНЕЛЬ = РОБОЧЕ ВІКНО: жодних окремих діалогів. Панель можна розтягнути
+     на пів екрана чи прикріпити до краю — фото і повзунки завжди поруч. */
+  const launcher = document.querySelector(".launcher");
+  if (launcher) launcher.style.display = "none";
+  dialog.classList.add("open");
+  document.body.classList.add("ws-open");
+  syncWorkspaceSize();
   await checkLocalEngine();
   previewImage = null;
   refW = null;
@@ -1607,30 +1614,23 @@ async function openWorkspace() {
   $("photoImage").style.display = "none";
   $("faceOverlay").style.display = "none";
   $("maskLayer").style.display = "block";
-  try {
-    const modalResult = dialog.uxpShowModal({
-      title: `Retouch Studio v1.0.0-beta · build ${BUILD_VERSION}`,
-      chrome: false,   // без системної рамки (помаранчева смуга) — своя шапка всередині
-      resize: "both",
-      size: { width: 1260, height: 860 },
-      minSize: { width: 850, height: 560 },
-      maxSize: { width: 1700, height: 1200 }
-    });
-    setTimeout(() => {
-      syncWorkspaceSize();
-      if (doc) runPreviewWithLog(doc);
-      else {
-        $("loading").style.display = "none";
-        $("canvasMessage").textContent = "Відкрийте фото у Photoshop — прев’ю з’явиться тут саме.";
-      }
-    }, 120);
-    await modalResult;
-    /* Велике вікно закрили — повертаємо запасну кнопку «Відкрити ретуш». */
-    const launcher = document.querySelector(".launcher");
-    if (launcher) launcher.style.display = "block";
-  } catch (error) {
-    $("panelStatus").textContent = `Не вдалося відкрити робоче вікно: ${errorText(error)}`;
-  }
+  setTimeout(() => {
+    syncWorkspaceSize();
+    if (doc) runPreviewWithLog(doc);
+    else {
+      $("loading").style.display = "none";
+      $("canvasMessage").textContent = "Відкрийте фото у Photoshop — прев’ю з’явиться тут саме.";
+    }
+  }, 120);
+}
+
+/* × у шапці: сховати робочий простір, повернути міні-лаунчер. */
+function closeWorkspacePanel() {
+  dialog.classList.remove("open");
+  document.body.classList.remove("ws-open");
+  const launcher = document.querySelector(".launcher");
+  if (launcher) launcher.style.display = "block";
+  if (hiResTimer) { clearTimeout(hiResTimer); hiResTimer = null; }
 }
 
 /* ---------- Події ---------- */
@@ -1647,13 +1647,13 @@ setInterval(() => {
      переключив документ) — читаємо прев'ю автоматично. */
   const ws = $("workspace");
   const loadingEl = $("loading");
-  if (ws && ws.open && currentDocument && !previewImage && loadingEl && loadingEl.style.display !== "block") {
+  if (ws && ws.classList.contains("open") && currentDocument && !previewImage && loadingEl && loadingEl.style.display !== "block") {
     runPreviewWithLog(currentDocument);
   }
 }, 4000);
 window.addEventListener("resize", syncWorkspaceSize);
-$("closeWindow").addEventListener("click", () => dialog.close());
-$("cancelButton").addEventListener("click", () => dialog.close());
+$("closeWindow").addEventListener("click", closeWorkspacePanel);
+$("cancelButton").addEventListener("click", closeWorkspacePanel);
 $("presetSelect").addEventListener("change", event => usePreset(event.target.value));
 document.querySelectorAll(".setting-slider").forEach(input => input.addEventListener("input", () => onSliderLive(input)));
 $("mixSlider").addEventListener("input", event => {

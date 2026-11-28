@@ -29,6 +29,23 @@ if not exist "%ENGINE_BAT%" (
   exit /b 1
 )
 :have
+:: --- SANITY CHECK: the bat must NOT run from a ZIP archive / temp folder.
+::     Windows silently extracts a double-clicked .bat to %TEMP% and runs it
+::     there - the registered autostart path then dies when temp is cleaned. ---
+if exist "%HERE%local_engine\server.py" goto path_ok
+if /i not "%TEMP%" == "" (
+  echo %HERE% | findstr /i "%TEMP%" >nul && (
+    echo PROBLEM: you ran this file from inside a ZIP archive ^(temporary folder^).
+    echo The autostart would point to a folder that Windows deletes.
+    echo.
+    echo HOW TO FIX: extract the whole ZIP to a permanent folder first
+    echo ^(right click on ZIP - Extract all^), then run this .bat from there.
+    pause
+    exit /b 1
+  )
+)
+:path_ok
+echo Checking the folder... OK ^(server.py found^).
 
 :: --- Registry via .reg import: reg.exe /d quoting breaks on some Windows
 ::     builds with "Invalid syntax", so we import a generated .reg file.
@@ -63,6 +80,7 @@ reg query "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v RetouchStudioE
 echo.
 echo DONE.
 echo   - The engine now starts AUTOMATICALLY at every Windows login (minimized).
+echo   - Registered path: %ENGINE_BAT%
 echo   - Start it once manually now: START_LOCAL_ENGINE.bat (or just reboot).
 echo   - In Photoshop the yellow "Waiting for server..." pill turns green
 echo     within ~10 seconds of the engine starting.
