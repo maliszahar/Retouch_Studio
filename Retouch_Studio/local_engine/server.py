@@ -808,6 +808,7 @@ EFFECT_DEFAULTS = {
     "smoothing": 35, "blemish": 35, "wrinkles": 30, "moles": 0,
     "redness": 30, "dodge": 20, "burn": 18, "texture": 90, "sharp": 12,
     "hair": 25, "eyes": 0,
+    "eyeGlow": 0, "teeth": 0, "mattify": 0, "volume": 0, "chin": 0,
 }
 
 
@@ -1006,6 +1007,166 @@ def _layer_bytes(rgb_float, alpha_bool, feather=3):
     return base64.b64encode(rgba.tobytes()).decode("ascii")
 
 
+def _face_zones(box):
+    """Точні зони очей/рота з ПРОПОРЦІЙ рамки обличчя (стабільно для будь-
+    якого ракурсу і без лендмарків): (cx, cy, rx, ry) у частках кадру."""
+    bx, by, bw, bh = box
+    return {
+        "eyeL":  (bx + 0.30 * bw, by + 0.42 * bh, 0.105 * bw, 0.075 * bh),
+        "eyeR":  (bx + 0.70 * bw, by + 0.42 * bh, 0.105 * bw, 0.075 * bh),
+        "mouth": (bx + 0.50 * bw, by + 0.78 * bh, 0.17 * bw, 0.095 * bh),
+    }
+
+
+def _ellipse_mask(shape, cx, cy, rx, ry, feather=7):
+    """М'який еліпс (float 0..1) для зони очей/рота."""
+    h, w = shape[:2]
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    d = ((xx - cx * w) / max(rx * w, 1.0)) ** 2 + ((yy - cy * h) / max(ry * h, 1.0)) ** 2
+    m = (d <= 1.0).astype(np.float32)
+    if feather:
+        k = feather * 2 + 1
+        m = cv2.GaussianBlur(m, (k, k), 0)
+    return m
+
+
+def _apply_eyeglow(running, skin, amount, box):
+    """ОЧІ · ВИРАЗНІСТЬ + СУДИНИ (як Eye Brilliance + Eye Vessels у пакеті):
+    1) підсвітка райдужки (dodge середніх тонів в еліпсі ока);
+    2) білки: прибираємо червоні судини — знижуємо a* у червонуватих
+       пікселях білків (світлих), форму й решту кольору не чіпаємо."""
+    if amount <= 0 or box is None:
+        return running, np.zeros(skin.shape, np.uint8)
+    k = amount / 100.0
+    zones = _face_zones(box)
+    out = running.copy()
+    alpha = np.zeros(skin.shape, np.uint8)
+    L, a, b = _lab(running)
+    for key in ("eyeL", "eyeR"):
+        cx, cy, rx, ry = zones[key]
+        ell = _ellipse_mask(skin.shape, cx, cy, rx, ry) > 0.35
+        zone = ell & (skin > 0)
+        if not zone.any():
+            continue
+        # 1) підсвітка райдужки: середні тони (не білок, не зіниця)
+        iris = zone & (L > 45) & (L < 190)
+        lift = k * 14.0 * (1.0 - np.abs(L - 120) / 120.0)
+        gl = np.clip(L + lift * iris, 0, 255)
+        # 2) білки: світлі пікселі; судини = червоніші за медіану білка
+        whites = zone & (L > 165)
+        if int(whites.sum()) > 30:
+            medA_w = float(np.median(a[whites]))
+            vessel = whites & (a > medA_w + 5.0)
+            av = np.clip(a - k * (a - medA_w - 5.0) * (vessel > 0), medA_w - 2, 255)
+            a = np.where(vessel, av, a)
+        delta = np.abs(gl - L)
+        alpha = np.maximum(alpha, ((delta > 1.2) & zone).astype(np.uint8))
+        L = gl
+    if not alpha.any():
+        return running, alpha
+    out = cv2.cvtColor(_to_uint8(np.stack([L, a, b], 2)), cv2.COLOR_LAB2RGB).astype(np.float32)
+    out = np.where((alpha > 0)[..., None], out, running)
+    return out, alpha
+
+
+def _apply_teeth(running, skin, amount, box):
+    """БІЛІ ЗУБИ (White Teeth): у зоні рота знаходимо зуби = світлі й
+    малосатураційні пікселі; додаємо яскравості і знімаємо жовтизну (b*).
+    Губи/рот темні й червоні — у маску не потрапляють."""
+    if amount <= 0 or box is None:
+        return running, np.zeros(skin.shape, np.uint8)
+    k = amount / 100.0
+    cx, cy, rx, ry = _face_zones(box)["mouth"]
+    zone = _ellipse_mask(skin.shape, cx, cy, rx, ry) > 0.35   # зуби — НЕ шкіра, маску шкіри не вимагаємо
+    if not zone.any():
+        return running, np.zeros(skin.shape, np.uint8)
+    L, a, b = _lab(running)
+    medL = float(np.median(L[zone]))
+    medA = float(np.median(a[zone]))
+    medB = float(np.median(b[zone]))
+    teeth = zone & (L > medL + 6.0) & (a < medA + 4.0) & (b < medB + 6.0)
+    if int(teeth.sum()) < 40:
+        return running, np.zeros(skin.shape, np.uint8)
+    Ln = np.clip(L + k * 16.0 * (teeth > 0), 0, 255)
+    bn = np.clip(b - k * 7.0 * (teeth > 0), 0, 255)
+    out = cv2.cvtColor(_to_uint8(np.stack([Ln, a, bn], 2)), cv2.COLOR_LAB2RGB).astype(np.float32)
+    out = np.where(zone[..., None], out, running)
+    alpha = (teeth & (np.abs(out - running).mean(axis=2) > 1.0)).astype(np.uint8)
+    return out, alpha
+
+
+def _apply_mattify(running, skin, amount):
+    """БЛИСК ШКІРИ (Mattifier): жирний блиск лоба/носа/вилиць = ділянки
+    шкіри помітно світліші за локальну медіану. Тягнемо яскравість вниз
+    ДО медіани+запас (не темніше), трохи знімаємо сатурацію блиску."""
+    if amount <= 0:
+        return running, np.zeros(skin.shape, np.uint8)
+    k = amount / 100.0
+    L, a, _ = _lab(running)
+    medL = cv2.medianBlur(L.astype(np.uint8), 31).astype(np.float32)
+    hot = (L > medL + 10.0) & (skin > 0)
+    if not hot.any():
+        return running, np.zeros(skin.shape, np.uint8)
+    target = medL + 10.0
+    Ln = np.where(hot, target + (L - target) * (1.0 - k * 0.85), L)
+    out = cv2.cvtColor(_to_uint8(np.stack([Ln, a, a * 0 + _lab(running)[2]], 2)), cv2.COLOR_LAB2RGB).astype(np.float32)
+    out = np.where(skin[..., None] > 0, out, running)
+    alpha = (hot & (np.abs(out - running).mean(axis=2) > 1.5)).astype(np.uint8)
+    return out, alpha
+
+
+def _apply_volume(running, skin, amount, box):
+    """КОНТУР · ОБ'ЄМ (Portrait Volumes): м'який dodge&burn по зонах
+    обличчя — вилички СВІТЛІШІ, під виличками і вздовж щелепи ТЕМНІШІ.
+    «Скули тягнути» без мікс-кісті; все в межах шкіри, альфа м'яка."""
+    if amount <= 0 or box is None:
+        return running, np.zeros(skin.shape, np.uint8)
+    k = amount / 100.0
+    bx, by, bw, bh = box
+    h, w = skin.shape[:2]
+    dodge = _ellipse_mask((h, w), bx + 0.27 * bw, by + 0.44 * bh, 0.15 * bw, 0.11 * bh, feather=15) \
+          + _ellipse_mask((h, w), bx + 0.73 * bw, by + 0.44 * bh, 0.15 * bw, 0.11 * bh, feather=15)
+    burn = _ellipse_mask((h, w), bx + 0.27 * bw, by + 0.62 * bh, 0.12 * bw, 0.09 * bh, feather=15) \
+         + _ellipse_mask((h, w), bx + 0.73 * bw, by + 0.62 * bh, 0.12 * bw, 0.09 * bh, feather=15) \
+         + _ellipse_mask((h, w), bx + 0.50 * bw, by + 0.94 * bh, 0.24 * bw, 0.10 * bh, feather=15)
+    dodge = np.clip(dodge, 0, 1) * (skin > 0)
+    burn = np.clip(burn, 0, 1) * (skin > 0)
+    g = cv2.cvtColor(_to_uint8(running), cv2.COLOR_RGB2GRAY).astype(np.float32)
+    lift = dodge * k * 0.16
+    drop = burn * k * 0.14
+    out = running * (1 + lift[..., None]) * (1 - drop[..., None])
+    out = np.where(skin[..., None] > 0, out, running)
+    alpha = (((dodge > 0.05) | (burn > 0.05)) & (skin > 0)).astype(np.uint8)
+    return out, alpha
+
+
+def _apply_chin(running, skin, amount, box):
+    """ПІДБОРІДДЯ · легка ДЕФОРМАЦІЯ: підвіщаємо підборіддя (remap вгору)
+    з гладким спаданням — до ~1.8% висоти обличчя при 100%. Зона: нижня
+    частина обличчя + смуга під підборіддям (спереду і в профіль)."""
+    if amount <= 0 or box is None:
+        return running, np.zeros(skin.shape, np.uint8)
+    h, w = running.shape[:2]
+    bx, by, bw, bh = box
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    # поле спадання: максимум у центрі підборіддя, нуль на краях зони.
+    # УВАГА: box — частки кадру, сітка — ПІКСЕЛИ, тому центри/радіуси
+    # обов'язково множимо на розміри кадру.
+    cx_px = (bx + 0.5 * bw) * w
+    cy_px = (by + 0.92 * bh) * h
+    rx_px = max(6.0, 0.30 * bw * w)
+    ry_px = max(6.0, 0.22 * bh * h)
+    fx = 1.0 - np.clip(np.abs(xx - cx_px) / rx_px, 0, 1)
+    fy = 1.0 - np.clip(np.abs(yy - cy_px) / ry_px, 0, 1)
+    falloff = np.clip(fx * fy, 0, 1) ** 1.5
+    shift = (amount / 100.0) * 0.018 * bh * h   # у пікселях кадру
+    map_y = yy + falloff * shift                # беремо сірник зНИЗУ → контент їде ВГОРУ
+    out = cv2.remap(_to_uint8(running), xx, map_y, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT).astype(np.float32)
+    zone = falloff > 0.04   # уся зона спадання (борода/шея під підборіддям теж беруть участь)
+    alpha = (zone & (np.abs(out - running).mean(axis=2) > 0.8)).astype(np.uint8)
+    return out, alpha
+
+
 def _apply_eyes(running, skin, amount, box=None):
     """ТІНІ ПІД ОЧАМИ (нове у 1.5.0): підсвітка темних кіл під очами.
     Зони під очами беруться з пропорцій рамки обличчя (без лендмарків —
@@ -1172,18 +1333,23 @@ def retouch_pipeline(pixels, width, height, faces_in, params, skin_ref=None, per
     protect_beard = (subject_eff == "man" and box is not None and kind == "face")
     if protect_beard:
         log("ПРОФІЛЬ man: зона щетини захищена від згладжування/плям/зморшок")
+    o, a = _apply_chin(base, skin, p["chin"], box); step("chin", o, a)
     o, a = _apply_sharpen(base, skin, p["sharp"]); step("sharpen", o, a)
     o, a = _apply_redness(base, skin, p["redness"]); step("redness", o, a)
     o, a = _apply_burn(base, skin, p["burn"]); step("burn", o, a)
     o, a = _apply_dodge(base, skin, p["dodge"]); step("dodge", o, a)
+    o, a = _apply_volume(base, skin, p["volume"], box); step("volume", o, a)
     o, a = _apply_wrinkles(base, skin, p["wrinkles"])
     if protect_beard: a = _beard_protect(a, box)
     step("wrinkles", o, a)
     o, a = _apply_eyes(base, skin, p["eyes"], box); step("eyes", o, a)
+    o, a = _apply_eyeglow(base, skin, p["eyeGlow"], box); step("eyeGlow", o, a)
+    o, a = _apply_teeth(base, skin, p["teeth"], box); step("teeth", o, a)
     o, a = _apply_blemish(base, skin, p["blemish"])
     if protect_beard: a = _beard_protect(a, box)
     if a.any(): spots_total += int(cv2.connectedComponents((a > 0).astype(np.uint8))[0] - 1)
     step("blemish", o, a)
+    o, a = _apply_mattify(base, skin, p["mattify"]); step("mattify", o, a)
     o, a = _apply_smoothing(base, skin, p["smoothing"], p["texture"])
     if protect_beard: a = _beard_protect(a, box)
     step("smoothing", o, a)

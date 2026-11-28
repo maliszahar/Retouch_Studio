@@ -23,7 +23,7 @@ let currentDocument = null;
 let previewImage = null;          // {width, height} джерела прев’ю
 /* НОМЕР ЗБІРКИ: виден у заголовку вікна і в чіпі рушія — щоб завжди було
    видно, яка збірка встановлена (легко перевірити перед відкатом на стару). */
-const BUILD_VERSION = "1.5.0";
+const BUILD_VERSION = "1.6.0";
 let originalPreviewURI = null;    // dataURI/BlobURL оригіналу (ДО ретуші)
 let retouchedPreviewURI = null;   // dataURI композита з шарами ретуші (ПІСЛЯ)
 let previewIsRetouched = false;   // що зараз показано у вікні плагіна
@@ -40,7 +40,7 @@ let personModel = null;           // яка модель дала силует (
 
 /* ---------- Ефекти ретуші v1.0.0-beta: кожен повзунок = свій шар ---------- */
 let effectLayerIdMap = {};        // id ефекту -> id шару Photoshop (для живих повзунців)
-const RETOUCH_DEFAULTS = { smoothing:35, wrinkles:0, blemish:0, moles:0, redness:0, dodge:0, burn:0, texture:90, sharp:0, eyes:0 };   // усе в нулі, тюнинг по одному; texture=90 — захист текстури
+const RETOUCH_DEFAULTS = { smoothing:35, wrinkles:0, blemish:0, moles:0, redness:0, dodge:0, burn:0, texture:90, sharp:0, eyes:0, eyeGlow:0, teeth:0, mattify:0, volume:0, chin:0 };   // усе в нулі, тюнинг по одному; texture=90 — захист текстури
 const EFFECT_DEFS = [
   { id:"smoothing", out:"smoothingOut", blend:"normal",    name:"Retouch · Згладжування" },
   { id:"wrinkles",  out:"wrinklesOut",  blend:"normal",    name:"Retouch · Зморшки" },
@@ -51,6 +51,11 @@ const EFFECT_DEFS = [
   { id:"burn",      out:"burnOut",      blend:"normal",    name:"Retouch · Burn" },
   { id:"sharpen",   out:"sharpOut",     blend:"normal",    name:"Retouch · Різкість" },
   { id:"eyes",      out:"eyesOut",      blend:"normal",    name:"Retouch · Тіні під очами" },
+  { id:"eyeGlow",   out:"eyeGlowOut",   blend:"normal",    name:"Retouch · Очі виразність" },
+  { id:"teeth",     out:"teethOut",     blend:"normal",    name:"Retouch · Білі зуби" },
+  { id:"mattify",   out:"mattifyOut",   blend:"normal",    name:"Retouch · Блиск шкіри" },
+  { id:"volume",    out:"volumeOut",    blend:"normal",    name:"Retouch · Контур об'єм" },
+  { id:"chin",      out:"chinOut",      blend:"normal",    name:"Retouch · Підборіддя" },
 ];
 const OUT_TO_DEF = {};
 EFFECT_DEFS.forEach(d => { OUT_TO_DEF[d.out] = d; });
@@ -78,6 +83,11 @@ function readRetouchParams() {
     texture:   sliderVal("textureOut", 90),
     sharp:     sliderVal("sharpOut", 0),
     eyes:      sliderVal("eyesOut", 0),
+    eyeGlow:   sliderVal("eyeGlowOut", 0),
+    teeth:     sliderVal("teethOut", 0),
+    mattify:   sliderVal("mattifyOut", 0),
+    volume:    sliderVal("volumeOut", 0),
+    chin:      sliderVal("chinOut", 0),
   };
 }
 async function setLayerStyle(doc, layerId, opacity, blendMode) {
