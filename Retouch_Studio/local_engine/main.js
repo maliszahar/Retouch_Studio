@@ -23,7 +23,7 @@ let currentDocument = null;
 let previewImage = null;          // {width, height} джерела прев’ю
 /* НОМЕР ЗБІРКИ: виден у заголовку вікна і в чіпі рушія — щоб завжди було
    видно, яка збірка встановлена (легко перевірити перед відкатом на стару). */
-const BUILD_VERSION = "1.3.2";
+const BUILD_VERSION = "1.3.3";
 let originalPreviewURI = null;    // dataURI/BlobURL оригіналу (ДО ретуші)
 let retouchedPreviewURI = null;   // dataURI композита з шарами ретуші (ПІСЛЯ)
 let previewIsRetouched = false;   // що зараз показано у вікні плагіна
@@ -1729,7 +1729,7 @@ async function openWorkspace() {
 
 /* × у шапці: сховати робочий простір, повернути міні-лаунчер. */
 function closeWorkspacePanel() {
-  lastWorkspaceCloseAt = Date.now();
+  userClosedWorkspace = true;   // × = користувач хоче тихо; відкриємо лише після його дії
   dialog.style.display = "none";
   dialog.classList.remove("open");
   document.body.classList.remove("ws-open");
@@ -1748,6 +1748,14 @@ $("retryPreview").addEventListener("click", () => {
 setInterval(() => {
   currentDocument = getDocument();
   checkLocalEngine();
+  /* Нове фото у Photoshop (або фото вже відкрите при старті) → велике вікно
+     готове САМЕ: користувач не має нічого натискати. Після × — тихо, доки
+     не клікне ярлик RS або не відкриє інше фото. */
+  if (currentDocument && currentDocument.id !== lastAutoOpenDocId) {
+    lastAutoOpenDocId = currentDocument.id;
+    userClosedWorkspace = false;
+  }
+  if (!userClosedWorkspace && currentDocument && !isWorkspaceOpen()) openWorkspaceOnce();
   /* Якщо велике вікно відкрите без прев'ю і фото з'явилося (або користувач
      переключив документ) — читаємо прев'ю автоматично. */
   const ws = $("workspace");
@@ -2027,7 +2035,9 @@ try {
    «⟳ Рушій» у запускачі; авто-опитування триває у фоні незалежно від того,
    відкритий великий екран чи ні. */
 const BOOT_TIME = Date.now();
-let lastWorkspaceCloseAt = 0;
+let userClosedWorkspace = false;   // користувач натиснув × — не відкриваємо самі до його дії
+let lastAutoOpenDocId = null;
+let autoOpenInFlight = false;
 
 function isWorkspaceOpen() {
   const ws = $("workspace");
@@ -2035,14 +2045,18 @@ function isWorkspaceOpen() {
 }
 
 async function openWorkspaceOnce() {
-  if (isWorkspaceOpen()) return;
+  if (isWorkspaceOpen() || autoOpenInFlight) return;
+  autoOpenInFlight = true;
   const launcher = document.querySelector(".launcher");
   if (launcher) launcher.style.display = "none";
   try {
     await openWorkspace();
+    userClosedWorkspace = false;
   } catch (error) {
     diag(`ВІДКРИТТЯ вікна не вдалось: ${errorText(error)}`);
     if (launcher) launcher.style.display = "flex";
+  } finally {
+    autoOpenInFlight = false;
   }
 }
 
@@ -2061,13 +2075,12 @@ if (document.readyState === "complete") bootPanel();
 else window.addEventListener("load", bootPanel);
 
 /* Перехід панелі hidden→visible = користувач клікнув ярлик RS у Photoshop:
-   відкриваємо велике вікно. Пропускаємо перші 2,5 с після старту (UXP
-   відновлює панелі при запуску Photoshop — це не «клік по ярлику»). */
+   відкриваємо велике вікно ОДРАЗУ (це і є його клік). Пропускаємо перші
+   2,5 с після старту — UXP сам відновлює панелі при запуску Photoshop. */
 try {
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState !== "visible") return;
     if (Date.now() - BOOT_TIME < 2500) return;
-    if (Date.now() - lastWorkspaceCloseAt < 1500) return;
     openWorkspaceOnce();
   });
 } catch (_) {}
