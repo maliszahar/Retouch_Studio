@@ -7,7 +7,7 @@ let currentDocument = null;
 let previewImage = null;          // {width, height} джерела прев’ю
 /* НОМЕР ЗБІРКИ: виден у заголовку вікна і в чіпі рушія — щоб завжди було
    видно, яка збірка встановлена (легко перевірити перед відкатом на стару). */
-const BUILD_VERSION = "1.2.3";
+const BUILD_VERSION = "1.2.4";
 let originalPreviewURI = null;    // dataURI/BlobURL оригіналу (ДО ретуші)
 let retouchedPreviewURI = null;   // dataURI композита з шарами ретуші (ПІСЛЯ)
 let previewIsRetouched = false;   // що зараз показано у вікні плагіна
@@ -1569,7 +1569,7 @@ async function toggleCompare() {
 /* ---------- Вікно ---------- */
 function syncWorkspaceSize() {
   const shell = document.querySelector(".workspace");
-  if (!shell || !dialog.classList.contains("open")) return;
+  if (!shell || dialog.style.display === "none") return;
   /* Панель = вікно: розміри беремо з html/body (панель керує ними сама),
      внутрішній контейнер заповнює 100% — ніяких fixed-підводних каменів. */
   const w = Math.max(300, window.innerWidth || document.documentElement.clientWidth || 0);
@@ -1589,10 +1589,10 @@ async function openWorkspace() {
      на пів екрана чи прикріпити до краю — фото і повзунки завжди поруч. */
   const launcher = document.querySelector(".launcher");
   if (launcher) launcher.style.display = "none";
-  dialog.classList.add("open");
+  /* Явно керуємо видимістю через style (надійніше за клас: інлайн-стилі
+     перебивають CSS і саме вони дали "чорний квадрат" у 1.2.2/1.2.3). */
+  dialog.style.display = "block";
   document.body.classList.add("ws-open");
-  /* Подвійний кадр syncWorkspaceSize: одразу і після першого рендера,
-     інакше панель встигає показати чорний квадрат нульового розміру. */
   syncWorkspaceSize();
   setTimeout(syncWorkspaceSize, 60);
   setTimeout(syncWorkspaceSize, 250);
@@ -1633,6 +1633,7 @@ async function openWorkspace() {
 
 /* × у шапці: сховати робочий простір, повернути міні-лаунчер. */
 function closeWorkspacePanel() {
+  dialog.style.display = "none";
   dialog.classList.remove("open");
   document.body.classList.remove("ws-open");
   const launcher = document.querySelector(".launcher");
@@ -1654,7 +1655,7 @@ setInterval(() => {
      переключив документ) — читаємо прев'ю автоматично. */
   const ws = $("workspace");
   const loadingEl = $("loading");
-  if (ws && ws.classList.contains("open") && currentDocument && !previewImage && loadingEl && loadingEl.style.display !== "block") {
+  if (ws && ws.style.display !== "none" && currentDocument && !previewImage && loadingEl && loadingEl.style.display !== "block") {
     runPreviewWithLog(currentDocument);
   }
 }, 4000);
