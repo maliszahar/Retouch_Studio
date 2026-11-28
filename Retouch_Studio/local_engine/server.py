@@ -807,7 +807,7 @@ ENGINE_VERSION = "1.0.0-beta"
 EFFECT_DEFAULTS = {
     "smoothing": 35, "blemish": 35, "wrinkles": 30, "moles": 0,
     "redness": 30, "dodge": 20, "burn": 18, "texture": 90, "sharp": 12,
-    "hair": 25,
+    "hair": 25, "eyes": 0,
 }
 
 
@@ -1006,7 +1006,82 @@ def _layer_bytes(rgb_float, alpha_bool, feather=3):
     return base64.b64encode(rgba.tobytes()).decode("ascii")
 
 
-def retouch_pipeline(pixels, width, height, faces_in, params, skin_ref=None, person_token=None):
+def _apply_eyes(running, skin, amount, box=None):
+    """ТІНІ ПІД ОЧАМИ (нове у 1.5.0): підсвітка темних кіл під очами.
+    Зони під очами беруться з пропорцій рамки обличчя (без лендмарків —
+    стабільно для будь-якого ракурсу): два еліпси під очима. Яскравіша
+    ціль: тіньові пікселі (нижчі за локальну медіану) підтягуються до
+    медіани навколишньої шкіри. amount 0..100 (дефолт 0 = вимкнено)."""
+    if amount <= 0:
+        return running, np.zeros(skin.shape, np.uint8)
+    h, w = skin.shape[:2]
+    zone = np.zeros((h, w), dtype=np.uint8)
+    if box is not None:
+        bx, by, bw, bh = box
+        ey0, ey1 = by + 0.42 * bh, by + 0.60 * bh      # смуга під очима
+        lx0, lx1 = bx + 0.06 * bw, bx + 0.34 * bw      # ліве око
+        rx0, rx1 = bx + 0.66 * bw, bx + 0.94 * bw      # праве око
+        for (px0, px1) in ((lx0, lx1), (rx0, rx1)):
+            a0, a1 = max(0, int(px0 * w)), min(w, int(px1 * w))
+            b0, b1 = max(0, int(ey0 * h)), min(h, int(ey1 * h))
+            if a1 - a0 > 4 and b1 - b0 > 4:
+                zone[b0:b1, a0:a1] = 255
+    else:
+        return running, np.zeros(skin.shape, np.uint8)   # зони можливі лише для обличчя
+    zone = (zone > 0) & (skin > 0)
+    if not zone.any():
+        return running, np.zeros(skin.shape, np.uint8)
+    L, _, _ = _lab(running)
+    medL = cv2.medianBlur(L.astype(np.uint8), 15).astype(np.float32)
+    dark = (L < medL - 3.0) & zone
+    if not dark.any():
+        return running, np.zeros(skin.shape, np.uint8)
+    lift = np.clip((medL - L) / 255.0, 0, 1) * (amount / 100.0) * 0.9
+    out = running * (1 + lift[..., None] * (dark[..., None] > 0))
+    out = np.where(zone[..., None] > 0, out, running)
+    alpha = (dark & (np.abs(out - running).mean(axis=2) > 1.0))
+    return out, alpha.astype(np.uint8)
+
+
+def _beard_score(running, box):
+    """Оцінка «бороди/щетини»: порівнюємо яскравість нижньої третини обличчя
+    з яскравістю верху (еталон шкіри). Щетина = помітно темніші пікселі в
+    нижній третині. >0.22 → ймовірно чоловік. Не залежить від маски шкіри
+    (борода в неї не потрапляє — тому попередня версія завжди давала 0)."""
+    h, w = running.shape[:2]
+    bx, by, bw, bh = box
+    ux0, ux1 = max(0, int((bx + 0.25 * bw) * w)), min(w, int((bx + 0.75 * bw) * w))
+    uy0, uy1 = max(0, int((by + 0.15 * bh) * h)), min(h, int((by + 0.45 * bh) * h))
+    if ux1 - ux0 < 8 or uy1 - uy0 < 8:
+        return 0.0
+    L, a, _ = _lab(running)
+    refL = float(np.median(L[uy0:uy1, ux0:ux1]))
+    if refL < 20:
+        return 0.0   # обличчя майже чорне — оцінка неможлива
+    lx0, lx1 = max(0, int((bx + 0.10 * bw) * w)), min(w, int((bx + 0.90 * bw) * w))
+    ly0, ly1 = max(0, int((by + 0.60 * bh) * h)), min(h, int((by + 1.02 * bh) * h))
+    if lx1 - lx0 < 8 or ly1 - ly0 < 8:
+        return 0.0
+    low = L[ly0:ly1, lx0:lx1]
+    return float((low < refL * 0.72).mean())
+
+
+def _beard_protect(alpha, box, feather_k=25):
+    """ЗАНУЛЮє альфу ефекту в зоні щетини/бороди (нижні 42% обличчя):
+    згладжування/плями/зморшки НЕ розмивають щетину. Гаусове розмиття
+    маски дає м'який перехід по краю зони."""
+    h, w = alpha.shape[:2]
+    bx, by, bw, bh = box
+    prot = np.zeros((h, w), dtype=np.float32)
+    px0, px1 = max(0, int((bx + 0.08 * bw) * w)), min(w, int((bx + 0.92 * bw) * w))
+    py0, py1 = max(0, int((by + 0.58 * bh) * h)), min(h, int((by + 1.06 * bh) * h))
+    if px1 - px0 > 4 and py1 - py0 > 4:
+        prot[py0:py1, px0:px1] = 1.0
+        prot = cv2.GaussianBlur(prot, (feather_k * 2 + 1, feather_k * 2 + 1), 0)
+    return alpha.astype(np.float32) * (1.0 - prot)
+
+
+def retouch_pipeline(pixels, width, height, faces_in, params, skin_ref=None, person_token=None, subject="auto"):
     p = {}
     for k in EFFECT_DEFAULTS:
         try:
@@ -1034,6 +1109,40 @@ def retouch_pipeline(pixels, width, height, faces_in, params, skin_ref=None, per
             new_skin_ref = {"Cr": round(float(np.median(ycrcb[:, :, 1][m]))),
                             "Cb": round(float(np.median(ycrcb[:, :, 2][m])))}
     base = arr.copy()
+    # ---------- ПРОФІЛЬ ХТО НА ФОТО (нове у 1.5.0) ----------
+    # Авто: оцінюємо бороду/щетину на пікселях. Чоловік: щетину НЕ розмивати
+    # (захищена зона), зморшки пом'якшити наполовину але ЗАЛИШИТИ. Дитина:
+    # зморшок/dodge&burn немає, прищі й тон сильніше, текстуру берегти.
+    guess = None
+    if box is not None and kind == "face" and skin.any():
+        bs = _beard_score(base, box)
+        if bs > 0.22:
+            guess = {"subject": "man", "beard": round(bs, 2)}
+    if subject == "auto" and guess:
+        subject_eff = guess["subject"]
+        log(f"ПРОФІЛЬ: авто → {subject_eff} (борода/щетина {guess['beard']:.0%})")
+    elif subject == "auto":
+        subject_eff = "woman"
+        log("ПРОФІЛЬ: авто → woman (щетину не виявлено)")
+    else:
+        subject_eff = subject
+        log(f"ПРОФІЛЬ: задано вручну → {subject_eff}")
+    if subject_eff == "man":
+        p["wrinkles"] = p["wrinkles"] * 0.5      # менші, але ЛИШАЮТЬСЯ
+        p["smoothing"] = p["smoothing"] * 0.85
+        p["texture"] = max(p["texture"], 92.0)
+        log("ПРОФІЛЬ man: зморшки ×0.5 (лишаються), згладжування ×0.85, текстура ≥92, щетина захищена")
+    elif subject_eff == "child":
+        p["wrinkles"] = 0.0                       # у дітей зморшок немає
+        p["dodge"] = 0.0; p["burn"] = 0.0
+        p["blemish"] = min(100.0, p["blemish"] * 1.25)
+        p["redness"] = min(100.0, p["redness"] * 1.15)
+        p["eyes"] = p["eyes"] * 0.7
+        p["texture"] = max(p["texture"], 95.0)
+        p["smoothing"] = p["smoothing"] * 0.9
+        log("ПРОФІЛЬ child: без зморшок і dodge/burn, прищі ×1.25, тон ×1.15, текстура ≥95")
+    else:
+        log("ПРОФІЛЬ woman: повна сила ефектів, тіні під очами активні")
     layers = []
     spots_total = 0
 
@@ -1056,20 +1165,92 @@ def retouch_pipeline(pixels, width, height, faces_in, params, skin_ref=None, per
 
     # КОЖЕН ефект рахується від ОРИГІНАЛУ: шар містить лише свій ефект, тож
     # повзунки (opacity шарів) працюють незалежно один від одного.
-    o, a = _apply_smoothing(base, skin, p["smoothing"], p["texture"]); step("smoothing", o, a)
-    o, a = _apply_wrinkles(base, skin, p["wrinkles"]); step("wrinkles", o, a)
-    o, a = _apply_blemish(base, skin, p["blemish"])
-    if a.any(): spots_total += int(cv2.connectedComponents(a)[0] - 1)
-    step("blemish", o, a)
-    o, a = _apply_moles(base, skin, p["moles"])
-    if a.any(): spots_total += int(cv2.connectedComponents(a)[0] - 1)
-    step("moles", o, a)
-    o, a = _apply_redness(base, skin, p["redness"]); step("redness", o, a)
-    o, a = _apply_dodge(base, skin, p["dodge"]); step("dodge", o, a)
-    o, a = _apply_burn(base, skin, p["burn"]); step("burn", o, a)
+    # ПОРЯДОК ШАРІВ = професійний порядок ретуші: очистка → тон (частотне
+    # розділення) → тіні під очима → зморшки → світло (dodge/burn) → тон шкіри
+    # → різкість ОСТАННЯ (джерела: tryretouchlab.com, clippingexpertasia.com).
+    # Порядок у стосу Photoshop знизу-вгору = зворотний виклику step().
+    protect_beard = (subject_eff == "man" and box is not None and kind == "face")
+    if protect_beard:
+        log("ПРОФІЛЬ man: зона щетини захищена від згладжування/плям/зморшок")
     o, a = _apply_sharpen(base, skin, p["sharp"]); step("sharpen", o, a)
+    o, a = _apply_redness(base, skin, p["redness"]); step("redness", o, a)
+    o, a = _apply_burn(base, skin, p["burn"]); step("burn", o, a)
+    o, a = _apply_dodge(base, skin, p["dodge"]); step("dodge", o, a)
+    o, a = _apply_wrinkles(base, skin, p["wrinkles"])
+    if protect_beard: a = _beard_protect(a, box)
+    step("wrinkles", o, a)
+    o, a = _apply_eyes(base, skin, p["eyes"], box); step("eyes", o, a)
+    o, a = _apply_blemish(base, skin, p["blemish"])
+    if protect_beard: a = _beard_protect(a, box)
+    if a.any(): spots_total += int(cv2.connectedComponents((a > 0).astype(np.uint8))[0] - 1)
+    step("blemish", o, a)
+    o, a = _apply_smoothing(base, skin, p["smoothing"], p["texture"])
+    if protect_beard: a = _beard_protect(a, box)
+    step("smoothing", o, a)
+    o, a = _apply_moles(base, skin, p["moles"])
+    if a.any(): spots_total += int(cv2.connectedComponents((a > 0).astype(np.uint8))[0] - 1)
+    step("moles", o, a)
     step("hair", base, np.zeros(skin.shape, np.uint8))  # заглушка (допилюємо): порожня альфа → не потрапить у відповідь
-    return layers, spots_total, new_skin_ref
+    return layers, spots_total, new_skin_ref, {"subject": subject_eff, "beard": (guess or {}).get("beard")}
+
+
+def preview_mask_reply(data):
+    """КНОПКА «ДЕ РЕТУШ?» (нове у 1.5.0): повертає PNG-маску ПО ПРЕВ'Ю:
+    зелений = тут буде ретуш (шкіра в зонах), червоний = не торкаємось.
+    Шкіра: евристика тону (Cr/Cb) ∪ розширені рамки облич; все інше червоніє
+    напівпрозоро. Розмір = прев'ю → в панелі кладеться точно над фото."""
+    import base64
+    buf = base64.b64decode(data.get("jpeg") or "")
+    if not buf or np is None or cv2 is None:
+        return {"ok": False, "error": "немає прев'ю або бібліотек"}
+    bgr = cv2.imdecode(np.frombuffer(buf, dtype=np.uint8), cv2.IMREAD_COLOR)
+    if bgr is None:
+        return {"ok": False, "error": "jpeg не розпізнано"}
+    arr = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)   # imdecode дає BGR — конвеєр працює в RGB
+    h, w = arr.shape[:2]
+    ycrcb = cv2.cvtColor(arr, cv2.COLOR_RGB2YCrCb).astype(np.float32)
+    Y, Cr, Cb = ycrcb[:, :, 0], ycrcb[:, :, 1], ycrcb[:, :, 2]
+    # Еталон шкіри — ІЗ ЦЕНТРУ РАМКИ ОБЛИЧЧЯ (якщо є): фон може переважати
+    # у кадрі, і тоді глобальна медіана брала б колір фону за «шкіру».
+    refCr, refCb = 145.0, 108.0
+    try:
+        f0 = (data.get("faces") or [None])[0]
+        if f0:
+            fx, fy, fw, fh = float(f0.get("x", 0)), float(f0.get("y", 0)), float(f0.get("w", 0)), float(f0.get("h", 0))
+            cx0, cx1 = max(0, int((fx + 0.20 * fw) * w)), min(w, int((fx + 0.80 * fw) * w))
+            cy0, cy1 = max(0, int((fy + 0.15 * fh) * h)), min(h, int((fy + 0.55 * fh) * h))
+            sub = ycrcb[cy0:cy1, cx0:cx1]
+            sub = sub[sub[:, :, 0] > 35]
+            if sub.size:
+                refCr, refCb = float(np.median(sub[:, 1])), float(np.median(sub[:, 2]))
+    except Exception:
+        pass
+    if refCr == 145.0 and refCb == 108.0:
+        m = (Y > 35)
+        if m.any():
+            refCr, refCb = float(np.median(Cr[m])), float(np.median(Cb[m]))
+    skin = ((np.abs(Cr - refCr) < 20) & (np.abs(Cb - refCb) < 20) & (Y > 35)).astype(np.uint8)
+    k = np.ones((5, 5), np.uint8)
+    skin = cv2.morphologyEx(skin, cv2.MORPH_CLOSE, k)
+    skin = cv2.morphologyEx(skin, cv2.MORPH_OPEN, k)
+    zone = skin.astype(np.float32)
+    for f in (data.get("faces") or []):
+        try:
+            x, y, ww, hh = float(f.get("x", 0)), float(f.get("y", 0)), float(f.get("w", 0)), float(f.get("h", 0))
+            x0, x1 = max(0, int((x - 0.25 * ww) * w)), min(w, int((x + ww + 0.25 * ww) * w))
+            y0, y1 = max(0, int((y - 0.20 * hh) * h)), min(h, int((y + hh + 0.40 * hh) * h))
+            zone[y0:y1, x0:x1] = np.maximum(zone[y0:y1, x0:x1], 1.0)
+        except Exception:
+            pass
+    zone = cv2.GaussianBlur(zone, (31, 31), 0)
+    green = np.clip(zone, 0, 1) > 0.35
+    out = np.zeros((h, w, 4), dtype=np.uint8)
+    out[green] = (60, 200, 110, 130)          # ЗЕЛЕНИЙ: тут буде ретуш
+    out[~green] = (225, 70, 60, 70)           # ЧЕРВОНИЙ напівпрозорий: не торкаємось
+    okpng, png = cv2.imencode(".png", cv2.cvtColor(out, cv2.COLOR_RGBA2BGRA))
+    if not okpng:
+        return {"ok": False, "error": "png encode failed"}
+    return {"ok": True, "png": base64.b64encode(png.tobytes()).decode("ascii"), "width": w, "height": h}
 
 
 def auto_preset_reply(data):
@@ -1195,6 +1376,16 @@ class Handler(BaseHTTPRequestHandler):
                 log("ПОМИЛКА /settings:", repr(error))
                 self._json(500, {"ok": False, "error": str(error)})
             return
+        if path == "/preview_mask":
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+                raw = self.rfile.read(length) if length else b"{}"
+                data = json.loads(raw.decode("utf-8", "replace"))
+                self._json(200, preview_mask_reply(data))
+            except Exception as error:
+                log("ПОМИЛКА /preview_mask:", repr(error))
+                self._json(500, {"ok": False, "error": str(error)})
+            return
         if path == "/auto_preset":
             try:
                 length = int(self.headers.get("Content-Length") or 0)
@@ -1250,10 +1441,12 @@ class Handler(BaseHTTPRequestHandler):
             params = payload.get("params") or {}
             skin_ref = payload.get("skin_ref")
             person_token = payload.get("person_token")
+            subject = payload.get("subject") or "auto"
             log(f"РЕТУШ v1.0.0-beta: {width}×{height}, облич: {len(faces_in)}, "
+                f"хто: {subject}, "
                 f"параметри: " + ", ".join(f"{k}={params.get(k, EFFECT_DEFAULTS[k])}" for k in EFFECT_DEFAULTS))
             t0 = time.time()
-            layers, spots, new_skin_ref = retouch_pipeline(pixels, width, height, faces_in, params, skin_ref, person_token)
+            layers, spots, new_skin_ref, subject_info = retouch_pipeline(pixels, width, height, faces_in, params, skin_ref, person_token, subject)
             elapsed = int((time.time() - t0) * 1000)
             log(f"РЕТУШ: {len(layers)} шарів, {spots} дефектів, {elapsed} мс")
             if int(payload.get("contract") or 1) >= 2:
@@ -1277,6 +1470,7 @@ class Handler(BaseHTTPRequestHandler):
                     "ok": True, "contract": 2, "engine_version": ENGINE_VERSION,
                     "width": width, "height": height, "layers": meta_layers,
                     "spots": spots, "skin_ref": new_skin_ref, "elapsed_ms": elapsed,
+                    "subject": subject_info["subject"],
                 }
                 mb = json.dumps(meta, ensure_ascii=False).encode("utf-8")
                 body = struct.pack("<4sII", b"RS02", len(mb), len(blobs)) + mb + b"".join(blobs)
@@ -1296,6 +1490,7 @@ class Handler(BaseHTTPRequestHandler):
                     "layers": layers,
                     "spots": spots,
                     "skin_ref": new_skin_ref,
+                    "subject": subject_info["subject"],
                     "elapsed_ms": elapsed,
                 })
         except Exception as error:

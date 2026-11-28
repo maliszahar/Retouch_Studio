@@ -23,7 +23,7 @@ let currentDocument = null;
 let previewImage = null;          // {width, height} джерела прев’ю
 /* НОМЕР ЗБІРКИ: виден у заголовку вікна і в чіпі рушія — щоб завжди було
    видно, яка збірка встановлена (легко перевірити перед відкатом на стару). */
-const BUILD_VERSION = "1.4.0";
+const BUILD_VERSION = "1.5.0";
 let originalPreviewURI = null;    // dataURI/BlobURL оригіналу (ДО ретуші)
 let retouchedPreviewURI = null;   // dataURI композита з шарами ретуші (ПІСЛЯ)
 let previewIsRetouched = false;   // що зараз показано у вікні плагіна
@@ -40,7 +40,7 @@ let personModel = null;           // яка модель дала силует (
 
 /* ---------- Ефекти ретуші v1.0.0-beta: кожен повзунок = свій шар ---------- */
 let effectLayerIdMap = {};        // id ефекту -> id шару Photoshop (для живих повзунців)
-const RETOUCH_DEFAULTS = { smoothing:35, wrinkles:0, blemish:0, moles:0, redness:0, dodge:0, burn:0, texture:90, sharp:0 };   // 1.3.9: усе в нулі, тюнинг по одному; texture=90 — захист текстури, не ефект
+const RETOUCH_DEFAULTS = { smoothing:35, wrinkles:0, blemish:0, moles:0, redness:0, dodge:0, burn:0, texture:90, sharp:0, eyes:0 };   // усе в нулі, тюнинг по одному; texture=90 — захист текстури
 const EFFECT_DEFS = [
   { id:"smoothing", out:"smoothingOut", blend:"normal",    name:"Retouch · Згладжування" },
   { id:"wrinkles",  out:"wrinklesOut",  blend:"normal",    name:"Retouch · Зморшки" },
@@ -50,6 +50,7 @@ const EFFECT_DEFS = [
   { id:"dodge",     out:"dodgeOut",     blend:"normal",    name:"Retouch · Dodge" },
   { id:"burn",      out:"burnOut",      blend:"normal",    name:"Retouch · Burn" },
   { id:"sharpen",   out:"sharpOut",     blend:"normal",    name:"Retouch · Різкість" },
+  { id:"eyes",      out:"eyesOut",      blend:"normal",    name:"Retouch · Тіні під очами" },
 ];
 const OUT_TO_DEF = {};
 EFFECT_DEFS.forEach(d => { OUT_TO_DEF[d.out] = d; });
@@ -76,6 +77,7 @@ function readRetouchParams() {
     burn:      sliderVal("burnOut", 0),
     texture:   sliderVal("textureOut", 90),
     sharp:     sliderVal("sharpOut", 0),
+    eyes:      sliderVal("eyesOut", 0),
   };
 }
 async function setLayerStyle(doc, layerId, opacity, blendMode) {
@@ -1532,6 +1534,8 @@ async function retouchSkinTest() {
       const c = crops[i];
       diag(`РЕТУШ: ${c.label} · ділянка ${c.width}×${c.height} @(${c.left},${c.top}) → рушій…`);
       const reqObj = { contract: 2, width: c.width, height: c.height, pixels: c.b64, faces: [{ ...c.face, kind: c.kind }], params };
+      const subjSel = $("subjectSelect");
+      if (subjSel) reqObj.subject = subjSel.value || "auto";
       if (personToken) reqObj.person_token = personToken;
       reqObj.origin_x = c.left; reqObj.origin_y = c.top; reqObj.doc_w = W; reqObj.doc_h = H;
       if (c.kind === "zone" && lastSkinRef) reqObj.skin_ref = lastSkinRef;
@@ -1542,7 +1546,7 @@ async function retouchSkinTest() {
       }
       const layers = data.layers || [];
       spotsTotal += data.spots || 0;
-      diag(`РЕТУШ: ${c.label} — ${layers.length} шарів ефектів за ${data.elapsed_ms || "?"} мс`);
+      diag(`РЕТУШ: ${c.label} — ${layers.length} шарів ефектів за ${data.elapsed_ms || "?"} мс${data.subject ? ` · профіль: ${data.subject}` : ""}`);
       for (const L of layers) {
         const layerId = effectLayers[L.id];
         if (layerId == null) { diag(`РЕТУШ: невідомий шар ефекту «${L.id}» — пропущено`); continue; }
@@ -1822,6 +1826,9 @@ $("settingsButton").addEventListener("click", () => {
   const drawer = $("settingsDrawer");
   if (drawer) drawer.classList.toggle("show");
 });
+$("previewMaskButton").addEventListener("click", () => {
+  if (maskOverlayEl) hideRetouchMask(); else showRetouchMask();
+});
 $("closeSettingsButton").addEventListener("click", () => {
   const drawer = $("settingsDrawer");
   if (drawer) drawer.classList.remove("show");
@@ -2028,6 +2035,44 @@ $("settingsBackup").addEventListener("click", backupSettings);
 $("settingsRestore").addEventListener("click", restoreSettings);
 
 setPanelState();
+
+/* ---------- «ДЕ РЕТУШ?» (1.5.0): зелений = буде ретуш, червоний = ні ----------
+   Рушій малює масу ПО ПРЕВ'Ю (шкіра-евристика + рамки облич) → PNG лягає
+   точно над фото. Останній шар не чіпається — це тільки показ. */
+let maskOverlayEl = null;
+let maskHideTimer = null;
+async function showRetouchMask() {
+  if (!localEngineReady || !engineUrl) { toast("Рушій не підключено — маса недоступна."); return; }
+  const photo = $("photoImage");
+  if (!photo || photo.src.indexOf("data:image/jpeg;base64,") !== 0) { toast("Спершу відкрийте фото."); return; }
+  const jpeg = photo.src.split(",")[1];
+  try {
+    const response = await fetch(`${engineUrl}/preview_mask`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ jpeg, faces: detectedFaces || [] })
+    });
+    const data = await response.json();
+    if (!data || !data.ok || !data.png) { toast("Масу не побудовано: " + (data.error || "?")); return; }
+    hideRetouchMask();
+    const frame = photo.parentElement;
+    const img = document.createElement("img");
+    img.id = "maskPreviewOverlay";
+    img.src = `data:image/png;base64,${data.png}`;
+    img.alt = "Маса ретуші";
+    img.style.cssText = "position:absolute;inset:0;margin:auto;max-width:100%;max-height:100%;width:auto;height:auto;object-fit:contain;pointer-events:none;z-index:2;";
+    frame.appendChild(img);
+    maskOverlayEl = img;
+    diag("ДЕ РЕТУШ: зелений = буде ретуш, червоний = не торкаємось.");
+    toast("Зелений — буде ретуш · червоний — не торкаємось");
+    maskHideTimer = setTimeout(hideRetouchMask, 8000);
+  } catch (error) {
+    diag(`ДЕ РЕТУШ помилка: ${errorText(error)}`);
+  }
+}
+function hideRetouchMask() {
+  if (maskHideTimer) { clearTimeout(maskHideTimer); maskHideTimer = null; }
+  if (maskOverlayEl) { try { maskOverlayEl.remove(); } catch (_) {} maskOverlayEl = null; }
+}
 
 /* ---------- Відновлення рушія БЕЗ перезавантаження Photoshop ----------
    Клік по чіпу «Чекаю на сервер…», по сірій кнопці ретуші або по «⟳ Рушій»

@@ -2,7 +2,7 @@
 <html lang="uk">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Retouch Studio 1.4.0</title><link rel="stylesheet" href="styles.css">
+<title>Retouch Studio 1.5.0</title><link rel="stylesheet" href="styles.css">
 </head>
 <body>
   <main class="launcher launcher-mini">
@@ -37,6 +37,7 @@
           <option value="studio">Студія · стандарт</option><option value="medium">Середній план</option><option value="close">Ближній план</option><option value="far">Дальній план</option>
           <option value="dark-studio">Темний ключ · студія</option><option value="dark-medium">Темний ключ · середній план</option><option value="dark-close">Темний ключ · ближній план</option><option value="dark-far">Темний ключ · дальній план</option>
         </select><label class="auto-preset" title="Авто: підбирати пресет під кадр — за темністю фону та планом (розміром обличчя)"><input type="checkbox" id="autoPresetToggle" checked>Авто</label></span>
+        <button id="previewMaskButton" class="tool icon-only" title="Де ретуш? Зелений = буде ретуш, червоний = не торкаємось"><span class="glyph">⌖</span></button>
         <button id="settingsButton" class="tool icon-only" title="Налаштування — бекап і відновлення повзунків">⚙</button>
         <button id="zoomOut" class="tool square" title="Зменшити (або коліщатко миші)">−</button><span id="zoomValue" class="zoom-value">100%</span><button id="zoomIn" class="tool square" title="Збільшити (або коліщатко миші)">+</button>
       </div>
@@ -53,7 +54,14 @@
         <aside class="settings">
           <h1>Налаштування ретуші</h1>
           <p class="intro">Попередній перегляд змінюється окремо від оригіналу</p>
+          <section class="group"><h2>Хто на фото</h2><label class="preset preset-panel"><select id="subjectSelect" title="Профіль ретуші: у чоловіка щетина не розмивається і зморшки лищаться пом'якшеними; у дитини — без зморшок і dodge/burn; у жінки — повна сила і тіні під очами">
+            <option value="auto">Авто (рушій сам розпізнає щетину)</option>
+            <option value="woman">Жінка</option>
+            <option value="man">Чоловік</option>
+            <option value="child">Дитина</option>
+          </select></label><div class="hint">Авто розпізнає бороду/щетину за пікселями: чоловікам щетина ЗАХИЩЕНА від згладжування, зморшки лишаються (−50%). Дітям зморшки/dodge-burn вимикаються, прищі й тон сильніші.</div></section>
           <section class="group"><h2>Зони ретуші</h2><div class="check-grid"><label><input type="checkbox" id="skinAllOn" checked> Уся шкіра</label><label><input type="checkbox" id="faceOn" checked> Лице</label><label><input type="checkbox" id="neckOn" checked> Шия</label><label><input type="checkbox" id="handsOn" checked> Руки</label><label><input type="checkbox" id="legsOn" checked> Ноги</label></div><div class="hint"><b>Уся шкіра</b> (за замовчуванням) — ретуш ВСЬОЇ шкіри на фото: руки, ноги, шия, декольте. Хочете точково — зніміть галочку і намалюйте пензлем лише потрібне (Руки/Ноги).</div></section>
+          <details class="group" open><summary>Очі</summary><div class="slider-row"><span>Тіні під очами</span><output id="eyesOut">0%</output></div><input class="setting-slider" data-output="eyesOut" type="range" min="0" max="100" value="0"><div class="hint">Світлішати темні кола під очами. У жінок зазвичай 25–50% (довідник ретушерів); у дітей — тільки якщо дуже темні.</div></details>
           <details class="group" open><summary>Згладжування шкіри</summary><div class="slider-row"><span>Сила згладжування</span><output id="smoothingOut">35%</output></div><input class="setting-slider" data-output="smoothingOut" type="range" min="0" max="100" value="35"><div class="hint">Шовковиста шкіра зі збереженням пір. Забагато — зменшіть повзунок.</div></details>
           <details class="group"><summary>Зморшки</summary><div class="slider-row"><span>Пом'якшення зморшок</span><output id="wrinklesOut">0%</output></div><input class="setting-slider" data-output="wrinklesOut" type="range" min="0" max="100" value="0"><div class="hint">0% — залишити як є.</div></details>
           <details class="group"><summary>Плями й прищі</summary><div class="slider-row"><span>Сила очищення</span><output id="blemishOut">0%</output></div><input class="setting-slider" data-output="blemishOut" type="range" min="0" max="100" value="0"><div class="hint">Тимчасові плями та прищі.</div></details>
