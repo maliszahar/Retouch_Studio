@@ -43,10 +43,10 @@ body.ws-open .launcher{display:none !important}.workspace{position:relative;heig
 .apply:hover:enabled{background:#3a7ce0}
 .apply:disabled{background:#333845;border:1px solid #3a3f4b;color:#8a90a0}
 
-.face-chips{display:inline-flex;gap:5px;align-items:center;margin-left:2px}
-.face-chip{min-width:27px;height:27px;padding:0 6px;border-radius:7px;border:1px solid #3a3f4b;background:#23262f;color:#cfd4dd;font-size:12.5px;font-weight:600;cursor:pointer}
+.face-chips{display:inline-flex;gap:3px;align-items:center;margin-left:2px}
+.face-chip{width:21px;min-width:21px;height:21px;padding:0;border-radius:50%;border:1.5px solid #4a505c;background:transparent;color:#cfd4dd;font-size:12.5px;font-weight:600;cursor:pointer;display:flex;align-items:center;justify-content:center}
 .face-chip:hover{border-color:#5a6170;background:#2a2e38}
-.face-chip.selected{background:#7ee787;border-color:#7ee787;color:#12241a;font-weight:800}
+.face-chip.selected{background:transparent;border-color:#7ee787;border-width:2px;color:#7ee787;font-weight:700}
 
 .face-overlay.has-selection .face-box:not(.selected){opacity:.45}
 .face-overlay.has-selection .face-box.selected{opacity:1}

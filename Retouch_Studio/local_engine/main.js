@@ -23,7 +23,7 @@ let currentDocument = null;
 let previewImage = null;          // {width, height} джерела прев’ю
 /* НОМЕР ЗБІРКИ: виден у заголовку вікна і в чіпі рушія — щоб завжди було
    видно, яка збірка встановлена (легко перевірити перед відкатом на стару). */
-const BUILD_VERSION = "1.3.7";
+const BUILD_VERSION = "1.3.8";
 let originalPreviewURI = null;    // dataURI/BlobURL оригіналу (ДО ретуші)
 let retouchedPreviewURI = null;   // dataURI композита з шарами ретуші (ПІСЛЯ)
 let previewIsRetouched = false;   // що зараз показано у вікні плагіна
@@ -836,7 +836,8 @@ function renderFaceChips() {
     const chip = document.createElement("button");
     chip.type = "button";
     chip.className = "face-chip" + (selectedFaces.has(index) ? " selected" : "");
-    chip.textContent = selectedFaces.has(index) ? "\u2713" : String(index + 1);
+    /* ЗАВЖДИ цифра: вибір показуємо ЗЕЛЕНОЮ ОБВОДКОЮ, не галочкою. */
+    chip.textContent = String(index + 1);
     chip.title = `Обличчя ${index + 1}: клік — ретушувати лише його (повторний клік — зняти вибір)`;
     chip.addEventListener("click", () => toggleFaceSelect(index));
     wrap.appendChild(chip);
@@ -883,7 +884,7 @@ function armOverlayFade() {
   overlay.classList.remove("faded");
   if (overlayFadeTimer) { clearTimeout(overlayFadeTimer); overlayFadeTimer = null; }
   if (!(detectedFaces || []).length) return;
-  overlayFadeTimer = setTimeout(() => { try { overlay.classList.add("faded"); } catch (_) {} }, 5000);
+  overlayFadeTimer = setTimeout(() => { try { overlay.classList.add("faded"); } catch (_) {} }, 2000);   // рамки зникають за 2 с
 }
 function drawFaceOverlay(faces) {
   const overlay = $("faceOverlay");
@@ -999,7 +1000,7 @@ async function findFaces() {
     }
     if (!data) throw new Error(lastError ? errorText(lastError) : "усі адреси рушія недоступні");
     diag(`Пошук: успіх через ${usedUrl} · детектор: ${data.detector || "?"} · облич: ${(data.faces || []).length}`);
-    detectedFaces = data.faces || [];
+    detectedFaces = (data.faces || []).slice().sort((a, b) => (a.x - b.x) || ((a.y || 0) - (b.y || 0)));   // люди рахуються ЗЛІВА НАПРАВО
     detectedDocId = doc.id;
     lastSkinRef = null;
     personToken = data.person_token || null;
@@ -1562,6 +1563,8 @@ async function retouchSkinTest() {
     compareHidden = false;
     diag(`РЕТУШ: готово — ${lastRetouchLayers.length} шарів на окремих шарах. Оригінальні шари не чіпалися.`);
     await refreshRetouchPreview(doc);   // показати результат у вікні плагіна (ДО/ПІСЛЯ працює і тут)
+    const doneOverlay = $("faceOverlay");
+    if (doneOverlay) { doneOverlay.classList.add("faded"); doneOverlay.style.display = "none"; }   // після ретуші рамки НЕ повертаються
     toast(`Готово: ${spotsTotal} дефектів. Кожен повзунок керує своїм шаром — рухайте їх і дивіться «До / Після».`);
     $("canvasMessage").textContent = `Ретуш: ${spotsTotal} дефектів на ${lastRetouchLayers.length} шарах · оригінал недоторканий`;
     $("resolutionInfo").textContent = "Оригінальні шари недоторкані · кожен ефект на своєму шарі";
