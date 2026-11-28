@@ -23,7 +23,7 @@ let currentDocument = null;
 let previewImage = null;          // {width, height} джерела прев’ю
 /* НОМЕР ЗБІРКИ: виден у заголовку вікна і в чіпі рушія — щоб завжди було
    видно, яка збірка встановлена (легко перевірити перед відкатом на стару). */
-const BUILD_VERSION = "1.2.8";
+const BUILD_VERSION = "1.2.9";
 let originalPreviewURI = null;    // dataURI/BlobURL оригіналу (ДО ретуші)
 let retouchedPreviewURI = null;   // dataURI композита з шарами ретуші (ПІСЛЯ)
 let previewIsRetouched = false;   // що зараз показано у вікні плагіна
@@ -1681,6 +1681,7 @@ async function openWorkspace() {
 
 /* × у шапці: сховати робочий простір, повернути міні-лаунчер. */
 function closeWorkspacePanel() {
+  lastWorkspaceCloseAt = Date.now();
   dialog.style.display = "none";
   dialog.classList.remove("open");
   document.body.classList.remove("ws-open");
@@ -1957,27 +1958,58 @@ try {
   if (tbTitle) tbTitle.textContent = `Retouch Studio v1.0.0-beta · build ${BUILD_VERSION}`;
 } catch (_) {}
 
-/* Проміжний екран-лаунчер прибрано: велике меню відкривається ОДРАЗУ,
-   як тільки користувач натиснув іконку RS у панелі Photoshop. ВАЖЛИВО:
-   відкриваємо ПІСЛЯ повного завантаження сторінки + пауза 350 мс — інакше
-   UXP встигає показати вікно до того, як CSS/вміст намальвались (чорний
-   екран у рамці). Кнопка «Відкрити ретуш» лишається запасним шляхом. */
-function bootOpenWorkspace() {
+/* ---------- ПАНЕЛЬ СТАРТУЄ ТИХО (відгук користувача) ----------
+   При старті Photoshop видно тільки міні-запускач («Відкрити ретуш» +
+   «⟳ Рушій») — жодного автовідкриття великого вікна, доки користувач
+   сам цього не захотів. Велике вікно відкривається ЛИШЕ після дії:
+   1) клік по ярлику RS у Photoshop, коли панель була закрита — UXP
+      показує панель, і ми ловимо перехід hidden→visible;
+   2) кнопка «Відкрити ретуш» у запускачі.
+   Стан рушія і так видно: чіп у верхній панелі вікна ретуші та міні-кнопка
+   «⟳ Рушій» у запускачі; авто-опитування триває у фоні незалежно від того,
+   відкритий великий екран чи ні. */
+const BOOT_TIME = Date.now();
+let lastWorkspaceCloseAt = 0;
+
+function isWorkspaceOpen() {
+  const ws = $("workspace");
+  return !!(ws && ws.style.display === "block");
+}
+
+async function openWorkspaceOnce() {
+  if (isWorkspaceOpen()) return;
+  const launcher = document.querySelector(".launcher");
+  if (launcher) launcher.style.display = "none";
   try {
-    setTimeout(async () => {
-      try {
-        const launcher = document.querySelector(".launcher");
-        if (launcher) launcher.style.display = "none";
-        await openWorkspace();
-      } catch (error) {
-        diag(`АВТОВІДКРИТТЯ вікна не вдалось: ${errorText(error)}`);
-        const launcher = document.querySelector(".launcher");
-        if (launcher) launcher.style.display = "block";
-      }
-    }, 350);
+    await openWorkspace();
+  } catch (error) {
+    diag(`ВІДКРИТТЯ вікна не вдалось: ${errorText(error)}`);
+    if (launcher) launcher.style.display = "block";
+  }
+}
+
+function bootPanel() {
+  try {
+    const launcher = document.querySelector(".launcher");
+    if (launcher) launcher.style.display = "block";
+    const ws = $("workspace");
+    if (ws && !ws.style.display) ws.style.display = "none";
+    diag("Панель готова. Ретуш відкриється після кліку по ярлику RS або кнопки «Відкрити ретуш».");
   } catch (error) {
     diag(`АВТОСТАРТ: ${errorText(error)}`);
   }
 }
-if (document.readyState === "complete") bootOpenWorkspace();
-else window.addEventListener("load", bootOpenWorkspace);
+if (document.readyState === "complete") bootPanel();
+else window.addEventListener("load", bootPanel);
+
+/* Перехід панелі hidden→visible = користувач клікнув ярлик RS у Photoshop:
+   відкриваємо велике вікно. Пропускаємо перші 2,5 с після старту (UXP
+   відновлює панелі при запуску Photoshop — це не «клік по ярлику»). */
+try {
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState !== "visible") return;
+    if (Date.now() - BOOT_TIME < 2500) return;
+    if (Date.now() - lastWorkspaceCloseAt < 1500) return;
+    openWorkspaceOnce();
+  });
+} catch (_) {}
