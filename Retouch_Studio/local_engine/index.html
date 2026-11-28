@@ -5,12 +5,12 @@
 <title>Retouch Studio v1.0.0-beta · by malysh</title><link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <main class="launcher">
-    <header><img src="icons/panel-dark@2x.png" alt=""><div><b>Retouch Studio v1.0.0-beta</b><small>Ретуш у великому робочому вікні · by malysh</small></div></header>
-    <div class="doc-strip"><span class="status-dot"></span><span id="docName">Перевіряю документ Photoshop…</span><button id="refreshDoc" class="refresh" title="Оновити документ" aria-label="Оновити документ"><img class="ui-icon" src="icons/refresh.png" alt=""></button></div>
-    <div id="docMeta" class="doc-meta">Відкрийте фото у Photoshop.</div>
-    <button id="openWorkspace" class="primary">Відкрити ретуш</button>
-    <div id="panelStatus" class="panel-status">Оригінальне фото не буде змінено.</div>
+  <main class="launcher launcher-mini">
+    <button id="openWorkspace" class="primary" title="Відкрити велике вікно ретуші (зазвичай воно відкривається саме)">▤ Відкрити ретуш</button>
+    <header style="display:none"><img src="icons/panel-dark@2x.png" alt=""><div><b>Retouch Studio v1.0.0-beta</b><small>Ретуш у великому робочому вікні · by malysh</small></div></header>
+    <div class="doc-strip" style="display:none"><span class="status-dot"></span><span id="docName">Перевіряю документ Photoshop…</span><button id="refreshDoc" class="refresh" title="Оновити документ" aria-label="Оновити документ"><img class="ui-icon" src="icons/refresh.png" alt=""></button></div>
+    <div id="docMeta" class="doc-meta" style="display:none">Відкрийте фото у Photoshop.</div>
+    <div id="panelStatus" class="panel-status" style="display:none">Оригінальне фото не буде змінено.</div>
   </main>
 
   <dialog id="workspace" aria-label="Робоче вікно Retouch Studio">

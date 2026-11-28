@@ -2,7 +2,7 @@
   "manifestVersion": 5,
   "id": "ua.agentmode.retouchstudio",
   "name": "Retouch Studio",
-  "version": "1.1.8",
+  "version": "1.1.9",
   "main": "index.html",
   "requiredPermissions": {
     "network": {
@@ -90,20 +90,20 @@
         }
       ],
       "minimumSize": {
-        "width": 250,
-        "height": 150
+        "width": 40,
+        "height": 40
       },
       "maximumSize": {
         "width": 900,
         "height": 1400
       },
       "preferredDockedSize": {
-        "width": 320,
-        "height": 280
+        "width": 170,
+        "height": 54
       },
       "preferredFloatingSize": {
-        "width": 420,
-        "height": 360
+        "width": 240,
+        "height": 120
       }
     }
   ]

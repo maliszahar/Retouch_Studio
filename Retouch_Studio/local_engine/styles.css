@@ -3,6 +3,11 @@
 .engine-chip{display:flex;align-items:center;gap:5px;padding:6px 9px;border:1px solid #535964;border-radius:5px;background:#30343c;font-size:10px;color:#eee;white-space:nowrap}.engine-chip .dot{width:8px;height:8px;border-radius:50%;background:#e6b84c;flex:none;animation:rs-pulse 1.4s infinite}.engine-chip.on .dot{background:#59d98c;animation:none}.engine-chip.on{color:#bfe9cf;border-color:#3f7a58}@keyframes rs-pulse{0%,100%{opacity:1}50%{opacity:.35}}
 .settings-io{display:flex;gap:6px;margin:6px 0 2px}.settings-io .tool{flex:1;font-size:11px}
 
+/* Міні-панель: панель Photoshop стискається майже до розміру іконки RS —
+   всередині лише маленька кнопка відкриття великого вікна. */
+.launcher-mini{padding:3px;display:flex;flex-direction:column;gap:3px}
+.launcher-mini .primary{min-height:24px;font-size:11px;padding:3px 6px;border-radius:4px}
+
 /* --- 0.9.0: tochna heometriya, zoom, maska poperedn'oho perélyadu --- */
 .image-frame{overflow:hidden}
 #photoImage{position:absolute;max-width:none;max-height:none;z-index:0}
