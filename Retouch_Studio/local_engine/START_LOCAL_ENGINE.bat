@@ -26,6 +26,7 @@ call :trylauncher 3.11 && goto start
 call :trylauncher 3.10 && goto start
 echo.
 echo PROBLEM: Python 3.10, 3.11, or 3.12 was not found.
+echo %date% %time% START bat: Python not found >> engine_log.txt
 echo Checked: %LOCALAPPDATA%\Programs\Python\Python312\python.exe and the Python launcher.
 echo Send this window text to the developer.
 echo.
