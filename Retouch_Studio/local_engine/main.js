@@ -7,7 +7,7 @@ let currentDocument = null;
 let previewImage = null;          // {width, height} джерела прев’ю
 /* НОМЕР ЗБІРКИ: виден у заголовку вікна і в чіпі рушія — щоб завжди було
    видно, яка збірка встановлена (легко перевірити перед відкатом на стару). */
-const BUILD_VERSION = "1.1.6";
+const BUILD_VERSION = "1.1.7";
 let originalPreviewURI = null;    // dataURI/BlobURL оригіналу (ДО ретуші)
 let retouchedPreviewURI = null;   // dataURI композита з шарами ретуші (ПІСЛЯ)
 let previewIsRetouched = false;   // що зараз показано у вікні плагіна
@@ -246,7 +246,7 @@ async function tryEngineUrl(base, milliseconds) {
     const text = await response.text();
     let data = {};
     try { data = JSON.parse(text); } catch (_) { data = {}; }
-    return { base, ok: response.ok && data.ok === true, status: response.status, ms: Date.now() - started, body: text.slice(0, 100) };
+    return { base, ok: response.ok && data.ok === true, status: response.status, ms: Date.now() - started, body: text.slice(0, 100), device: data.device || null };
   } catch (error) {
     return { base, ok: false, ms: Date.now() - started, error: `${error && error.name ? error.name : "?"}: ${error && error.message ? error.message : String(error)}` };
   } finally {
@@ -275,8 +275,14 @@ function updateEngineUi() {
   if (chip) {
     chip.classList.toggle("on", localEngineReady);
     chip.classList.toggle("off", !localEngineReady);
-    $("engineChipText").textContent = localEngineReady ? `рушій готовий · build ${BUILD_VERSION}` : "Чекаю на сервер…";
-    chip.title = localEngineReady ? `Працює через ${engineUrl}` : "Чекаю, поки запуститься рушій. Якщо довго — один раз запустіть REGISTER_START_BUTTON.bat (робить автостарт при вході Windows).";
+    /* Короткий чіп, як у Clean Vinyl: тільки пристрій — «GPU · RTX 5060 Ti»
+       або «CPU». Номер збірки дивіться в заголовку вікна. */
+    let deviceText = "CPU";
+    if (engineDevice && engineDevice.type === "gpu" && engineDevice.name) deviceText = `GPU · ${engineDevice.name}`;
+    $("engineChipText").textContent = localEngineReady ? deviceText : "Чекаю на сервер…";
+    chip.title = localEngineReady
+      ? `Рушій працює через ${engineUrl} · збірка ${BUILD_VERSION}`
+      : "Чекаю, поки запуститься рушій. Якщо довго — один раз запустіть REGISTER_START_BUTTON.bat (робить автостарт при вході Windows).";
   }
   const status = $("engineStatusLine");
   if (status) {
@@ -289,12 +295,13 @@ function updateEngineUi() {
     }
   }
 }
+let engineDevice = null;   // {type:"gpu"/"cpu", name:"RTX 5060 Ti"} з /health
 async function probeEngine(verbose) {
   const results = [];
   for (const base of ENGINE_URLS) {
     const r = await tryEngineUrl(base, 3000);
     results.push(r);
-    if (r.ok) { engineUrl = base; break; }
+    if (r.ok) { engineUrl = base; engineDevice = r.device || engineDevice; break; }
   }
   localEngineReady = results.some(r => r.ok);
   updateEngineUi();

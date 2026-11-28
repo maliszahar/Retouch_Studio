@@ -83,6 +83,32 @@ last_diag = {}
 
 MODEL_IDLE_UNLOAD_SEC = 120   # модель вигружається з пам'яті після 2 хв простою
 
+# Пристрій для чіпа в панелі: GPU (назва картки через nvidia-smi) або CPU.
+DEVICE_INFO = {"type": "cpu", "name": "CPU"}
+
+
+def detect_device():
+    """Одноразова детекція відеокарти (nvidia-smi є на кожній машині з
+    драйвером NVIDIA). Без GPU лишається CPU. Назва йде у /health → чіп."""
+    global DEVICE_INFO
+    try:
+        import subprocess
+        out = subprocess.run(
+            ["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"],
+            capture_output=True, text=True, timeout=8,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        names = [ln.strip() for ln in (out.stdout or "").splitlines() if ln.strip()]
+        if out.returncode == 0 and names:
+            DEVICE_INFO = {"type": "gpu", "name": names[0]}
+            log(f"Пристрій: GPU · {names[0]}")
+        else:
+            log("Пристрій: CPU (nvidia-smi не знайшов GPU)")
+    except FileNotFoundError:
+        log("Пристрій: CPU (nvidia-smi відсутній)")
+    except Exception as e:
+        log("Детекція пристрою не вдалась:", repr(e))
+
 
 def log(*args):
     print("[local-engine]", *args, flush=True)
@@ -1003,6 +1029,7 @@ class Handler(BaseHTTPRequestHandler):
                 "ok": True,
                 "service": "retouch-studio-local-engine",
                 "version": ENGINE_VERSION,
+                "device": DEVICE_INFO,
                 "model": model_info(),
                 "extras": {
                     "blaze_full": bool(find_model_file("blaze_face_full_range*.tflite")),
@@ -1173,6 +1200,7 @@ def main():
         log(f"Модель автоматично вигружається після {MODEL_IDLE_UNLOAD_SEC} c простою (економія пам'яті).")
     except Exception as e:
         log("Не вдалось запустити вивантаження моделі:", repr(e))
+    threading.Thread(target=detect_device, daemon=True).start()   # GPU/CPU для чіпа панелі
     log(f"Local face-preview engine listening on http://{HOST}:{PORT}")
     try:
         server.serve_forever()
