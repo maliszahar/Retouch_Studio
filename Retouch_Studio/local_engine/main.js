@@ -3,11 +3,27 @@ const $ = (id) => document.getElementById(id);
 const dialog = $("workspace");
 const frameEl = document.querySelector(".image-frame");
 
+/* ---------- Модальна область (вимога Photoshop UXP) ----------
+   imaging.* і batchPlay-зміни дозволені ЛИШЕ всередині executeAsModal.
+   Раніше UI жив у модальному діалозі — він сам давав модальність; тепер
+   UI живе в панелі, тож обгортаємо самі. Функція вкладено-безпечна:
+   якщо модальність уже активна (rsModalDepth > 0), просто виконуємо fn. */
+let rsModalDepth = 0;
+async function ensureModal(fn, commandName) {
+  if (rsModalDepth > 0) return fn();
+  return core.executeAsModal(async () => {
+    rsModalDepth++;
+    try { return await fn(); }
+    finally { rsModalDepth--; }
+  }, { commandName: commandName || "Retouch Studio" });
+}
+
+
 let currentDocument = null;
 let previewImage = null;          // {width, height} джерела прев’ю
 /* НОМЕР ЗБІРКИ: виден у заголовку вікна і в чіпі рушія — щоб завжди було
    видно, яка збірка встановлена (легко перевірити перед відкатом на стару). */
-const BUILD_VERSION = "1.2.4";
+const BUILD_VERSION = "1.2.5";
 let originalPreviewURI = null;    // dataURI/BlobURL оригіналу (ДО ретуші)
 let retouchedPreviewURI = null;   // dataURI композита з шарами ретуші (ПІСЛЯ)
 let previewIsRetouched = false;   // що зараз показано у вікні плагіна
@@ -63,17 +79,17 @@ function readRetouchParams() {
   };
 }
 async function setLayerStyle(doc, layerId, opacity, blendMode) {
-  await core.executeAsModal(async () => {
+  await ensureModal(async () => {
     const bp = require("photoshop").action.batchPlay;
     await bp([{ _obj: "set", _target: [{ _ref: "layer", _id: layerId }],
       to: { _obj: "layer", opacity: opacity, mode: blendMode } }], {});
-  });
+  }, "Retouch Studio: сила ефекту");
 }
 async function deleteLayer(doc, layerId) {
-  await core.executeAsModal(async () => {
+  await ensureModal(async () => {
     const bp = require("photoshop").action.batchPlay;
     await bp([{ _obj: "delete", _target: [{ _ref: "layer", _id: layerId }] }], {});
-  });
+  }, "Retouch Studio: видалити порожній шар");
 }
 /* opacity кожному шару ефекту = повзунок × мікс. Після запису пікселів і щоразу,
    коли користувач рухає повзунком / мікс — без повторного виклику рушія. */
@@ -535,13 +551,15 @@ async function upgradePreviewResolution() {
   let image = null;
   try {
     diag(`HI-RES: запитую ${targetW} px (показ зараз ${previewImage.width} px)…`);
-    const result = await withTimeout(imaging.getPixels({
-      documentID: doc.id, targetSize: { width: targetW },
-      colorSpace: "RGB", componentSize: 8, applyAlpha: true
-    }), 30000, "Photoshop не відповів на HI-RES запит за 30 с.");
-    image = result.imageData;
-    const jpeg = await withTimeout(imaging.encodeImageData({ imageData: image, base64: true }),
-      20000, "encodeImageData (HI-RES) не відповів за 20 с.");
+    const jpeg = await ensureModal(async () => {
+      const result = await withTimeout(imaging.getPixels({
+        documentID: doc.id, targetSize: { width: targetW },
+        colorSpace: "RGB", componentSize: 8, applyAlpha: true
+      }), 30000, "Photoshop не відповів на HI-RES запит за 30 с.");
+      image = result.imageData;
+      return await withTimeout(imaging.encodeImageData({ imageData: image, base64: true }),
+        20000, "encodeImageData (HI-RES) не відповів за 20 с.");
+    });
     const newW = image.width, newH = image.height;
     if (newW <= previewImage.width) {
       diag(`HI-RES: більше ніж ${previewImage.width} px не дало (отримано ${newW}) — лишаємо поточне.`);
@@ -655,6 +673,9 @@ async function drawDocumentPreview(doc) {
     diag(`Photoshop ${app.version || "версія невідома"} · документ «${doc.name || "без назви"}»`);
     diag("1.0.0-beta: кожен ефект ретуші — окремий шар зі своїм повзунком; бінарний обмін RS02; тайли 1024²; рамка обличчя зникає за 5 с; квадрати вибору поверх фото.");
     loadingText.textContent = "Читаю прев’ю з Photoshop…";
+    /* getPixels/encodeImageData вимагають модальну область (UXP) */
+    let jpegBase64 = null;
+    await ensureModal(async () => {
     const result = await withTimeout(imaging.getPixels({
       documentID: doc.id,
       targetSize: { width: 2000 },
@@ -670,11 +691,12 @@ async function drawDocumentPreview(doc) {
     $("zoomValue").textContent = "100%";
     diag(`getPixels OK: ${image.width}×${image.height}, каналів ${image.components}`);
     loadingText.textContent = "Кодую JPEG в самому Photoshop (офіційний шлях)…";
-    const jpegBase64 = await withTimeout(
+    jpegBase64 = await withTimeout(
       imaging.encodeImageData({ imageData: image, base64: true }),
       20000,
       "encodeImageData не відповів за 20 секунд."
     );
+    });
     diag(`encodeImageData OK: ${jpegBase64.length} символів base64 → data:image/jpeg`);
     loadingText.textContent = "Показую прев’ю…";
     photo.style.display = "block";
@@ -688,7 +710,7 @@ async function drawDocumentPreview(doc) {
       diag(`Шлях A не спрацював: ${msgA}`);
       diag("Пробую запасний шлях B: власний BMP → Blob → objectURL…");
       loadingText.textContent = "Пробую запасний BMP-шлях…";
-      const pixelData = await withTimeout(image.getData({ chunky: true }), 15000, "Photoshop не передав дані прев’ю за 15 секунд.");
+      const pixelData = await ensureModal(() => withTimeout(image.getData({ chunky: true }), 15000, "Photoshop не передав дані прев’ю за 15 секунд."));
       diag(`getData OK: ${pixelData.length} байт`);
       const blob = makeBmpBlob(pixelData, image.width, image.height, image.components);
       diag(`BMP готовий: ${blob.size} байт`);
@@ -855,7 +877,10 @@ async function findFaces() {
   diag(`Пошук облич: старт · рушій ${engineUrl}`);
   $("canvasMessage").textContent = "Локальний пошук облич · аналіз оглядового прев’ю";
   let image = null;
+  let width = 0, height = 0, payload = null;
   try {
+    /* getPixels/getData вимагають модальну область (UXP) */
+    await ensureModal(async () => {
     const result = await imaging.getPixels({
       documentID: doc.id,
       targetSize: { width: 1600 },
@@ -864,11 +889,12 @@ async function findFaces() {
       applyAlpha: true
     });
     image = result.imageData;
-    const width = image.width, height = image.height;
+    width = image.width; height = image.height;
     diag(`Пошук: getPixels OK ${width}×${height}`);
     const pixels = await image.getData({ chunky: true });
     diag(`Пошук: getData OK ${pixels.length} байт`);
-    const payload = bytesToBase64(pixels);
+    payload = bytesToBase64(pixels);
+    });
     diag(`Пошук: base64 готовий, ${payload.length} символів`);
     const body = JSON.stringify({ width, height, pixels: payload });
     const urls = [engineUrl].concat(ENGINE_URLS.filter(u => u !== engineUrl));
@@ -1252,6 +1278,9 @@ async function retouchSkinTest() {
   const freshLayerIds = [];   // тільки шари ЦІЄЇ спроби — їх і чистимо при помилці
   let createdAny = false;
   try {
+    /* УСІ звернення до Photoshop (getPixels/putPixels/batchPlay) — в ОДНІЙ
+       модальній області: вимога UXP, бо UI більше не в модальному діалозі. */
+    await ensureModal(async () => {
     if (detectedDocId !== doc.id || !(detectedFaces || []).length) {
       diag("РЕТУШ: для цього документа облич ще немає — спершу «Знайти обличчя»…");
       await findFaces();
@@ -1465,6 +1494,7 @@ async function retouchSkinTest() {
     $("canvasMessage").textContent = `Ретуш: ${spotsTotal} дефектів на ${lastRetouchLayers.length} шарах · оригінал недоторканий`;
     $("resolutionInfo").textContent = "Оригінальні шари недоторкані · кожен ефект на своєму шарі";
     updateStepsPill();
+    });
   } catch (error) {
     diag(`РЕТУШ ПОМИЛКА: ${errorText(error)}`);
     /* Якщо жодного пікселя не записалось — прибираємо порожні шари цієї спроби. */
@@ -1492,15 +1522,17 @@ async function refreshRetouchPreview(doc, silent) {
   const log = (m) => { if (!silent) diag(m); };
   try {
     log("ПІСЛЯ: зчитую композит документу для прев’ю результату…");
-    const result = await withTimeout(imaging.getPixels({
-      documentID: doc.id, targetSize: { width: 2000 },
-      colorSpace: "RGB", componentSize: 8, applyAlpha: true
-    }), 30000, "Photoshop не відповів на запит композита за 30 с.");
-    const image = result.imageData;
-    const jpegBase64 = await withTimeout(
-      imaging.encodeImageData({ imageData: image, base64: true }),
-      20000, "encodeImageData (композит) не відповів за 20 с."
-    );
+    const jpegBase64 = await ensureModal(async () => {
+      const result = await withTimeout(imaging.getPixels({
+        documentID: doc.id, targetSize: { width: 2000 },
+        colorSpace: "RGB", componentSize: 8, applyAlpha: true
+      }), 30000, "Photoshop не відповів на запит композита за 30 с.");
+      const image = result.imageData;
+      return await withTimeout(
+        imaging.encodeImageData({ imageData: image, base64: true }),
+        20000, "encodeImageData (композит) не відповів за 20 с."
+      );
+    });
     retouchedPreviewURI = `data:image/jpeg;base64,${jpegBase64}`;
     const photo = $("photoImage");
     photo.style.display = "block";
