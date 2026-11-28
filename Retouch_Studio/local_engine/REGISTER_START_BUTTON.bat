@@ -31,12 +31,15 @@ if not exist "%ENGINE_BAT%" (
 :have
 
 :: --- Registry via .reg import: reg.exe /d quoting breaks on some Windows
-::     builds with "Invalid syntax", so we import a generated .reg file. ---
+::     builds with "Invalid syntax", so we import a generated .reg file.
+::     IMPORTANT: in "start" the FIRST quoted argument is the WINDOW TITLE,
+::     not the command - without an explicit title ("RS Engine") Windows ran
+::     an empty console instead of the bat (autostart silently did nothing). ---
 set "ESCP=%ENGINE_BAT:\=\\%"
 > "%TEMP%\retouchstudio.reg" echo Windows Registry Editor Version 5.00
 >>"%TEMP%\retouchstudio.reg" echo.
 >>"%TEMP%\retouchstudio.reg" echo [HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run]
->>"%TEMP%\retouchstudio.reg" echo "RetouchStudioEngine"="cmd /c start /min \"%ESCP%\""
+>>"%TEMP%\retouchstudio.reg" echo "RetouchStudioEngine"="cmd /c start \"RS Engine\" /min \"%ESCP%\""
 >>"%TEMP%\retouchstudio.reg" echo.
 >>"%TEMP%\retouchstudio.reg" echo [HKEY_CURRENT_USER\Software\Classes\retouchstudio]
 >>"%TEMP%\retouchstudio.reg" echo @="URL:RetouchStudio Launcher"
@@ -54,6 +57,8 @@ if errorlevel 1 (
   exit /b 1
 )
 del "%TEMP%\retouchstudio.reg" >nul 2>&1
+echo --- Verify autostart entry (must show the path to START_LOCAL_ENGINE.bat): ---
+reg query "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v RetouchStudioEngine
 
 echo.
 echo DONE.
