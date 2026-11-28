@@ -23,7 +23,7 @@ let currentDocument = null;
 let previewImage = null;          // {width, height} джерела прев’ю
 /* НОМЕР ЗБІРКИ: виден у заголовку вікна і в чіпі рушія — щоб завжди було
    видно, яка збірка встановлена (легко перевірити перед відкатом на стару). */
-const BUILD_VERSION = "1.3.5";
+const BUILD_VERSION = "1.3.6";
 let originalPreviewURI = null;    // dataURI/BlobURL оригіналу (ДО ретуші)
 let retouchedPreviewURI = null;   // dataURI композита з шарами ретуші (ПІСЛЯ)
 let previewIsRetouched = false;   // що зараз показано у вікні плагіна
@@ -2012,7 +2012,7 @@ if (miniRetry) miniRetry.addEventListener("click", recoverEngine);
 /* Номер збірки у заголовку вікна: одне джерело правди (BUILD_VERSION). */
 try {
   const tbTitle = document.querySelector(".titlebar b");
-  if (tbTitle) tbTitle.textContent = `Retouch Studio v1.0.0-beta · build ${BUILD_VERSION}`;
+  if (tbTitle) tbTitle.textContent = `Retouch Studio ${BUILD_VERSION}`;
   const miniBuild = $("miniBuild");
   if (miniBuild) miniBuild.textContent = `збірка ${BUILD_VERSION}`;
 } catch (_) {}
@@ -2054,6 +2054,11 @@ function bootPanel() {
   try {
     const launcher = document.querySelector(".launcher");
     if (launcher) launcher.style.display = "flex";
+    /* Одна версія скрізь: вкладка (title), картка запускача і заголовок
+       вікна показують НОМЕР ЗБІРКИ (однаковий із назвою ccx-файлу). */
+    document.title = `Retouch Studio ${BUILD_VERSION}`;
+    const cardVersion = $("cardVersion");
+    if (cardVersion) cardVersion.textContent = BUILD_VERSION;
     const ws = $("workspace");
     if (ws && !ws.style.display) ws.style.display = "none";
     diag("Панель готова. Ретуш відкриється після кліку по ярлику RS або кнопки «Відкрити ретуш».");
