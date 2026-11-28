@@ -23,7 +23,7 @@ let currentDocument = null;
 let previewImage = null;          // {width, height} джерела прев’ю
 /* НОМЕР ЗБІРКИ: виден у заголовку вікна і в чіпі рушія — щоб завжди було
    видно, яка збірка встановлена (легко перевірити перед відкатом на стару). */
-const BUILD_VERSION = "1.3.8";
+const BUILD_VERSION = "1.3.9";
 let originalPreviewURI = null;    // dataURI/BlobURL оригіналу (ДО ретуші)
 let retouchedPreviewURI = null;   // dataURI композита з шарами ретуші (ПІСЛЯ)
 let previewIsRetouched = false;   // що зараз показано у вікні плагіна
@@ -40,7 +40,7 @@ let personModel = null;           // яка модель дала силует (
 
 /* ---------- Ефекти ретуші v1.0.0-beta: кожен повзунок = свій шар ---------- */
 let effectLayerIdMap = {};        // id ефекту -> id шару Photoshop (для живих повзунців)
-const RETOUCH_DEFAULTS = { smoothing:35, wrinkles:30, blemish:35, moles:0, redness:30, dodge:20, burn:18, texture:90, sharp:12 };
+const RETOUCH_DEFAULTS = { smoothing:35, wrinkles:0, blemish:0, moles:0, redness:0, dodge:0, burn:0, texture:90, sharp:0 };   // 1.3.9: усе в нулі, тюнинг по одному; texture=90 — захист текстури, не ефект
 const EFFECT_DEFS = [
   { id:"smoothing", out:"smoothingOut", blend:"normal",    name:"Retouch · Згладжування" },
   { id:"wrinkles",  out:"wrinklesOut",  blend:"normal",    name:"Retouch · Зморшки" },
@@ -68,14 +68,14 @@ function readMix() {
 function readRetouchParams() {
   return {
     smoothing: sliderVal("smoothingOut", 35),
-    wrinkles:  sliderVal("wrinklesOut", 30),
-    blemish:   sliderVal("blemishOut", 35),
+    wrinkles:  sliderVal("wrinklesOut", 0),
+    blemish:   sliderVal("blemishOut", 0),
     moles:     sliderVal("molesOut", 0),
-    redness:   sliderVal("rednessOut", 30),
-    dodge:     sliderVal("dodgeOut", 20),
-    burn:      sliderVal("burnOut", 18),
+    redness:   sliderVal("rednessOut", 0),
+    dodge:     sliderVal("dodgeOut", 0),
+    burn:      sliderVal("burnOut", 0),
     texture:   sliderVal("textureOut", 90),
-    sharp:     sliderVal("sharpOut", 12),
+    sharp:     sliderVal("sharpOut", 0),
   };
 }
 async function setLayerStyle(doc, layerId, opacity, blendMode) {
@@ -387,14 +387,14 @@ function updateOutput(input) {
 function usePreset(name, opts) {
   const silent = !!(opts && opts.silent);
   const presets = {
-    studio:      {smoothing:35,wrinkles:30,blemish:35,moles:0,redness:30,dodge:20,burn:18,sharp:12,texture:90},
-    medium:      {smoothing:32,wrinkles:28,blemish:32,moles:0,redness:28,dodge:18,burn:18,sharp:13,texture:90},
-    close:       {smoothing:25,wrinkles:22,blemish:25,moles:0,redness:24,dodge:15,burn:14,sharp:10,texture:94},
-    far:         {smoothing:42,wrinkles:36,blemish:42,moles:0,redness:34,dodge:25,burn:22,sharp:18,texture:84},
-    "dark-studio":{smoothing:28,wrinkles:26,blemish:28,moles:0,redness:22,dodge:13,burn:24,sharp:10,texture:92},
-    "dark-medium":{smoothing:26,wrinkles:24,blemish:26,moles:0,redness:20,dodge:12,burn:23,sharp:11,texture:92},
-    "dark-close": {smoothing:20,wrinkles:18,blemish:20,moles:0,redness:18,dodge:10,burn:19,sharp:9,texture:95},
-    "dark-far":   {smoothing:34,wrinkles:30,blemish:34,moles:0,redness:30,dodge:17,burn:29,sharp:15,texture:87}
+    studio:      {smoothing:35,wrinkles:0,blemish:0,moles:0,redness:0,dodge:0,burn:0,sharp:0,texture:90},
+    medium:      {smoothing:32,wrinkles:0,blemish:0,moles:0,redness:0,dodge:0,burn:0,sharp:0,texture:90},
+    close:       {smoothing:25,wrinkles:0,blemish:0,moles:0,redness:0,dodge:0,burn:0,sharp:0,texture:94},
+    far:         {smoothing:42,wrinkles:0,blemish:0,moles:0,redness:0,dodge:0,burn:0,sharp:0,texture:84},
+    "dark-studio":{smoothing:28,wrinkles:0,blemish:0,moles:0,redness:0,dodge:0,burn:0,sharp:0,texture:92},
+    "dark-medium":{smoothing:26,wrinkles:0,blemish:0,moles:0,redness:0,dodge:0,burn:0,sharp:0,texture:92},
+    "dark-close": {smoothing:20,wrinkles:0,blemish:0,moles:0,redness:0,dodge:0,burn:0,sharp:0,texture:95},
+    "dark-far":   {smoothing:34,wrinkles:0,blemish:0,moles:0,redness:0,dodge:0,burn:0,sharp:0,texture:87}
   };
   const values = presets[name];
   if (!values) return;
@@ -825,6 +825,27 @@ function clearOverlay(overlay) {
   try { while (overlay.firstChild) overlay.removeChild(overlay.firstChild); } catch (_) {}
   try { overlay.innerHTML = ""; } catch (_) {}
 }
+/* Чистка списку облич: відсіяти шум і фальш-детекції (яскраві плями на кшталт
+   лампи/софтбокса), склеїти дублікати (перетин >55%), відсортувати ЗЛІВА НАПРАВО.
+   Чіпи збоку = рамки на фото = РЕАЛЬНІ люди. */
+function cleanFaceList(faces) {
+  const kept = [];
+  for (const f of faces || []) {
+    const x = +f.x || 0, y = +f.y || 0, w = +f.w || 0, h = +f.h || 0;
+    if (w <= 0.01 || h <= 0.01) continue;                          // вироджені
+    if (x + w <= 0.03 || x >= 0.97 || y + h <= 0.03 || y >= 0.97) continue;  // на самому краю
+    if (w * h < 0.0012) continue;                                  // дрібнота-шум
+    let dup = false;
+    for (const g of kept) {
+      const ix = Math.max(0, Math.min(x + w, g.x + g.w) - Math.max(x, g.x));
+      const iy = Math.max(0, Math.min(y + h, g.y + g.h) - Math.max(y, g.y));
+      if (ix * iy > 0.55 * Math.min(w * h, g.w * g.h)) { dup = true; break; }
+    }
+    if (!dup) kept.push({ x, y, w, h });
+  }
+  diag(`ОБЛИЧЧЯ: сиро ${(faces || []).length} → чисто ${kept.length} (фальш/дублікати відсіяно)`);
+  return kept.sort((a, b) => (a.x - b.x) || ((a.y || 0) - (b.y || 0)));
+}
 function renderFaceChips() {
   const wrap = $("faceChips");
   if (!wrap) return;
@@ -832,6 +853,7 @@ function renderFaceChips() {
   const faces = detectedFaces || [];
   if (!faces.length) { wrap.style.display = "none"; return; }
   wrap.style.display = "inline-flex";
+  diag(`ЧІПИ: ${faces.length} облич → ${faces.length} цифр (як рамок)`);
   faces.forEach((_, index) => {
     const chip = document.createElement("button");
     chip.type = "button";
@@ -881,6 +903,7 @@ let overlayFadeTimer = null;
 function armOverlayFade() {
   const overlay = $("faceOverlay");
   if (!overlay) return;
+  if (overlay.style.display === "none") return;   // після ретуші рамки не повертаються
   overlay.classList.remove("faded");
   if (overlayFadeTimer) { clearTimeout(overlayFadeTimer); overlayFadeTimer = null; }
   if (!(detectedFaces || []).length) return;
@@ -915,16 +938,9 @@ function drawFaceOverlay(faces) {
   updateStepsPill();
   armOverlayFade();
 }
-/* Рух миші над фото оживляє згаслу рамку. */
-(function () {
-  try {
-    const frame = $("maskLayer") && $("maskLayer").parentElement;
-    const overlay = $("faceOverlay");
-    if (frame && overlay) frame.addEventListener("pointermove", () => {
-      if (overlay.classList.contains("faded")) armOverlayFade();
-    });
-  } catch (_) {}
-})();
+/* Оживлення рамок рухом миші ВИДАЛЕНО (відгук 1.3.9): рамки з'являються
+   тільки після пошуку облич, кліку по рамці/цифрі — і більше НІКОЛИ самі.
+   Саме цей обробник повертав рамки після ретуші й при кожному наведенні. */
 function bytesToBase64(bytes) {
   let binary = "";
   const chunkSize = 0x8000;
@@ -1000,7 +1016,7 @@ async function findFaces() {
     }
     if (!data) throw new Error(lastError ? errorText(lastError) : "усі адреси рушія недоступні");
     diag(`Пошук: успіх через ${usedUrl} · детектор: ${data.detector || "?"} · облич: ${(data.faces || []).length}`);
-    detectedFaces = (data.faces || []).slice().sort((a, b) => (a.x - b.x) || ((a.y || 0) - (b.y || 0)));   // люди рахуються ЗЛІВА НАПРАВО
+    detectedFaces = cleanFaceList(data.faces || []);   // фільтр шуму/фальш + ЗЛІВА НАПРАВО
     detectedDocId = doc.id;
     lastSkinRef = null;
     personToken = data.person_token || null;
@@ -1496,6 +1512,8 @@ async function retouchSkinTest() {
     if (!crops.length) throw new Error("Жодної придатної ділянки для ретуші (шкіру не знайдено).");
     /* ОДИН шар на кожен ефект (безпечне створення з доведеною новизною). */
     for (const def of EFFECT_DEFS) {
+      const percent = sliderVal(def.out, 0);
+      if (percent <= 0) { diag(`РЕТУШ: «${def.name}» = 0% — шар НЕ створюється (відгук: нульові ефекти не засмічують шари)`); continue; }
       const layer = await createPixelLayer(doc, def.name);
       try { layer.name = def.name; } catch (_) {}
       effectLayerIdMap[def.id] = layer.id;
