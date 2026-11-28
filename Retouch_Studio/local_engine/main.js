@@ -23,7 +23,7 @@ let currentDocument = null;
 let previewImage = null;          // {width, height} джерела прев’ю
 /* НОМЕР ЗБІРКИ: виден у заголовку вікна і в чіпі рушія — щоб завжди було
    видно, яка збірка встановлена (легко перевірити перед відкатом на стару). */
-const BUILD_VERSION = "1.3.1";
+const BUILD_VERSION = "1.3.2";
 let originalPreviewURI = null;    // dataURI/BlobURL оригіналу (ДО ретуші)
 let retouchedPreviewURI = null;   // dataURI композита з шарами ретуші (ПІСЛЯ)
 let previewIsRetouched = false;   // що зараз показано у вікні плагіна
@@ -384,7 +384,8 @@ function updateOutput(input) {
   const id = input.getAttribute("data-output");
   if (id) $(id).textContent = `${input.value}%`;
 }
-function usePreset(name) {
+function usePreset(name, opts) {
+  const silent = !!(opts && opts.silent);
   const presets = {
     studio:      {smoothing:35,wrinkles:30,blemish:35,moles:0,redness:30,dodge:20,burn:18,sharp:12,texture:90},
     medium:      {smoothing:32,wrinkles:28,blemish:32,moles:0,redness:28,dodge:18,burn:18,sharp:13,texture:90},
@@ -410,9 +411,52 @@ function usePreset(name) {
   const doc = getDocument();
   if (doc && lastRetouchLayers.length) {
     refreshAllOpacities(doc).then(() => scheduleRetouchPreviewRefresh()).catch(() => {});
-    toast("Пресет застосовано до шарів ретуші.");
-  } else {
+    if (!silent) toast("Пресет застосовано до шарів ретуші.");
+  } else if (!silent) {
     toast("Пресет вибрано — повзунці оновлено. Натисніть «3 · Ретуш шкіри», щоб застосувати.");
+  }
+}
+
+/* ---------- АВТО-ПРЕСЕТ під кадр (референс: «Авто: підбирати пресет») ----------
+   Рушій /auto_preset: темність фону + розмір найбільшого обличчя → план
+   (ближній/середній/дальній) і темний ключ. Викликається після успішного
+   прев'ю і після пошуку облич; тільки коли галочка «Авто» увімкнена. */
+let autoPresetBusy = false;
+let autoPresetPending = false;
+async function autoPickPreset(contextLabel) {
+  const toggle = $("autoPresetToggle");
+  if (!toggle || !toggle.checked) return;
+  const photo = $("photoImage");
+  if (!photo || !photo.src || photo.src.indexOf("data:image/jpeg;base64,") !== 0) return;
+  if (!localEngineReady || !engineUrl) return;
+  if (autoPresetBusy) { autoPresetPending = true; return; }
+  autoPresetBusy = true;
+  try {
+    const jpeg = photo.src.split(",")[1];
+    const faces = (detectedFaces || []).map(f => ({
+      x: f.x != null ? f.x : (f.left || 0),
+      y: f.y != null ? f.y : (f.top || 0),
+      w: f.w != null ? f.w : (f.width || 0),
+      h: f.h != null ? f.h : (f.height || 0)
+    }));
+    const response = await fetch(`${engineUrl}/auto_preset`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ jpeg, faces })
+    });
+    const data = await response.json();
+    if (data && data.ok && data.preset) {
+      const select = $("presetSelect");
+      if (select) select.value = data.preset;
+      usePreset(data.preset, { silent: true });
+      diag(`АВТО-ПРЕСЕТ (${contextLabel}): ${data.preset} — ${data.reason || ""}`);
+      toast(`Авто-пресет: ${data.label || data.preset}`);
+    }
+  } catch (error) {
+    diag(`АВТО-ПРЕСЕТ не вдалось (${contextLabel}): ${errorText(error)}`);
+  } finally {
+    autoPresetBusy = false;
+    if (autoPresetPending) { autoPresetPending = false; setTimeout(() => autoPickPreset(contextLabel), 300); }
   }
 }
 function withTimeout(promise, milliseconds, label) {
@@ -741,6 +785,7 @@ async function drawDocumentPreview(doc) {
     $("resolutionInfo").textContent = `Оглядове прев’ю ${image.width} × ${image.height} px · оригінал не змінено`;
     loading.style.display = "none";
     diag("Готово · прев’ю показано.");
+    setTimeout(() => autoPickPreset("прев’ю"), 900);
   } finally {
     if (objectUrl) URL.revokeObjectURL(objectUrl);
     if (image) image.dispose();
@@ -958,6 +1003,7 @@ async function findFaces() {
     }
     selectedFaces = new Set();
     lastRetouchLayers = [];
+    setTimeout(() => autoPickPreset("пошук облич"), 400);
     compareHidden = false;
     drawFaceOverlay(detectedFaces);
     $("canvasMessage").textContent = detectedFaces.length
@@ -1725,6 +1771,15 @@ $("mixSlider").addEventListener("input", event => {
 /* Журнал */
 $("logDrawerButton").addEventListener("click", () => {
   if ($("logDrawer").classList.contains("show")) closeLogDrawer(); else openLogDrawer();
+});
+/* ⚙ Налаштування: бекап/відновлення повзунків (перенесено з бічної панелі) */
+$("settingsButton").addEventListener("click", () => {
+  const drawer = $("settingsDrawer");
+  if (drawer) drawer.classList.toggle("show");
+});
+$("closeSettingsButton").addEventListener("click", () => {
+  const drawer = $("settingsDrawer");
+  if (drawer) drawer.classList.remove("show");
 });
 $("copyLogButton").addEventListener("click", copyDiagLog);
 $("saveLogButton").addEventListener("click", saveLogToFile);

@@ -1032,6 +1032,55 @@ def retouch_pipeline(pixels, width, height, faces_in, params, skin_ref=None, per
     return layers, spots_total, new_skin_ref
 
 
+def auto_preset_reply(data):
+    """АВТО-ПРЕСЕТ під кадр (як у референсі «Авто: підбирати пресет під кадр»):
+    темність фону (середня яскравість прев'ю) + розмір найбільшого обличчя
+    (нормалізовані w*h) → ближній/середній/дальній план і темний ключ."""
+    import base64
+    depth = "medium"
+    try:
+        area = 0.0
+        for f in (data.get("faces") or []):
+            w = float(f.get("w") or f.get("width") or 0)
+            h = float(f.get("h") or f.get("height") or 0)
+            area = max(area, w * h)
+        if area >= 0.10:
+            depth = "close"
+        elif area >= 0.035:
+            depth = "medium"
+        else:
+            depth = "far"
+    except Exception:
+        pass
+    dark = None
+    try:
+        buf = base64.b64decode(data.get("jpeg") or "")
+        if buf and np is not None and cv2 is not None:
+            arr = np.frombuffer(buf, dtype=np.uint8)
+            img = cv2.imdecode(arr, cv2.IMREAD_GRAYSCALE)
+            if img is not None:
+                h0, w0 = img.shape[:2]
+                small = cv2.resize(img, (160, max(1, int(160 * h0 / max(1, w0)))))
+                dark = float(small.mean()) < 78.0
+    except Exception:
+        dark = None
+    labels = {"close": "Ближній план", "medium": "Середній план", "far": "Дальній план"}
+    if dark is None:
+        preset = "studio" if depth == "medium" else depth
+        return {"ok": True, "preset": preset, "label": labels[depth],
+                "reason": "яскравість кадру невідома — стандартний пресет"}
+    preset = ("dark-" if dark else "") + depth
+    reason = ("темний фон" if dark else "світлий фон") + {
+        "close": " · обличчя крупним планом",
+        "medium": " · середній план",
+        "far": " · дальній план",
+    }[depth]
+    if dark:
+        labels = {"close": "Темний ключ · ближній план", "medium": "Темний ключ · середній план",
+                  "far": "Темний ключ · дальній план"}
+    return {"ok": True, "preset": preset, "label": labels[depth], "reason": reason}
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "RetouchStudioLocalEngine/1.0.0-beta"
     # HTTP/1.1 із keep-alive: без цього другий запит підряд від UXP fetch
@@ -1104,6 +1153,16 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, handle_settings("POST", raw))
             except Exception as error:
                 log("ПОМИЛКА /settings:", repr(error))
+                self._json(500, {"ok": False, "error": str(error)})
+            return
+        if path == "/auto_preset":
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+                raw = self.rfile.read(length) if length else b"{}"
+                data = json.loads(raw.decode("utf-8", "replace"))
+                self._json(200, auto_preset_reply(data))
+            except Exception as error:
+                log("ПОМИЛКА /auto_preset:", repr(error))
                 self._json(500, {"ok": False, "error": str(error)})
             return
         if path != "/detect":

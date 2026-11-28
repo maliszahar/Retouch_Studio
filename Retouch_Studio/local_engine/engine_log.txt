@@ -28,3 +28,15 @@
 2026-11-28 14:42:46 [local-engine] Модель автоматично вигружається після 120 c простою (економія пам'яті).
 2026-11-28 14:42:46 [local-engine] Local face-preview engine listening on http://127.0.0.1:8765
 2026-11-28 14:42:46 [local-engine] Пристрій: CPU (nvidia-smi відсутній)
+2026-11-28 15:13:41 [local-engine] Запуск локального рушія Retouch Studio 1.0.0-beta · python 3.11.2
+2026-11-28 15:13:41 [local-engine] Модель недоступна: [Errno 2] No such file or directory: 'D:\\model AI fotoshop\\face_landmarker.task'
+2026-11-28 15:13:41 [local-engine] Запасні детектори: blaze_full=є, blaze_short=є, yunet=є
+2026-11-28 15:13:41 [local-engine] OpenCV: встановлений — YuNet активний
+2026-11-28 15:13:41 [local-engine] Друга копія зупиняється: на порту вже працює живий рушій (це нормально).
+2026-11-28 15:13:55 [local-engine] Запуск локального рушія Retouch Studio 1.0.0-beta · python 3.11.2
+2026-11-28 15:13:55 [local-engine] Модель недоступна: [Errno 2] No such file or directory: 'D:\\model AI fotoshop\\face_landmarker.task'
+2026-11-28 15:13:55 [local-engine] Запасні детектори: blaze_full=є, blaze_short=є, yunet=є
+2026-11-28 15:13:55 [local-engine] OpenCV: встановлений — YuNet активний
+2026-11-28 15:13:55 [local-engine] Модель автоматично вигружається після 120 c простою (економія пам'яті).
+2026-11-28 15:13:55 [local-engine] Local face-preview engine listening on http://127.0.0.1:8765
+2026-11-28 15:13:55 [local-engine] Пристрій: CPU (nvidia-smi відсутній)
