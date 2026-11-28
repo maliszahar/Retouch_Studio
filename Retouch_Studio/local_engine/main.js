@@ -7,7 +7,7 @@ let currentDocument = null;
 let previewImage = null;          // {width, height} джерела прев’ю
 /* НОМЕР ЗБІРКИ: виден у заголовку вікна і в чіпі рушія — щоб завжди було
    видно, яка збірка встановлена (легко перевірити перед відкатом на стару). */
-const BUILD_VERSION = "1.1.7";
+const BUILD_VERSION = "1.1.8";
 let originalPreviewURI = null;    // dataURI/BlobURL оригіналу (ДО ретуші)
 let retouchedPreviewURI = null;   // dataURI композита з шарами ретуші (ПІСЛЯ)
 let previewIsRetouched = false;   // що зараз показано у вікні плагіна
@@ -1606,6 +1606,7 @@ async function openWorkspace() {
   try {
     const modalResult = dialog.uxpShowModal({
       title: `Retouch Studio v1.0.0-beta · build ${BUILD_VERSION}`,
+      chrome: false,   // без системної рамки (помаранчева смуга) — своя шапка всередині
       resize: "both",
       size: { width: 1260, height: 860 },
       minSize: { width: 850, height: 560 },
