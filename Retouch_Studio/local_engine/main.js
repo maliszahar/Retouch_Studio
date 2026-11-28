@@ -23,7 +23,7 @@ let currentDocument = null;
 let previewImage = null;          // {width, height} джерела прев’ю
 /* НОМЕР ЗБІРКИ: виден у заголовку вікна і в чіпі рушія — щоб завжди було
    видно, яка збірка встановлена (легко перевірити перед відкатом на стару). */
-const BUILD_VERSION = "1.3.0";
+const BUILD_VERSION = "1.3.1";
 let originalPreviewURI = null;    // dataURI/BlobURL оригіналу (ДО ретуші)
 let retouchedPreviewURI = null;   // dataURI композита з шарами ретуші (ПІСЛЯ)
 let previewIsRetouched = false;   // що зараз показано у вікні плагіна
@@ -296,8 +296,10 @@ function updateEngineUi() {
     chip.classList.toggle("off", !localEngineReady);
     /* Короткий чіп, як у Clean Vinyl: тільки пристрій — «GPU · RTX 5060 Ti»
        або «CPU». Номер збірки дивіться в заголовку вікна. */
+    /* Компактний чіп, як у сусідніх панелях: просто «RTX 5060 Ti» або
+       «CPU» — маленький зелений пігулка. Подробиці — в підказці. */
     let deviceText = "CPU";
-    if (engineDevice && engineDevice.type === "gpu" && engineDevice.name) deviceText = `GPU · ${engineDevice.name}`;
+    if (engineDevice && engineDevice.type === "gpu" && engineDevice.name) deviceText = engineDevice.name;
     $("engineChipText").textContent = localEngineReady ? deviceText : "Чекаю на сервер…";
     chip.title = localEngineReady
       ? `Рушій працює через ${engineUrl} · збірка ${BUILD_VERSION}`
@@ -1709,7 +1711,8 @@ setInterval(() => {
   }
 }, 4000);
 window.addEventListener("resize", syncWorkspaceSize);
-$("closeWindow").addEventListener("click", closeWorkspacePanel);
+const closeWindowBtn = $("closeWindow");
+if (closeWindowBtn) closeWindowBtn.addEventListener("click", closeWorkspacePanel);   /* хрестик прибрано: закриття — рідний × Photoshop на панелі */
 $("cancelButton").addEventListener("click", closeWorkspacePanel);
 $("presetSelect").addEventListener("change", event => usePreset(event.target.value));
 document.querySelectorAll(".setting-slider").forEach(input => input.addEventListener("input", () => onSliderLive(input)));
