@@ -1,7 +1,9 @@
 @echo off
 setlocal
+set PYTHONUNBUFFERED=1
 cd /d "%~dp0local_engine"
 echo === Retouch Studio local engine ===
+echo THIS WINDOW IS THE ENGINE. Minimize it, do NOT close it while retouching.
 echo Step 1/3: checking if the engine is already running...
 
 powershell -NoProfile -Command "try{ (New-Object Net.Sockets.TcpClient('127.0.0.1',8765)).Close(); exit 0 }catch{ exit 1 }" >nul 2>&1
@@ -38,8 +40,10 @@ echo.
 
 :serve
 %PYEXE% server.py
+set RC=%errorlevel%
+echo %date% %time% engine exited, code %RC% >> engine_log.txt
 echo.
-echo === The engine stopped (exit code %errorlevel%). Restarting in 3 seconds... ===
+echo === The engine stopped (exit code %RC%). Restarting in 3 seconds... ===
 echo If you meant to stop it, close this window now. Otherwise just wait - the
 echo panel chip will turn green by itself once the engine is back.
 timeout /t 3 /nobreak >nul

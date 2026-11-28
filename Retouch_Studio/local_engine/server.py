@@ -110,8 +110,44 @@ def detect_device():
         log("Детекція пристрою не вдалась:", repr(e))
 
 
+LOG_PATH = os.path.join(ENGINE_DIR, "engine_log.txt")
+
+
 def log(*args):
-    print("[local-engine]", *args, flush=True)
+    """Друк у консоль + ДОДАТОК у engine_log.txt поруч із server.py.
+
+    Файл переживає закриття чорного вікна: якщо рушій зупинився сам,
+    причина завжди лишається в цьому файлі. """
+    line = "[local-engine] " + " ".join(str(a) for a in args)
+    print(line, flush=True)
+    try:
+        with open(LOG_PATH, "a", encoding="utf-8", errors="replace") as f:
+            f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + line + "\n")
+    except Exception:
+        pass
+
+
+def _engine_alive():
+    """Чи відповідає на порті інша, вже жива копія рушія."""
+    try:
+        import urllib.request
+        with urllib.request.urlopen(f"http://{HOST}:{PORT}/health", timeout=2) as r:
+            data = r.read(200)
+        return (b'"ok": true' in data) or (b'"ok":true' in data)
+    except Exception:
+        return False
+
+
+def _open_server(quiet=False):
+    """Спробувати відкрити порт. Повертає (server|None, already_running)."""
+    try:
+        return ThreadingHTTPServer((HOST, PORT), Handler), False
+    except OSError as e:
+        if _engine_alive():
+            return None, True
+        if not quiet:
+            log(f"Порт {PORT} зараз не відкривається ({e!r}) — спробую ще раз за 2 с…")
+        return None, False
 
 
 def build_bmp_bytes(pixels, width, height):
@@ -1168,7 +1204,9 @@ class Handler(BaseHTTPRequestHandler):
             self._json(500, {"ok": False, "error": str(error)})
 
     def log_message(self, fmt, *args):
-        log("%s - %s" % (self.address_string(), fmt % args))
+        # HTTP-запити (в т.ч. опитування панелі кожні 4 с) — тільки в консоль,
+        # щоб engine_log.txt залишався чистим журналом подій і збоїв.
+        print("[local-engine] %s - %s" % (self.address_string(), fmt % args), flush=True)
 
 
 def main():
@@ -1194,7 +1232,26 @@ def main():
         log("OpenCV: не встановлений — YuNet пропускається (це нормально, blaze_full приймає профілі)")
     if FAKE_MODE:
         log("УВАГА: RS_FAKE_FACES=1 — тестовий режим без mediapipe")
-    server = ThreadingHTTPServer((HOST, PORT), Handler)
+    # Журнал не має рости нескінченно: понад ~300 КБ — починаємо заново.
+    try:
+        if os.path.isfile(LOG_PATH) and os.path.getsize(LOG_PATH) > 300_000:
+            open(LOG_PATH, "w", encoding="utf-8").close()
+    except Exception:
+        pass
+    # Порт могли зайняти залишкова копія рушія або запущена паралельно —
+    # чекаємо до ~60 с, виходимо одразу якщо там вже живий здоровий рушій.
+    server, already = _open_server()
+    waited = 0
+    while server is None and not already and waited < 60:
+        time.sleep(2); waited += 2
+        server, already = _open_server(quiet=(waited > 10))
+    if already:
+        log("Друга копія зупиняється: на порту вже працює живий рушій (це нормально).")
+        return
+    if server is None:
+        log(f"НЕ ВДАЛОСЬ відкрити порт {PORT} за 60 с. Що робити: перевір, чи не висить"
+            " друга копія рушія (диспетчер задач → python), і перезапусти START bat.")
+        return
     try:
         threading.Thread(target=model_idle_unloader, daemon=True).start()
         log(f"Модель автоматично вигружається після {MODEL_IDLE_UNLOAD_SEC} c простою (економія пам'яті).")
@@ -1202,10 +1259,34 @@ def main():
         log("Не вдалось запустити вивантаження моделі:", repr(e))
     threading.Thread(target=detect_device, daemon=True).start()   # GPU/CPU для чіпа панелі
     log(f"Local face-preview engine listening on http://{HOST}:{PORT}")
-    try:
-        server.serve_forever()
-    except KeyboardInterrupt:
-        log("Зупинено.")
+    # САМОЗЦІЛЕННЯ: неочікуваний збій serve_forever більше НЕ вбиває рушій —
+    # закриваємо сокет, чекаємо секунду, відкриваємо порт знову і працюємо.
+    while True:
+        try:
+            server.serve_forever()
+            break
+        except KeyboardInterrupt:
+            log("Зупинено (Ctrl+C або закриття вікна).")
+            break
+        except Exception as e:
+            log(f"ЗБІЙ сервера: {e!r} — перезапускаюсь за 1 с…")
+            try:
+                server.server_close()
+            except Exception:
+                pass
+            time.sleep(1)
+            server, already = _open_server()
+            waited = 0
+            while server is None and not already and waited < 60:
+                time.sleep(2); waited += 2
+                server, already = _open_server(quiet=(waited > 10))
+            if already:
+                log("Порт підхопила інша жива копія — ця зупиняється.")
+                return
+            if server is None:
+                log("Не вдалось перевідкрити порт після збою — рушій зупиняється.")
+                return
+            log("Рушій знову слухає порт.")
 
 
 if __name__ == "__main__":
