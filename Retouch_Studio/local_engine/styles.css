@@ -71,3 +71,9 @@ body.ws-open .launcher{display:none !important}.workspace{position:relative;heig
 .auto-preset input{accent-color:#4288ee;margin:0}
 .settings-drawer-body{padding:12px;display:flex;flex-direction:column;gap:8px;color:#dfe1e7}
 .settings-drawer-body .settings-io .tool{flex:none}
+
+/* 1.3.4: типографські іконки — чисті символи шрифту, без «шумних» малюнків */
+.glyph{font-family:"Segoe UI Symbol","Segoe UI",Arial,sans-serif;font-size:15px;line-height:1;color:#dfe1e7;display:inline-block;user-select:none}
+.rail-tool .glyph{font-size:17px}
+.tool.icon-only .glyph{font-size:16px}
+.refresh .glyph{font-size:13px;color:#c9cdd6}

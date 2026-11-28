@@ -23,7 +23,7 @@ let currentDocument = null;
 let previewImage = null;          // {width, height} джерела прев’ю
 /* НОМЕР ЗБІРКИ: виден у заголовку вікна і в чіпі рушія — щоб завжди було
    видно, яка збірка встановлена (легко перевірити перед відкатом на стару). */
-const BUILD_VERSION = "1.3.3";
+const BUILD_VERSION = "1.3.4";
 let originalPreviewURI = null;    // dataURI/BlobURL оригіналу (ДО ретуші)
 let retouchedPreviewURI = null;   // dataURI композита з шарами ретуші (ПІСЛЯ)
 let previewIsRetouched = false;   // що зараз показано у вікні плагіна
@@ -1729,7 +1729,6 @@ async function openWorkspace() {
 
 /* × у шапці: сховати робочий простір, повернути міні-лаунчер. */
 function closeWorkspacePanel() {
-  userClosedWorkspace = true;   // × = користувач хоче тихо; відкриємо лише після його дії
   dialog.style.display = "none";
   dialog.classList.remove("open");
   document.body.classList.remove("ws-open");
@@ -1748,14 +1747,6 @@ $("retryPreview").addEventListener("click", () => {
 setInterval(() => {
   currentDocument = getDocument();
   checkLocalEngine();
-  /* Нове фото у Photoshop (або фото вже відкрите при старті) → велике вікно
-     готове САМЕ: користувач не має нічого натискати. Після × — тихо, доки
-     не клікне ярлик RS або не відкриє інше фото. */
-  if (currentDocument && currentDocument.id !== lastAutoOpenDocId) {
-    lastAutoOpenDocId = currentDocument.id;
-    userClosedWorkspace = false;
-  }
-  if (!userClosedWorkspace && currentDocument && !isWorkspaceOpen()) openWorkspaceOnce();
   /* Якщо велике вікно відкрите без прев'ю і фото з'явилося (або користувач
      переключив документ) — читаємо прев'ю автоматично. */
   const ws = $("workspace");
@@ -2035,8 +2026,6 @@ try {
    «⟳ Рушій» у запускачі; авто-опитування триває у фоні незалежно від того,
    відкритий великий екран чи ні. */
 const BOOT_TIME = Date.now();
-let userClosedWorkspace = false;   // користувач натиснув × — не відкриваємо самі до його дії
-let lastAutoOpenDocId = null;
 let autoOpenInFlight = false;
 
 function isWorkspaceOpen() {
@@ -2051,7 +2040,6 @@ async function openWorkspaceOnce() {
   if (launcher) launcher.style.display = "none";
   try {
     await openWorkspace();
-    userClosedWorkspace = false;
   } catch (error) {
     diag(`ВІДКРИТТЯ вікна не вдалось: ${errorText(error)}`);
     if (launcher) launcher.style.display = "flex";
@@ -2082,5 +2070,15 @@ try {
     if (document.visibilityState !== "visible") return;
     if (Date.now() - BOOT_TIME < 2500) return;
     openWorkspaceOnce();
+  });
+} catch (_) {}
+/* Клік по ярлику RS, коли панель УЖЕ видима: visibilitychange не спрацює —
+   ловимо отримання фокуса панеллю (клік по ярлику активує панель). Це єдиний
+   спосіб дізнатись, що користувач «приторкнувся» до панелі. Самовідкриття
+   без дії користувача НЕМАЄ: без кліку по ярлику/кнопці панель мовчить. */
+try {
+  window.addEventListener("focus", () => {
+    if (Date.now() - BOOT_TIME < 2500) return;
+    if (getDocument()) openWorkspaceOnce();
   });
 } catch (_) {}
