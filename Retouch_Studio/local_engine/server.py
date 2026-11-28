@@ -1453,7 +1453,7 @@ def auto_preset_reply(data):
         dark = None
     labels = {"close": "Ближній план", "medium": "Середній план", "far": "Дальній план"}
     if dark is None:
-        preset = "studio" if depth == "medium" else depth
+        preset = depth
         return {"ok": True, "preset": preset, "label": labels[depth],
                 "reason": "яскравість кадру невідома — стандартний пресет"}
     preset = ("dark-" if dark else "") + depth

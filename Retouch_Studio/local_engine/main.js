@@ -23,7 +23,7 @@ let currentDocument = null;
 let previewImage = null;          // {width, height} джерела прев’ю
 /* НОМЕР ЗБІРКИ: виден у заголовку вікна і в чіпі рушія — щоб завжди було
    видно, яка збірка встановлена (легко перевірити перед відкатом на стару). */
-const BUILD_VERSION = "1.6.2";
+const BUILD_VERSION = "1.6.3";
 let originalPreviewURI = null;    // dataURI/BlobURL оригіналу (ДО ретуші)
 let retouchedPreviewURI = null;   // dataURI композита з шарами ретуші (ПІСЛЯ)
 let previewIsRetouched = false;   // що зараз показано у вікні плагіна
@@ -399,11 +399,9 @@ function updateOutput(input) {
 function usePreset(name, opts) {
   const silent = !!(opts && opts.silent);
   const presets = {
-    studio:      {smoothing:35,wrinkles:0,blemish:0,moles:0,redness:0,dodge:0,burn:0,sharp:0,texture:90},
     medium:      {smoothing:32,wrinkles:0,blemish:0,moles:0,redness:0,dodge:0,burn:0,sharp:0,texture:90},
     close:       {smoothing:25,wrinkles:0,blemish:0,moles:0,redness:0,dodge:0,burn:0,sharp:0,texture:94},
     far:         {smoothing:42,wrinkles:0,blemish:0,moles:0,redness:0,dodge:0,burn:0,sharp:0,texture:84},
-    "dark-studio":{smoothing:28,wrinkles:0,blemish:0,moles:0,redness:0,dodge:0,burn:0,sharp:0,texture:92},
     "dark-medium":{smoothing:26,wrinkles:0,blemish:0,moles:0,redness:0,dodge:0,burn:0,sharp:0,texture:92},
     "dark-close": {smoothing:20,wrinkles:0,blemish:0,moles:0,redness:0,dodge:0,burn:0,sharp:0,texture:95},
     "dark-far":   {smoothing:34,wrinkles:0,blemish:0,moles:0,redness:0,dodge:0,burn:0,sharp:0,texture:87}
@@ -1041,6 +1039,7 @@ async function findFaces() {
     diag(`Пошук: успіх через ${usedUrl} · детектор: ${data.detector || "?"} · облич: ${(data.faces || []).length}`);
     detectedFaces = cleanFaceList(data.faces || []);   // фільтр шуму/фальш + ЗЛІВА НАПРАВО
     detectedDocId = doc.id;
+    subjectByFace = {};   // нові обличчя → нові профілі
     lastSkinRef = null;
     personToken = data.person_token || null;
     personModel = data.person_model || null;
@@ -1568,6 +1567,10 @@ async function retouchSkinTest() {
       const layers = data.layers || [];
       spotsTotal += data.spots || 0;
       diag(`РЕТУШ: ${c.label} — ${layers.length} шарів ефектів за ${data.elapsed_ms || "?"} мс${data.subject ? ` · профіль: ${data.subject}` : ""}`);
+      if (data.subject) {
+        subjectByFace[c.label] = data.subject;   // «обличчя 2» -> man
+        updateSubjectInfo();
+      }
       for (const L of layers) {
         const layerId = effectLayers[L.id];
         if (layerId == null) { diag(`РЕТУШ: невідомий шар ефекту «${L.id}» — пропущено`); continue; }
@@ -1847,6 +1850,27 @@ $("settingsButton").addEventListener("click", () => {
   const drawer = $("settingsDrawer");
   if (drawer) drawer.classList.toggle("show");
 });
+function updateSubjectInfo() {
+  const info = $("subjectInfo");
+  if (!info) return;
+  const keys = Object.keys(subjectByFace).sort((a, b) => {
+    const na = parseInt(String(a).replace(/\D/g, "")) || 0;
+    const nb = parseInt(String(b).replace(/\D/g, "")) || 0;
+    return na - nb;
+  });
+  if (!keys.length) { info.style.display = "none"; return; }
+  const sel = $("subjectSelect");
+  const manual = sel && sel.value && sel.value !== "auto";
+  const parts = keys.map(k => `${k.replace("обличчя", "Людина")}: ${SUBJECT_UK[subjectByFace[k]] || subjectByFace[k]}`);
+  info.textContent = parts.join(" · ") + (manual ? " · у вас вручну (перебиває)" : " · рушій визначив (помилка — зміни список вище)");
+  info.style.display = "block";
+}
+$("subjectSelect").addEventListener("change", (e) => {
+  const v = e.target.value;
+  toast(v === "auto" ? "Профіль: Авто — рушій визначає сам по кожній людині" : `Профіль вручну: ${SUBJECT_UK[v] || v} — для ВСІХ облич`);
+  diag(`ПРОФІЛЬ: вибрано вручну → ${v}`);
+  updateSubjectInfo();
+});
 $("previewMaskButton").addEventListener("click", () => {
   if (maskOverlayEl) hideRetouchMask(); else showRetouchMask();
 });
@@ -2057,6 +2081,44 @@ $("settingsRestore").addEventListener("click", restoreSettings);
 
 setPanelState();
 
+/* ---------- КУТОВА ПІДКАЗКА (1.6.3): меню компактне, описи під повзунками
+   приховані; при наведенні на кнопку/повзунок текст з'являється у ЛІВОМУ
+   НИЖНЬОМУ КУТІ вікна (canvasMessage) і зникає, коли миша пішла. */
+(function () {
+  try {
+    const corner = $("canvasMessage");
+    if (!corner) return;
+    let prev = null;
+    document.addEventListener("mouseover", (e) => {
+      const el = e.target && e.target.closest
+        ? e.target.closest(".setting-slider, button, select, input[type=checkbox]")
+        : null;
+      if (!el || prev !== null) return;
+      let text = el.title || "";
+      if (!text) {
+        const grp = el.closest("details, section.group");
+        const hint = grp && grp.querySelector(".hint");
+        if (hint) text = hint.textContent.trim();
+      }
+      if (text) {
+        prev = corner.textContent;
+        corner.textContent = text;
+        corner.style.color = "#e8e4f5";
+      }
+    });
+    document.addEventListener("mouseout", (e) => {
+      const el = e.target && e.target.closest
+        ? e.target.closest(".setting-slider, button, select, input[type=checkbox]")
+        : null;
+      if (el && prev !== null) {
+        corner.textContent = prev;
+        corner.style.color = "";
+        prev = null;
+      }
+    });
+  } catch (_) {}
+})();
+
 /* ---------- «ДЕ РЕТУШ?» (1.5.0): зелений = буде ретуш, червоний = ні ----------
    Рушій малює масу ПО ПРЕВ'Ю (шкіра-евристика + рамки облич) → PNG лягає
    точно над фото. Останній шар не чіпається — це тільки показ. */
@@ -2144,6 +2206,8 @@ let autoOpenInFlight = false;
 let lastWorkspaceCloseAt = 0;    // × = пауза ~20 с, потім вікно повертається саме
 let lastAutoOpenDocId = null;
 let lastAutoDetectDocId = null;  // авто-пошук облич: один раз на фото
+let subjectByFace = {};          // «обличчя N» -> man/woman/child (від рушія)
+const SUBJECT_UK = { man: "чоловік", woman: "жінка", child: "дитина" };
 
 function isWorkspaceOpen() {
   const ws = $("workspace");

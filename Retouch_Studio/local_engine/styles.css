@@ -87,3 +87,9 @@ body.ws-open .launcher{display:none !important}.workspace{position:relative;heig
 .rail-tool{background:transparent;border:1px solid transparent}
 .rail-tool:hover{background:#2c2f36}
 .rail-tool.active{background:#57438e;border-color:transparent}
+
+
+/* 1.6.3: компактне меню — описи під повзунками приховані; текст з'являється
+   у ЛІВОМУ НИЖНЬОМУ КУТІ вікна при наведенні на повзунок/кнопку */
+.hint{display:none !important}
+.subject-info{font-size:10px;color:#9fe6b8;margin:3px 0 0}
