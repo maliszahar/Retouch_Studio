@@ -23,7 +23,7 @@ let currentDocument = null;
 let previewImage = null;          // {width, height} джерела прев’ю
 /* НОМЕР ЗБІРКИ: виден у заголовку вікна і в чіпі рушія — щоб завжди було
    видно, яка збірка встановлена (легко перевірити перед відкатом на стару). */
-const BUILD_VERSION = "1.3.6";
+const BUILD_VERSION = "1.3.7";
 let originalPreviewURI = null;    // dataURI/BlobURL оригіналу (ДО ретуші)
 let retouchedPreviewURI = null;   // dataURI композита з шарами ретуші (ПІСЛЯ)
 let previewIsRetouched = false;   // що зараз показано у вікні плагіна
@@ -786,6 +786,14 @@ async function drawDocumentPreview(doc) {
     loading.style.display = "none";
     diag("Готово · прев’ю показано.");
     setTimeout(() => autoPickPreset("прев’ю"), 900);
+    /* АВТО-ПОШУК ОБЛИЧ: перший раз для кожного фото — саме, без кліку. */
+    if (localEngineReady && detectedDocId !== doc.id && lastAutoDetectDocId !== doc.id) {
+      lastAutoDetectDocId = doc.id;
+      setTimeout(() => {
+        diag("АВТО: шукаю обличчя вперше для цього фото…");
+        findFaces().catch(e => diag(`АВТО-ПОШУК ОБЛИЧ: ${errorText(e)}`));
+      }, 600);
+    }
   } finally {
     if (objectUrl) URL.revokeObjectURL(objectUrl);
     if (image) image.dispose();
@@ -1729,6 +1737,7 @@ async function openWorkspace() {
 
 /* × у шапці: сховати робочий простір, повернути міні-лаунчер. */
 function closeWorkspacePanel() {
+  lastWorkspaceCloseAt = Date.now();   // пауза 20 с, потім вікно повернеться саме
   dialog.style.display = "none";
   dialog.classList.remove("open");
   document.body.classList.remove("ws-open");
@@ -1747,6 +1756,15 @@ $("retryPreview").addEventListener("click", () => {
 setInterval(() => {
   currentDocument = getDocument();
   checkLocalEngine();
+  /* АВТОМАТ: є відкрите фото → вікно ретуші відкривається САМЕ. Після × —
+     пауза 20 с, потім повертається саме. Без фото панель спокійно чекає. */
+  if (currentDocument && currentDocument.id !== lastAutoOpenDocId) {
+    lastAutoOpenDocId = currentDocument.id;
+    lastWorkspaceCloseAt = 0;
+  }
+  if (currentDocument && Date.now() - lastWorkspaceCloseAt > 20000 && !isWorkspaceOpen()) {
+    openWorkspaceOnce("фото відкрите");
+  }
   /* Якщо велике вікно відкрите без прев'ю і фото з'явилося (або користувач
      переключив документ) — читаємо прев'ю автоматично. */
   const ws = $("workspace");
@@ -2029,15 +2047,19 @@ try {
    відкритий великий екран чи ні. */
 const BOOT_TIME = Date.now();
 let autoOpenInFlight = false;
+let lastWorkspaceCloseAt = 0;    // × = пауза ~20 с, потім вікно повертається саме
+let lastAutoOpenDocId = null;
+let lastAutoDetectDocId = null;  // авто-пошук облич: один раз на фото
 
 function isWorkspaceOpen() {
   const ws = $("workspace");
   return !!(ws && ws.style.display === "block");
 }
 
-async function openWorkspaceOnce() {
+async function openWorkspaceOnce(reason) {
   if (isWorkspaceOpen() || autoOpenInFlight) return;
   autoOpenInFlight = true;
+  if (reason) diag(`АВТО: відкриваю ретуш (${reason})…`);
   const launcher = document.querySelector(".launcher");
   if (launcher) launcher.style.display = "none";
   try {

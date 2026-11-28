@@ -82,3 +82,8 @@ body.ws-open .launcher{display:none !important}.workspace{position:relative;heig
 .mini-card{cursor:pointer}
 .mini-card .primary{pointer-events:auto}
 .mini-build{color:#8f95a1;font-size:9px;letter-spacing:.02em}
+
+/* 1.3.7: іконки рейки без рамок-плейсхолдерів (тихі, як у референсі) */
+.rail-tool{background:transparent;border:1px solid transparent}
+.rail-tool:hover{background:#2c2f36}
+.rail-tool.active{background:#57438e;border-color:transparent}
