@@ -23,7 +23,7 @@ let currentDocument = null;
 let previewImage = null;          // {width, height} джерела прев’ю
 /* НОМЕР ЗБІРКИ: виден у заголовку вікна і в чіпі рушія — щоб завжди було
    видно, яка збірка встановлена (легко перевірити перед відкатом на стару). */
-const BUILD_VERSION = "1.6.1";
+const BUILD_VERSION = "1.6.2";
 let originalPreviewURI = null;    // dataURI/BlobURL оригіналу (ДО ретуші)
 let retouchedPreviewURI = null;   // dataURI композита з шарами ретуші (ПІСЛЯ)
 let previewIsRetouched = false;   // що зараз показано у вікні плагіна
@@ -830,12 +830,20 @@ async function runPreviewWithLog(doc) {
 }
 
 /* ---------- Пошук облич ---------- */
+function hardClearChildren(el) {
+  /* UXP-quirk: replaceChildren іноді МОВЧКИ не спрацьовує → старі елементи
+     лишаються і дублюються (рамки «Обличчя 2» двічі, чіпи «1,1,2»). Чистимо
+     ТРЬОМА способами і ПЕРЕВІРЯЄМО результат. */
+  if (!el) return;
+  try { el.replaceChildren(); } catch (_) {}
+  try { while (el.firstChild) el.removeChild(el.firstChild); } catch (_) {}
+  try { el.innerHTML = ""; } catch (_) {}
+  let left = 0;
+  try { left = el.children.length; } catch (_) { left = -1; }
+  if (left > 0) diag(`УВАГА: не вдалось повністю очистити контейнер (${left} дітей лишилось)`);
+}
 function clearOverlay(overlay) {
-  /* UXP: replaceChildren може мовчки не спрацювати — чистимо трьома способами,
-     інакше старі рамки лишаються і дублюються («Обличчя 2» двічі). */
-  try { overlay.replaceChildren(); } catch (_) {}
-  try { while (overlay.firstChild) overlay.removeChild(overlay.firstChild); } catch (_) {}
-  try { overlay.innerHTML = ""; } catch (_) {}
+  hardClearChildren(overlay);
 }
 /* Чистка списку облич: відсіяти шум і фальш-детекції (яскраві плями на кшталт
    лампи/софтбокса), склеїти дублікати (перетин >55%), відсортувати ЗЛІВА НАПРАВО.
@@ -851,7 +859,7 @@ function cleanFaceList(faces) {
     for (const g of kept) {
       const ix = Math.max(0, Math.min(x + w, g.x + g.w) - Math.max(x, g.x));
       const iy = Math.max(0, Math.min(y + h, g.y + g.h) - Math.max(y, g.y));
-      if (ix * iy > 0.55 * Math.min(w * h, g.w * g.h)) { dup = true; break; }
+      if (ix * iy > 0.50 * Math.min(w * h, g.w * g.h)) { dup = true; break; }
     }
     if (!dup) kept.push({ x, y, w, h });
   }
@@ -861,9 +869,12 @@ function cleanFaceList(faces) {
 function renderFaceChips() {
   const wrap = $("faceChips");
   if (!wrap) return;
-  wrap.replaceChildren();
+  hardClearChildren(wrap);   // та сама UXP-хвороба, що й у рамок: інакше «1,1,2»
   const faces = detectedFaces || [];
   if (!faces.length) { wrap.style.display = "none"; return; }
+  try {
+    while (wrap.children.length > faces.length) wrap.removeChild(wrap.lastChild);   // зайві старі чіпи — геть
+  } catch (_) {}
   wrap.style.display = "inline-flex";
   diag(`ЧІПИ: ${faces.length} облич → ${faces.length} цифр (як рамок)`);
   faces.forEach((_, index) => {
