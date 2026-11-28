@@ -5,6 +5,9 @@ const frameEl = document.querySelector(".image-frame");
 
 let currentDocument = null;
 let previewImage = null;          // {width, height} джерела прев’ю
+/* НОМЕР ЗБІРКИ: виден у заголовку вікна і в чіпі рушія — щоб завжди було
+   видно, яка збірка встановлена (легко перевірити перед відкатом на стару). */
+const BUILD_VERSION = "1.1.5";
 let originalPreviewURI = null;    // dataURI/BlobURL оригіналу (ДО ретуші)
 let retouchedPreviewURI = null;   // dataURI композита з шарами ретуші (ПІСЛЯ)
 let previewIsRetouched = false;   // що зараз показано у вікні плагіна
@@ -272,7 +275,7 @@ function updateEngineUi() {
   if (chip) {
     chip.classList.toggle("on", localEngineReady);
     chip.classList.toggle("off", !localEngineReady);
-    $("engineChipText").textContent = localEngineReady ? "рушій готовий · 1.0.0-beta" : "Чекаю на сервер…";
+    $("engineChipText").textContent = localEngineReady ? `рушій готовий · build ${BUILD_VERSION}` : "Чекаю на сервер…";
     chip.title = localEngineReady ? `Працює через ${engineUrl}` : "Чекаю, поки запуститься рушій. Якщо довго — один раз запустіть REGISTER_START_BUTTON.bat (робить автостарт при вході Windows).";
   }
   const status = $("engineStatusLine");
@@ -1232,7 +1235,7 @@ async function retouchSkinTest() {
   button.disabled = true;
   const label = button.textContent;
   button.textContent = "Ретуш…";
-  diag("РЕТУШ: старт (багатошаровий конвеєр v1.0.0-beta)");
+  diag("РЕТУШ: старт (багатошаровий конвеєр v1.0.0-beta, build " + BUILD_VERSION + ")");
   let image = null, created = null;
   const effectLayers = effectLayerIdMap;   // id ефекту -> id шару Photoshop (глобально, для живих повзунців)
   const freshLayerIds = [];   // тільки шари ЦІЄЇ спроби — їх і чистимо при помилці
@@ -1850,6 +1853,12 @@ $("settingsBackup").addEventListener("click", backupSettings);
 $("settingsRestore").addEventListener("click", restoreSettings);
 
 setPanelState();
+
+/* Номер збірки у заголовку вікна: одне джерело правди (BUILD_VERSION). */
+try {
+  const tbTitle = document.querySelector(".titlebar b");
+  if (tbTitle) tbTitle.textContent = `Retouch Studio v1.0.0-beta · build ${BUILD_VERSION}`;
+} catch (_) {}
 
 /* Проміжний екран-лаунчер прибрано: велике меню відкривається ОДРАЗУ,
    як тільки користувач натиснув іконку RS у панелі Photoshop. Кнопка

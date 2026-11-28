@@ -2,7 +2,7 @@
   "manifestVersion": 5,
   "id": "ua.agentmode.retouchstudio",
   "name": "Retouch Studio",
-  "version": "1.1.4",
+  "version": "1.1.5",
   "main": "index.html",
   "requiredPermissions": {
     "network": {
