@@ -23,7 +23,7 @@ let currentDocument = null;
 let previewImage = null;          // {width, height} джерела прев’ю
 /* НОМЕР ЗБІРКИ: виден у заголовку вікна і в чіпі рушія — щоб завжди було
    видно, яка збірка встановлена (легко перевірити перед відкатом на стару). */
-const BUILD_VERSION = "1.3.9";
+const BUILD_VERSION = "1.4.0";
 let originalPreviewURI = null;    // dataURI/BlobURL оригіналу (ДО ретуші)
 let retouchedPreviewURI = null;   // dataURI композита з шарами ретуші (ПІСЛЯ)
 let previewIsRetouched = false;   // що зараз показано у вікні плагіна
@@ -1361,6 +1361,12 @@ async function retouchSkinTest() {
   button.disabled = true;
   const label = button.textContent;
   button.textContent = "Ретуш…";
+  /* ТАЙМЕР СЕКУНД: поки іде ретуш — кнопка показує, скільки триває. */
+  const retouchT0 = Date.now();
+  const retouchTimer = setInterval(() => {
+    if (!button.disabled) { clearInterval(retouchTimer); return; }
+    button.textContent = `Ретуш… ${Math.round((Date.now() - retouchT0) / 1000)} с`;
+  }, 500);
   diag("РЕТУШ: старт (багатошаровий конвеєр v1.0.0-beta, build " + BUILD_VERSION + ")");
   let image = null, created = null;
   const effectLayers = effectLayerIdMap;   // id ефекту -> id шару Photoshop (глобально, для живих повзунців)
@@ -1583,7 +1589,7 @@ async function retouchSkinTest() {
     await refreshRetouchPreview(doc);   // показати результат у вікні плагіна (ДО/ПІСЛЯ працює і тут)
     const doneOverlay = $("faceOverlay");
     if (doneOverlay) { doneOverlay.classList.add("faded"); doneOverlay.style.display = "none"; }   // після ретуші рамки НЕ повертаються
-    toast(`Готово: ${spotsTotal} дефектів. Кожен повзунок керує своїм шаром — рухайте їх і дивіться «До / Після».`);
+    toast(`Готово: ${spotsTotal} дефектів за ${Math.round((Date.now() - retouchT0) / 1000)} с. Кожен повзунок керує своїм шаром — рухайте їх і дивіться «До / Після».`);
     $("canvasMessage").textContent = `Ретуш: ${spotsTotal} дефектів на ${lastRetouchLayers.length} шарах · оригінал недоторканий`;
     $("resolutionInfo").textContent = "Оригінальні шари недоторкані · кожен ефект на своєму шарі";
     updateStepsPill();
@@ -1602,6 +1608,7 @@ async function retouchSkinTest() {
   } finally {
     if (image) image.dispose();
     if (created) { try { created.dispose(); } catch (_) {} }
+    clearInterval(retouchTimer);   // зупинити таймер секунд
     button.disabled = !localEngineReady || !getDocument();
     button.textContent = label;
   }

@@ -52,7 +52,7 @@ body.ws-open .launcher{display:none !important}.workspace{position:relative;heig
 .face-overlay.has-selection .face-box.selected{opacity:1}
 
 /* --- 1.0.0-beta: квадрати вибору обличчя ПОВЕРХ ФОТО (правий верхній кут) --- */
-.image-frame .face-chips{position:absolute;top:9px;right:9px;z-index:3;background:#10131ae6;border:1px solid #3a3f4b;border-radius:9px;padding:4px 6px}
+.image-frame .face-chips{position:absolute;top:9px;right:9px;z-index:3;background:transparent;border:none;padding:0}
 /* --- 1.0.0-beta: зелена рамка обличчя через 5 с ЗНИКАЄ ПОВНІСТЮ (усі, включно з вибраною),
    оживає при русі миші або кліку; вибір видно на квадратиках збоку (1, 2, ✓).
    !important обов'язковий: правила has-selection (вибір) мають вищу специфічність. */

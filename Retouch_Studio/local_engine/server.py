@@ -661,8 +661,48 @@ def detect_faces(pixels, width, height):
         return [], "жоден детектор не знайшов облич", attempts, int((time.time() - total_t0) * 1000)
 
     faces, detector_name = cross_validate(candidates)
-    log(f"Фінал: {len(faces)} рамок · {detector_name}")
+    before_q = len(faces)
+    faces = face_quality_filter(faces, arr)
+    log(f"Фінал: {len(faces)} рамок (з {before_q}; фальш-детекцій відсіяно: {before_q - len(faces)}) · {detector_name}")
     return faces, detector_name, attempts, int((time.time() - total_t0) * 1000)
+
+
+def face_quality_filter(faces, arr):
+    """Відсіює фальш-детекції на яскравих гладеньких плямах (лампа, софтбокс,
+    вікно): «обличчя» має бути шкіряного тону І мати текстуру. Яскрава рівна
+    пляма (mean>205, std<14) або ділянка майже без шкіри (ratio<0.08) —
+    не людина. Пікселі прев'ю вже є тут (arr, RGB), тож це безкоштовно."""
+    import numpy as np
+    if not faces:
+        return faces
+    H, W = arr.shape[:2]
+    kept = []
+    for f in faces:
+        try:
+            x = max(0, int(float(f.get("x", 0)) * W))
+            y = max(0, int(float(f.get("y", 0)) * H))
+            w = int(float(f.get("w", 0)) * W)
+            h = int(float(f.get("h", 0)) * H)
+        except Exception:
+            kept.append(f); continue
+        if w < 8 or h < 8:
+            kept.append(f); continue
+        x2, y2 = min(W, x + w), min(H, y + h)
+        roi = arr[max(0, y):y2, max(0, x):x2]
+        if roi.size == 0:
+            kept.append(f); continue
+        r = roi[:, :, 0].astype(np.int16)
+        g = roi[:, :, 1].astype(np.int16)
+        b = roi[:, :, 2].astype(np.int16)
+        skin_ratio = float(((r > 55) & (r > g) & ((r - b) > 10) & ((g - b) > -8) & ((r - g) < 90)).mean())
+        mean = float(roi.mean())
+        std = float(roi.std())
+        fake = (mean > 205 and std < 14) or (skin_ratio < 0.08)
+        if fake:
+            log(f"Фільтр якості: рамка @({x},{y}) {w}×{h} — фальш (mean={mean:.0f}, std={std:.0f}, шкіра={skin_ratio:.2f})")
+            continue
+        kept.append(f)
+    return kept
 
 
 # ---------- Ретуш шкіри (нове у 0.8.7) ----------
