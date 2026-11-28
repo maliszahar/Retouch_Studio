@@ -32,13 +32,18 @@ exit /b 1
 
 :start
 echo Step 3/3: starting the engine (this window must stay OPEN while retouching).
+echo WATCHDOG ON: if the engine stops by itself, it restarts automatically in 3 s.
+echo To stop the engine for real: close this window or press Ctrl+C here.
+echo.
+
+:serve
 %PYEXE% server.py
 echo.
-echo === The engine stopped. ===
-echo If you closed this window yourself - that is fine.
-echo If it stopped by itself, send this window text to the developer.
-pause
-exit /b 0
+echo === The engine stopped (exit code %errorlevel%). Restarting in 3 seconds... ===
+echo If you meant to stop it, close this window now. Otherwise just wait - the
+echo panel chip will turn green by itself once the engine is back.
+timeout /t 3 /nobreak >nul
+goto serve
 
 :trylauncher
 set "PYEXE=py -%~1"

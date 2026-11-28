@@ -50,3 +50,7 @@ body.ws-open .launcher{display:none !important}.workspace{position:relative;heig
    !important обов'язковий: правила has-selection (вибір) мають вищу специфічність. */
 .face-box{transition:opacity .7s ease}
 .face-overlay.faded .face-box{opacity:0 !important}
+
+/* 1.2.6: червона плашка «рушій не запущений». Звичайний потік документа
+   (не fixed!) — зона клієнта панелі має бути завжди нормальною. */
+.engine-down-bar{background:#9e3b32;color:#ffffff;font-size:13px;line-height:1.45;padding:8px 14px;border-bottom:1px solid #7d2d26;}

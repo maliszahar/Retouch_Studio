@@ -23,7 +23,7 @@ let currentDocument = null;
 let previewImage = null;          // {width, height} джерела прев’ю
 /* НОМЕР ЗБІРКИ: виден у заголовку вікна і в чіпі рушія — щоб завжди було
    видно, яка збірка встановлена (легко перевірити перед відкатом на стару). */
-const BUILD_VERSION = "1.2.5";
+const BUILD_VERSION = "1.2.6";
 let originalPreviewURI = null;    // dataURI/BlobURL оригіналу (ДО ретуші)
 let retouchedPreviewURI = null;   // dataURI композита з шарами ретуші (ПІСЛЯ)
 let previewIsRetouched = false;   // що зараз показано у вікні плагіна
@@ -251,6 +251,9 @@ async function saveLogToFile() {
 const ENGINE_URLS = ["http://localhost:8765", "http://127.0.0.1:8765"];   // localhost основна: у частині версій UXP 127.0.0.1 вимагає окремого дозволу
 let engineUrl = null;
 let lastEngineState = null;
+let engineFailStreak = 0;     // поспіль невдалих перевірок (для червоної плашки)
+let lastProbeAdviceAt = 0;    // коли востаннє друкувалась повна підказка-адреса
+let lastStepHintsAt = 0;      // коли востаннє друкувались покрокові підказки
 async function tryEngineUrl(base, milliseconds) {
   const controller = typeof AbortController === "function" ? new AbortController() : null;
   const timer = controller ? setTimeout(() => controller.abort(), milliseconds) : null;
@@ -310,6 +313,10 @@ function updateEngineUi() {
       status.classList.add("bad"); status.classList.remove("ok");
     }
   }
+  /* Червона плашка-нагадування: показуємо не миттю (перша перевірка може
+     просто не встигнути за автостартом), а після двох поспіль невдалих. */
+  const downBar = $("engineDownBar");
+  if (downBar) downBar.style.display = (!localEngineReady && engineFailStreak >= 2) ? "block" : "none";
 }
 let engineDevice = null;   // {type:"gpu"/"cpu", name:"RTX 5060 Ti"} з /health
 async function probeEngine(verbose) {
@@ -320,6 +327,7 @@ async function probeEngine(verbose) {
     if (r.ok) { engineUrl = base; engineDevice = r.device || engineDevice; break; }
   }
   localEngineReady = results.some(r => r.ok);
+  engineFailStreak = localEngineReady ? 0 : engineFailStreak + 1;
   updateEngineUi();
   const changed = lastEngineState !== null && lastEngineState !== localEngineReady;
   if (changed && localEngineReady) {
@@ -333,7 +341,15 @@ async function probeEngine(verbose) {
         ? `  ✓ ${r.base}/health → HTTP ${r.status}, ${r.ms} мс — ЦЯ АДРЕСА ПРАЦЮЄ`
         : `  ✗ ${r.base} → ${r.error || `HTTP ${r.status} · ${r.body || "без тіла"}`}`);
     });
-    if (!localEngineReady) diag('Жодна адреса не відповіла. Перевірте: 1) START.bat запущений і в консолі є «listening»; 2) відкрийте http://127.0.0.1:8765/health у Chrome — має бути JSON {"ok":true}.');
+    if (!localEngineReady) {
+      const now = Date.now();
+      if (now - lastProbeAdviceAt > 60000) {
+        lastProbeAdviceAt = now;
+        diag('Жодна адреса не відповіла. Перевірте: 1) START.bat запущений і в консолі є «listening»; 2) відкрийте http://127.0.0.1:8765/health у Chrome — має бути JSON {"ok":true}.');
+      } else {
+        diag("Рушій досі мовчить (повна підказка — вище в журналі).");
+      }
+    }
   } else if (changed) {
     diag(localEngineReady ? `Рушій підключено через ${engineUrl}` : "Рушій втратив зв’язок · подробиці — «Перевірити рушій» у журналі");
   }
@@ -1918,11 +1934,17 @@ async function recoverEngine() {
   diag("РУШІЙ: перевірка за запитом…");
   const ok = await probeEngine(true);
   if (ok) { toast("Рушій знову готовий ✔"); return; }
-  diag("РУШІЙ не відповідає. Як перезапустити БЕЗ перезавантаження Photoshop:");
-  diag("РУШІЙ: 1) подивись на панель задач Windows — якщо там є згорнуте вікно «RS Engine», рушій ще живий: чіп позеленіє за кілька секунд;");
-  diag("РУШІЙ: 2) якщо немає — подвійний клік START_LOCAL_ENGINE.bat у папці рушія (він сам помітить, якщо рушій уже працює);");
-  diag("РУШІЙ: 3) чіп позеленіє САМ за ~5 секунд — перезавантажувати Photoshop не треба.");
-  diag("РУШІЙ: Закривати чорне вікно під час ретуші не варто — рушій живе саме в ньому.");
+  const now = Date.now();
+  if (now - lastStepHintsAt > 60000) {
+    lastStepHintsAt = now;
+    diag("РУШІЙ не відповідає. Як перезапустити БЕЗ перезавантаження Photoshop:");
+    diag("РУШІЙ: 1) подивись на панель задач Windows — якщо там є згорнуте вікно «RS Engine», рушій ще живий: чіп позеленіє за кілька секунд;");
+    diag("РУШІЙ: 2) якщо немає — подвійний клік START_LOCAL_ENGINE.bat у папці рушія (він сам помітить, якщо рушій уже працює; якщо рушій сам зупинився — вікно перезапустить його за 3 с);");
+    diag("РУШІЙ: 3) чіп позеленіє САМ за ~5 секунд — перезавантажувати Photoshop не треба.");
+    diag("РУШІЙ: Закривати чорне вікно під час ретуші не варто — рушій живе саме в ньому.");
+  } else {
+    diag("РУШІЙ досі мовчить — подвійний клік START_LOCAL_ENGINE.bat у папці рушія (повна покрокова підказка — вище в журналі).");
+  }
   openLogDrawer();
 }
 $("engineChip").addEventListener("click", recoverEngine);
