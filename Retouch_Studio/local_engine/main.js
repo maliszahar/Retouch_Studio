@@ -23,7 +23,7 @@ let currentDocument = null;
 let previewImage = null;          // {width, height} джерела прев’ю
 /* НОМЕР ЗБІРКИ: виден у заголовку вікна і в чіпі рушія — щоб завжди було
    видно, яка збірка встановлена (легко перевірити перед відкатом на стару). */
-const BUILD_VERSION = "1.6.4";
+const BUILD_VERSION = "1.6.5";
 let originalPreviewURI = null;    // dataURI/BlobURL оригіналу (ДО ретуші)
 let retouchedPreviewURI = null;   // dataURI композита з шарами ретуші (ПІСЛЯ)
 let previewIsRetouched = false;   // що зараз показано у вікні плагіна
@@ -277,7 +277,7 @@ async function tryEngineUrl(base, milliseconds) {
     const text = await response.text();
     let data = {};
     try { data = JSON.parse(text); } catch (_) { data = {}; }
-    return { base, ok: response.ok && data.ok === true, status: response.status, ms: Date.now() - started, body: text.slice(0, 100), device: data.device || null };
+    return { base, ok: response.ok && data.ok === true, status: response.status, ms: Date.now() - started, body: text.slice(0, 100), device: data.device || null, engineBuild: data.engine_build || null };
   } catch (error) {
     return { base, ok: false, ms: Date.now() - started, error: `${error && error.name ? error.name : "?"}: ${error && error.message ? error.message : String(error)}` };
   } finally {
@@ -335,12 +335,30 @@ function updateEngineUi() {
   if (downBar) downBar.style.display = (!localEngineReady && engineFailStreak >= 2) ? "block" : "none";
 }
 let engineDevice = null;   // {type:"gpu"/"cpu", name:"RTX 5060 Ti"} з /health
+let engineBuild = null;        // мітка збірки рушія (engine_build з /health)
+let buildMismatchToasted = false;   // тост «версії різні» — один раз за сесію
 async function probeEngine(verbose) {
   const results = [];
   for (const base of ENGINE_URLS) {
     const r = await tryEngineUrl(base, 3000);
     results.push(r);
-    if (r.ok) { engineUrl = base; engineDevice = r.device || engineDevice; break; }
+    if (r.ok) {
+      engineUrl = base; engineDevice = r.device || engineDevice;
+      const eb = r.engineBuild || null;
+      if (eb && eb !== engineBuild) {
+        engineBuild = eb;
+        if (eb !== BUILD_VERSION) {
+          diag(`УВАГА: ПАНЕЛЬ ${BUILD_VERSION} ≠ РУШІЙ ${eb} — онови відстаючу частину (панель = ccx + повний рестарт PS; рушій = server.py з ZIP + перезапуск START bat).`);
+          if (!buildMismatchToasted) { buildMismatchToasted = true; toast(`Версії різні: панель ${BUILD_VERSION} / рушій ${eb} — онови відстаючу`); }
+        } else {
+          diag(`ВЕРСІЇ збігаються: панель ${BUILD_VERSION} = рушій ${eb} ✓`);
+        }
+      } else if (!eb && engineBuild !== "невідома") {
+        engineBuild = "невідома";
+        diag("РУШІЙ: server.py без мітки збірки — СТАРИЙ. Онови server.py з ZIP → перезапусти START bat (без цього авто-пресет може не працювати).");
+      }
+      break;
+    }
   }
   localEngineReady = results.some(r => r.ok);
   engineFailStreak = localEngineReady ? 0 : engineFailStreak + 1;
@@ -755,8 +773,9 @@ async function drawDocumentPreview(doc) {
   let image = null;
   let objectUrl = null;
   try {
+    diag(`ЗБІРКА ПАНЕЛІ: ${BUILD_VERSION}`);
     diag(`Photoshop ${app.version || "версія невідома"} · документ «${doc.name || "без назви"}»`);
-    diag("1.0.0-beta: кожен ефект ретуші — окремий шар зі своїм повзунком; бінарний обмін RS02; тайли 1024²; рамка обличчя зникає за 5 с; квадрати вибору поверх фото.");
+    diag(`${BUILD_VERSION}: кожен ефект ретуші — окремий шар зі своїм повзунком; бінарний обмін RS02; тайли 1024²; рамка обличчя зникає за 5 с; квадрати вибору поверх фото.`);
     loadingText.textContent = "Читаю прев’ю з Photoshop…";
     /* getPixels/encodeImageData вимагають модальну область (UXP) */
     let jpegBase64 = null;
@@ -2288,6 +2307,8 @@ function bootPanel() {
     document.title = `Retouch Studio ${BUILD_VERSION}`;
     const cardVersion = $("cardVersion");
     if (cardVersion) cardVersion.textContent = BUILD_VERSION;
+    const tb = $("titlebarBuild");
+    if (tb) tb.textContent = BUILD_VERSION;
     const ws = $("workspace");
     if (ws && !ws.style.display) ws.style.display = "none";
     diag("Панель готова. Ретуш відкриється після кліку по ярлику RS або кнопки «Відкрити ретуш».");

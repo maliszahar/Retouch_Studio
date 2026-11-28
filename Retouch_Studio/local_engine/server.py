@@ -803,11 +803,15 @@ def retouch_skin(pixels, width, height, faces_in, strength=35):
 # moles=0 ЗА ЗАМОВЧУВАННЯМ → родинки ЗАЛИШАЮТЬСЯ (користувач сам вмикає їх прибирання).
 
 ENGINE_VERSION = "1.0.0-beta"
+ENGINE_BUILD = "1.6.5"   # мітка збірки: панель звіряє її зі своєю (build-версія)
 
 EFFECT_DEFAULTS = {
-    "smoothing": 35, "blemish": 35, "wrinkles": 30, "moles": 0,
-    "redness": 30, "dodge": 20, "burn": 18, "texture": 90, "sharp": 12,
-    "hair": 25, "eyes": 0,
+    # Політика 1.6: усі ефекти = 0 за замовчуванням, крім Згладжування 35.
+    # texture 90 — ЗАХИСТ порів (не ефект), лишається завжди.
+    # Панель завжди шле параметри сама, це підстраховка.
+    "smoothing": 35, "blemish": 0, "wrinkles": 0, "moles": 0,
+    "redness": 0, "dodge": 0, "burn": 0, "texture": 90, "sharp": 0,
+    "hair": 0, "eyes": 0,
     "eyeGlow": 0, "teeth": 0, "mattify": 0, "volume": 0, "chin": 0,
 }
 
@@ -1501,6 +1505,7 @@ class Handler(BaseHTTPRequestHandler):
                 "ok": True,
                 "service": "retouch-studio-local-engine",
                 "version": ENGINE_VERSION,
+                "engine_build": ENGINE_BUILD,
                 "device": DEVICE_INFO,
                 "model": model_info(),
                 "extras": {
@@ -1670,7 +1675,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    log(f"Запуск локального рушія Retouch Studio 1.0.0-beta · python {sys.version.split()[0]}")
+    log(f"Запуск локального рушія Retouch Studio 1.0.0-beta (збірка 1.6.5) · python {sys.version.split()[0]}")
     info = model_info()
     if "size" in info:
         log(f"Модель (тільки читання): {info['path']} · {info['size']} байт · sha1 {info['sha1_8']} · "
