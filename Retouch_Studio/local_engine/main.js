@@ -23,7 +23,7 @@ let currentDocument = null;
 let previewImage = null;          // {width, height} джерела прев’ю
 /* НОМЕР ЗБІРКИ: виден у заголовку вікна і в чіпі рушія — щоб завжди було
    видно, яка збірка встановлена (легко перевірити перед відкатом на стару). */
-const BUILD_VERSION = "1.6.3";
+const BUILD_VERSION = "1.6.4";
 let originalPreviewURI = null;    // dataURI/BlobURL оригіналу (ДО ретуші)
 let retouchedPreviewURI = null;   // dataURI композита з шарами ретуші (ПІСЛЯ)
 let previewIsRetouched = false;   // що зараз показано у вікні плагіна
@@ -311,7 +311,9 @@ function updateEngineUi() {
     /* Компактний чіп, як у сусідніх панелях: просто «RTX 5060 Ti» або
        «CPU» — маленький зелений пігулка. Подробиці — в підказці. */
     let deviceText = "CPU";
-    if (engineDevice && engineDevice.type === "gpu" && engineDevice.name) deviceText = engineDevice.name;
+    if (engineDevice && engineDevice.type === "gpu" && engineDevice.name) {
+      deviceText = String(engineDevice.name).replace(/\bNVIDIA\b/gi, " ").replace(/\bGeForce\b/gi, " ").replace(/\s+/g, " ").trim() || engineDevice.name;
+    }
     $("engineChipText").textContent = localEngineReady ? deviceText : "Чекаю на сервер…";
     chip.title = localEngineReady
       ? `Рушій працює через ${engineUrl} · збірка ${BUILD_VERSION}`
@@ -435,10 +437,13 @@ let autoPresetBusy = false;
 let autoPresetPending = false;
 async function autoPickPreset(contextLabel) {
   const toggle = $("autoPresetToggle");
-  if (!toggle || !toggle.checked) return;
+  if (!toggle || !toggle.checked) { diag("АВТО-ПРЕСЕТ: вимкнений галочкою «Авто» — пропуск"); return; }
   const photo = $("photoImage");
-  if (!photo || !photo.src || photo.src.indexOf("data:image/jpeg;base64,") !== 0) return;
-  if (!localEngineReady || !engineUrl) return;
+  if (!photo || !photo.src || photo.src.indexOf("data:image/jpeg;base64,") !== 0) {
+    diag("АВТО-ПРЕСЕТ: прев'ю ще не готове (немає jpeg) — спробуємо пізніше");
+    return;
+  }
+  if (!localEngineReady || !engineUrl) { diag("АВТО-ПРЕСЕТ: рушій не готовий — пропуск"); return; }
   if (autoPresetBusy) { autoPresetPending = true; return; }
   autoPresetBusy = true;
   try {
@@ -457,10 +462,18 @@ async function autoPickPreset(contextLabel) {
     const data = await response.json();
     if (data && data.ok && data.preset) {
       const select = $("presetSelect");
-      if (select) select.value = data.preset;
-      usePreset(data.preset, { silent: true });
-      diag(`АВТО-ПРЕСЕТ (${contextLabel}): ${data.preset} — ${data.reason || ""}`);
-      toast(`Авто-пресет: ${data.label || data.preset}`);
+      const known = select && Array.prototype.some.call(select.options, o => o.value === data.preset);
+      if (select && known) {
+        select.value = data.preset;
+        usePreset(data.preset, { silent: true });
+        diag(`АВТО-ПРЕСЕТ (${contextLabel}): ${data.preset} — ${data.reason || ""}`);
+        toast(`Авто-пресет: ${data.label || data.preset}`);
+      } else {
+        /* Стара версія server.py повертає пресет, якого більше немає у списку →
+           select «порожній». Тепер явно кажемо ЩО робити, замість тихого збою. */
+        diag(`АВТО-ПРЕСЕТ (${contextLabel}): рушій повернув невідомий пресет "${data.preset}" — server.py старий. Онови server.py з ZIP → перезапусти START bat.`);
+        toast("Рушій старий: онови server.py з ZIP → перезапусти START bat");
+      }
     }
   } catch (error) {
     diag(`АВТО-ПРЕСЕТ не вдалось (${contextLabel}): ${errorText(error)}`);
@@ -890,6 +903,7 @@ function toggleFaceSelect(index) {
   if (selectedFaces.has(index)) selectedFaces.delete(index);
   else selectedFaces.add(index);
   diag(`ВИБІР: клік по обличчю ${index + 1} · тепер вибрано: ${selectedFaces.size ? [...selectedFaces].sort((a, b) => a - b).join(", ") : "усі"}`);
+  flashFaceOutline(index, 4000);   // зелена обводка саме цієї людини на 4 с
   const overlay = $("faceOverlay");
   if (overlay) overlay.style.display = "block";
   document.querySelectorAll("#faceOverlay .face-box").forEach((box, i) => {
@@ -1570,6 +1584,16 @@ async function retouchSkinTest() {
       if (data.subject) {
         subjectByFace[c.label] = data.subject;   // «обличчя 2» -> man
         updateSubjectInfo();
+        /* Одна людина в кадрі → список «Хто на фото» стає САМ (можна змінити). */
+        if ((detectedFaces || []).length === 1) {
+          const sel = $("subjectSelect");
+          if (sel && sel.value === "auto") {
+            sel.value = data.subject;
+            toast(`Хто на фото: ${SUBJECT_UK[data.subject] || data.subject} — помилка? зміни у списку вище`);
+            diag(`ПРОФІЛЬ: авто вибрав ${data.subject} (одна людина в кадрі) — можна змінити вручну`);
+            updateSubjectInfo();
+          }
+        }
       }
       for (const L of layers) {
         const layerId = effectLayers[L.id];
@@ -2095,10 +2119,14 @@ setPanelState();
         : null;
       if (!el || prev !== null) return;
       let text = el.title || "";
+      if (!text && el.classList.contains("setting-slider")) {
+        const own = el.nextElementSibling;                 // ВЛАСНИЙ опис саме цього повзунка
+        if (own && own.classList.contains("hint")) text = own.textContent.trim();
+      }
       if (!text) {
         const grp = el.closest("details, section.group");
         const hint = grp && grp.querySelector(".hint");
-        if (hint) text = hint.textContent.trim();
+        if (hint && !el.classList.contains("setting-slider")) text = hint.textContent.trim();
       }
       if (text) {
         prev = corner.textContent;
@@ -2118,6 +2146,27 @@ setPanelState();
     });
   } catch (_) {}
 })();
+
+/* ---------- ЗНАЙТИ ЛЮДИНУ (1.6.4): клік по цифрі збоку → зелена обводка САМЕ
+   цієї людини на фото на 4 с (рамки після ретуші не повертаються, але
+   навігація «хто є хто» — не ретуш-оверлей, тому дозволена по кліку). */
+function flashFaceOutline(index, ms) {
+  try {
+    const overlay = $("faceOverlay");
+    const face = (detectedFaces || [])[index];
+    if (!overlay || !face) return;
+    const box = document.createElement("div");
+    box.className = "face-box flash-outline";
+    box.style.left = `${face.x * 100}%`;
+    box.style.top = `${face.y * 100}%`;
+    box.style.width = `${face.w * 100}%`;
+    box.style.height = `${face.h * 100}%`;
+    box.textContent = `Обличчя ${index + 1}`;
+    overlay.appendChild(box);
+    overlay.style.display = "block";
+    setTimeout(() => { try { box.remove(); } catch (_) {} }, ms || 4000);
+  } catch (_) {}
+}
 
 /* ---------- «ДЕ РЕТУШ?» (1.5.0): зелений = буде ретуш, червоний = ні ----------
    Рушій малює масу ПО ПРЕВ'Ю (шкіра-евристика + рамки облич) → PNG лягає

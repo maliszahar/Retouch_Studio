@@ -93,3 +93,7 @@ body.ws-open .launcher{display:none !important}.workspace{position:relative;heig
    у ЛІВОМУ НИЖНЬОМУ КУТІ вікна при наведенні на повзунок/кнопку */
 .hint{display:none !important}
 .subject-info{font-size:10px;color:#9fe6b8;margin:3px 0 0}
+
+/* 1.6.4: слова на верхніх кнопках + обводка «знайти людину» */
+.btn-word{font-size:11px;color:#e8e4f5;margin-left:4px}
+.face-box.flash-outline{border:3px solid #45d97c;background:rgba(69,217,124,0.08);box-shadow:0 0 14px rgba(69,217,124,0.45);pointer-events:none}

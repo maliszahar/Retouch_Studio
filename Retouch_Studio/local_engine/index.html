@@ -2,7 +2,7 @@
 <html lang="uk">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Retouch Studio 1.6.3</title><link rel="stylesheet" href="styles.css">
+<title>Retouch Studio 1.6.4</title><link rel="stylesheet" href="styles.css">
 </head>
 <body>
   <main class="launcher launcher-mini">
@@ -26,8 +26,8 @@
       <div class="titlebar"><div class="title-left"><img class="brand-mark" src="icons/panel-dark@2x.png" alt=""><b>Retouch Studio v1.0.0-beta</b><span class="filename" id="workspaceDocName"></span></div><div class="window-controls"></div></div>
       <div id="engineDownBar" class="engine-down-bar" style="display:none">⚠ Рушій не запущений — подвійний клік START_LOCAL_ENGINE.bat у папці рушія (чорне вікно «RS Engine») → чіп позеленіє сам за ~5 с.</div>
       <div class="topbar">
-        <button id="compareButton" class="tool icon-only" title="До / Після: показати або приховати шар результату ретуші"><span class="glyph">◐</span></button>
-        <button id="maskButton" class="tool icon-only" title="Пензель: точкова ретуш по масці"><span class="glyph">✎</span></button>
+        <button id="compareButton" class="tool" title="До / Після: показати або приховати шар результату ретуші"><span class="glyph">◐</span><span class="btn-word">До/Після</span></button>
+        <button id="maskButton" class="tool" title="Пензель: точкова ретуш по масці (малюй зони шкіри — вони підуть у «3 · Ретуш шкіри»)"><span class="glyph">✎</span><span class="btn-word">Пензель</span></button>
         <span id="engineChip" class="engine-chip off" title="Стан локального рушія. Після одноразової реєстрації (REGISTER_START_BUTTON.bat) рушій стартує САМ при вході Windows — чекати в папці не треба."><span class="dot"></span><span id="engineChipText">Чекаю на сервер…</span></span>
         <button id="findFacesButton" class="tool detect-button" disabled title="Крок 1: знайти обличчя на фото">1 · Обличчя</button>
         <span id="brushChip" class="brush-chip"><span>Розмір</span><button id="brushSmaller" title="Менший ([)">−</button><span id="brushSizeText">28</span><button id="brushBigger" title="Більший (])">+</button></span>
