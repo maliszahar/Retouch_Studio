@@ -767,7 +767,7 @@ function updateStepsPill() {
   pill.textContent = `Крок 2 · ${selText} → потім «3 · Ретуш шкіри» (за замовчуванням — УСЯ шкіра на фото)`;
 }
 let overlayFadeTimer = null;
-/* 1.0.3: зелена рамка обличчя через 5 с гасне (0.28 прозорості), щоб не
+/* 1.0.0-beta: зелена рамка обличчя через 5 с гасне (0.28 прозорості), щоб не
    заважала дивитись на фото; вибране обличчя лишається помітним. Оживає
    при русі миші над фото, кліку по рамці чи квадратику вибору. */
 function armOverlayFade() {
@@ -1565,8 +1565,7 @@ async function openWorkspace() {
   const doc = getDocument();
   if (!doc) {
     setPanelState();
-    $("panelStatus").textContent = "Не бачу активного фото: клацніть його у Photoshop і натисніть ↻.";
-    return;
+    /* Продовжуємо: велике вікно відкривається і без фото — з підказкою. */
   }
   currentDocument = doc;
   await checkLocalEngine();
@@ -1587,8 +1586,8 @@ async function openWorkspace() {
   redoStack = [];
   currentStroke = null;
   maskLayerEl().replaceChildren();
-  $("workspaceDocName").textContent = `· ${doc.name || "відкритий документ"}`;
-  $("loadingText").textContent = "Читаю прев’ю з Photoshop…";
+  $("workspaceDocName").textContent = doc ? `· ${doc.name || "відкритий документ"}` : "";
+  $("loadingText").textContent = doc ? "Читаю прев’ю з Photoshop…" : "Чекаю на фото…";
   $("retryPreview").style.display = "none";
   $("loading").style.display = "block";
   $("photoImage").style.display = "none";
@@ -1596,7 +1595,7 @@ async function openWorkspace() {
   $("maskLayer").style.display = "block";
   try {
     const modalResult = dialog.uxpShowModal({
-      title: "Retouch Studio v1.0.3",
+      title: "Retouch Studio v1.0.0-beta",
       resize: "both",
       size: { width: 1260, height: 860 },
       minSize: { width: 850, height: 560 },
@@ -1604,9 +1603,16 @@ async function openWorkspace() {
     });
     setTimeout(() => {
       syncWorkspaceSize();
-      runPreviewWithLog(doc);
+      if (doc) runPreviewWithLog(doc);
+      else {
+        $("loading").style.display = "none";
+        $("canvasMessage").textContent = "Відкрийте фото у Photoshop — прев’ю з’явиться тут саме.";
+      }
     }, 120);
     await modalResult;
+    /* Велике вікно закрили — повертаємо запасну кнопку «Відкрити ретуш». */
+    const launcher = document.querySelector(".launcher");
+    if (launcher) launcher.style.display = "block";
   } catch (error) {
     $("panelStatus").textContent = `Не вдалося відкрити робоче вікно: ${errorText(error)}`;
   }
@@ -1619,7 +1625,17 @@ $("retryPreview").addEventListener("click", () => {
   const doc = getDocument();
   if (doc) { $("loading").style.display = "block"; runPreviewWithLog(doc); }
 });
-setInterval(() => { currentDocument = getDocument(); checkLocalEngine(); }, 4000);
+setInterval(() => {
+  currentDocument = getDocument();
+  checkLocalEngine();
+  /* Якщо велике вікно відкрите без прев'ю і фото з'явилося (або користувач
+     переключив документ) — читаємо прев'ю автоматично. */
+  const ws = $("workspace");
+  const loadingEl = $("loading");
+  if (ws && ws.open && currentDocument && !previewImage && loadingEl && loadingEl.style.display !== "block") {
+    runPreviewWithLog(currentDocument);
+  }
+}, 4000);
 window.addEventListener("resize", syncWorkspaceSize);
 $("closeWindow").addEventListener("click", () => dialog.close());
 $("cancelButton").addEventListener("click", () => dialog.close());
@@ -1834,3 +1850,19 @@ $("settingsBackup").addEventListener("click", backupSettings);
 $("settingsRestore").addEventListener("click", restoreSettings);
 
 setPanelState();
+
+/* Проміжний екран-лаунчер прибрано: велике меню відкривається ОДРАЗУ,
+   як тільки користувач натиснув іконку RS у панелі Photoshop. Кнопка
+   «Відкрити ретуш» лишається тільки як запасний шлях після закриття
+   великого вікна (тоді лаунчер з'являється знову). */
+(async () => {
+  try {
+    const launcher = document.querySelector(".launcher");
+    if (launcher) launcher.style.display = "none";
+    await openWorkspace();
+  } catch (error) {
+    diag(`АВТОВІДКРИТТЯ вікна не вдалось: ${errorText(error)}`);
+    const launcher = document.querySelector(".launcher");
+    if (launcher) launcher.style.display = "block";
+  }
+})();
