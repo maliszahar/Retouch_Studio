@@ -23,7 +23,7 @@ let currentDocument = null;
 let previewImage = null;          // {width, height} джерела прев’ю
 /* НОМЕР ЗБІРКИ: виден у заголовку вікна і в чіпі рушія — щоб завжди було
    видно, яка збірка встановлена (легко перевірити перед відкатом на стару). */
-const BUILD_VERSION = "1.7.0";
+const BUILD_VERSION = "1.7.1";
 let originalPreviewURI = null;    // dataURI/BlobURL оригіналу (ДО ретуші)
 let retouchedPreviewURI = null;   // dataURI композита з шарами ретуші (ПІСЛЯ)
 let previewIsRetouched = false;   // що зараз показано у вікні плагіна
@@ -991,7 +991,9 @@ function renderFaceChips() {
     chip.className = "face-chip" + (selectedFaces.has(index) ? " selected" : "");
     /* ЗАВЖДИ цифра: вибір показуємо ЗЕЛЕНОЮ ОБВОДКОЮ, не галочкою. */
     chip.textContent = String(index + 1);
-    chip.title = `Обличчя ${index + 1}: клік — ретушувати лише ЦЮ людину (галочка одна: клік по іншій перемикає; повторний — зняти)`;
+    const whoUk = (detectedFaces || [])[index] && (detectedFaces || [])[index].subject
+    ? ` · ${(SUBJECT_UK[(detectedFaces || [])[index].subject]) || (detectedFaces || [])[index].subject}` : "";
+  chip.title = `Обличчя ${index + 1}${whoUk}: клік — ретушувати лише ЦЮ людину (галочка одна: клік по іншій перемикає; повторний — зняти)`;
     chip.addEventListener("click", () => toggleFaceSelect(index));
     wrap.appendChild(chip);
   });
@@ -1052,7 +1054,9 @@ function drawFaceOverlay(faces) {
     box.style.top = `${face.y * 100}%`;
     box.style.width = `${face.w * 100}%`;
     box.style.height = `${face.h * 100}%`;
-    box.textContent = `Обличчя ${index + 1}`;
+    /* 1.7.1: «хто є хто» ПРЯМО на рамці — видно одразу, без пошуків по панелі. */
+    const subjUk = face.subject ? (SUBJECT_UK[face.subject] || face.subject) : "";
+    box.textContent = `Обличчя ${index + 1}${subjUk ? " · " + subjUk : ""}`;
     box.title = "Клікніть, щоб ретушувати лише ЦЮ людину (галочка одна; повторний клік — зняти вибір)";
     box.addEventListener("pointerdown", (e) => { if (e.stopPropagation) e.stopPropagation(); });
     /* 1.6.8 (п.2.7): клік по РАМЦІ = той самий радіо-вибір, що й по цифрі
@@ -2395,7 +2399,9 @@ function flashFaceOutline(index, ms) {
     box.style.top = `${face.y * 100}%`;
     box.style.width = `${face.w * 100}%`;
     box.style.height = `${face.h * 100}%`;
-    box.textContent = `Обличчя ${index + 1}`;
+    /* 1.7.1: «хто є хто» ПРЯМО на рамці — видно одразу, без пошуків по панелі. */
+    const subjUk = face.subject ? (SUBJECT_UK[face.subject] || face.subject) : "";
+    box.textContent = `Обличчя ${index + 1}${subjUk ? " · " + subjUk : ""}`;
     overlay.appendChild(box);
     overlay.style.display = "block";
     setTimeout(() => { try { box.remove(); } catch (_) {} }, ms || 4000);
@@ -2430,9 +2436,12 @@ async function showRetouchMask() {
     img.id = "maskPreviewOverlay";
     img.src = `data:image/png;base64,${data.png}`;
     img.alt = "Маса ретуші";
-    img.style.cssText = "position:absolute;inset:0;margin:auto;max-width:100%;max-height:100%;width:auto;height:auto;object-fit:contain;pointer-events:none;z-index:2;";
+    /* 1.7.1: БЕЗ inset/margin:auto — вони конфліктували з left/top/width/height
+     від layoutPhoto → при зумі маска «розповзалась». Позицію дає ЛИШЕ layoutPhoto. */
+    img.style.cssText = "position:absolute;left:0;top:0;pointer-events:none;z-index:2;";
     frame.appendChild(img);
     maskOverlayEl = img;
+    try { layoutPhoto(); } catch (_) {}   // одразу стати точно на фото
     diag(`ДЕ РЕТУШ: зелений = буде ретуш, червоний = не торкаємось · у масці людей: ${maskFaces.length}${selectedFaces.size ? " (тільки вибрана)" : " (усі)"}`);
     toast(selectedFaces.size ? "Маска ТІЛЬКИ вибраної людини (зніми галочку — покаже всіх)" : "Маска УСІХ людей (клік по цифрі — тільки одна)");
     maskHideTimer = setTimeout(hideRetouchMask, 8000);
