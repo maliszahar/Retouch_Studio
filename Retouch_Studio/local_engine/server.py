@@ -686,6 +686,16 @@ def detect_faces(pixels, width, height):
             f["subject"] = "man" if bs > 0.22 else "woman"
         except Exception:
             f["subject"] = "woman"
+    # 1.6.9: ДИТИНА у групі — помітно менше обличчя за медіанне «доросле»
+    # і без щетини. Тільки при 2+ обличчях (одиночний портрет не з чого
+    # порівнювати — чесно лишається woman, вибір вручну).
+    if len(faces) >= 2:
+        import numpy as _np
+        areas = [f["w"] * f["h"] for f in faces]
+        med = float(_np.median(areas))
+        for f in faces:
+            if f["subject"] == "woman" and float(f.get("beard") or 0) < 0.08 and (f["w"] * f["h"]) < 0.55 * med:
+                f["subject"] = "child"
     log(f"Фінал: {len(faces)} рамок (з {before_q}; фальш-детекцій відсіяно: {before_q - len(faces)}) · {detector_name}"
         + (" · хто: " + ", ".join(f.get("subject", "?") for f in faces) if faces else ""))
     return faces, detector_name, attempts, int((time.time() - total_t0) * 1000)
@@ -827,7 +837,7 @@ def retouch_skin(pixels, width, height, faces_in, strength=35):
 # moles=0 ЗА ЗАМОВЧУВАННЯМ → родинки ЗАЛИШАЮТЬСЯ (користувач сам вмикає їх прибирання).
 
 ENGINE_VERSION = "1.0.0-beta"
-ENGINE_BUILD = "1.6.8"   # мітка збірки: панель звіряє її зі своєю (build-версія)
+ENGINE_BUILD = "1.6.9"   # мітка збірки: панель звіряє її зі своєю (build-версія)
 DEBUG_DUMP = os.environ.get("RS_DEBUG_DUMP", "") == "1"   # дамп фото на диск ТІЛЬКИ за явним дозволом
 PIPELINE_LOCK = threading.Lock()   # 1.6.7: ThreadingHTTPServer + спільні моделі → серіалізуємо важкі запити
 _MP_TASK_DET = None                # кеш mediapipe task-детектора (створюється один раз)
@@ -1759,7 +1769,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    log(f"Запуск локального рушія Retouch Studio 1.0.0-beta (збірка 1.6.8) · python {sys.version.split()[0]}")
+    log(f"Запуск локального рушія Retouch Studio 1.0.0-beta (збірка 1.6.9) · python {sys.version.split()[0]}")
     info = model_info()
     if "size" in info:
         log(f"Модель (тільки читання): {info['path']} · {info['size']} байт · sha1 {info['sha1_8']} · "

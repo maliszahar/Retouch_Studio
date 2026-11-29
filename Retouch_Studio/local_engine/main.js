@@ -23,7 +23,7 @@ let currentDocument = null;
 let previewImage = null;          // {width, height} джерела прев’ю
 /* НОМЕР ЗБІРКИ: виден у заголовку вікна і в чіпі рушія — щоб завжди було
    видно, яка збірка встановлена (легко перевірити перед відкатом на стару). */
-const BUILD_VERSION = "1.6.8";
+const BUILD_VERSION = "1.6.9";
 let originalPreviewURI = null;    // dataURI/BlobURL оригіналу (ДО ретуші)
 let retouchedPreviewURI = null;   // dataURI композита з шарами ретуші (ПІСЛЯ)
 let previewIsRetouched = false;   // що зараз показано у вікні плагіна
@@ -156,7 +156,11 @@ async function onSliderLive(input) {
   const val = sliderVal(outId, RETOUCH_DEFAULTS[def.id]);
   const v0 = effectLayerAmount[def.id] || val || 1;   // лінійність (п.2.2)
   const opacity = Math.max(0, Math.min(100, Math.round(val / v0 * mix)));
-  try { await setLayerStyle(doc, id, opacity, def.blend); scheduleRetouchPreviewRefresh(); }
+  try {
+    await setLayerStyle(doc, id, opacity, def.blend);
+    scheduleRetouchPreviewRefresh();
+    if (window.__rsShowLive) window.__rsShowLive(`Сила на шарі «${def.name.replace("Retouch · ", "")}»: ${opacity}% — рухай, видно одразу`);
+  }
   catch (e) { diag(`live ${def.id}: ${errorText(e)}`); }
 }
 
@@ -472,6 +476,11 @@ function updateOutput(input) {
   const rng = def && EFFECT_RANGES[def.id];
   const v = Number(input.value);
   out.style.color = rng && (v < rng[0] || v > rng[1]) ? "#e8c85c" : "";
+  /* 1.6.9: цифру видно під час тягнення (і 1.4 с після), решта часу — схована. */
+  out.classList.add("show");
+  if (!out.__rsFadeTimer) out.__rsFadeTimer = null;
+  if (out.__rsFadeTimer) clearTimeout(out.__rsFadeTimer);
+  out.__rsFadeTimer = setTimeout(() => { out.classList.remove("show"); out.__rsFadeTimer = null; }, 1400);
 }
 function usePreset(name, opts) {
   const silent = !!(opts && opts.silent);
@@ -2057,7 +2066,10 @@ function updateSubjectInfo() {
   const sel = $("subjectSelect");
   const manual = sel && sel.value && sel.value !== "auto";
   const parts = keys.map(k => `${k.replace(/обличчя/i, "Людина")}: ${SUBJECT_UK[subjectByFace[k]] || subjectByFace[k]}`);
-  info.textContent = parts.join(" · ") + (manual ? " · у вас вручну (перебиває)" : " · рушій визначив (помилка — зміни список вище)");
+  const childUnknown = !manual && Object.values(subjectByFace).some(s => s !== "child");
+  info.textContent = parts.join(" · ")
+    + (manual ? " · у вас вручну (перебиває)" : " · рушій визначив (помилка — зміни список вище)")
+    + (childUnknown ? " · дитину сам не відрізняє — якщо дитина, вибери «Дитина» у списку" : "");
   info.style.display = "block";
 }
 $("subjectSelect").addEventListener("change", (e) => {
@@ -2276,47 +2288,80 @@ $("settingsRestore").addEventListener("click", restoreSettings);
 
 setPanelState();
 
-/* ---------- КУТОВА ПІДКАЗКА (1.6.3): меню компактне, описи під повзунками
-   приховані; при наведенні на кнопку/повзунок текст з'являється у ЛІВОМУ
-   НИЖНЬОМУ КУТІ вікна (canvasMessage) і зникає, коли миша пішла. */
+/* ---------- КУТОВА ПІДКАЗКА (1.6.9): описи приховані; при наведенні на
+   кнопку/повзунок текст з'являється у ЛІВОМУ НИЖНЬОМУ КУТІ вікна і зникає,
+   коли мишка пішла. Двійна підв'язка: delegated mouseover + per-control
+   mouseenter/mouseleave (UXP-делегування іноді пропускає події). */
 (function () {
   try {
     const corner = $("canvasMessage");
     if (!corner) return;
-    let prev = null;
-    document.addEventListener("mouseover", (e) => {
-      const el = e.target && e.target.closest
-        ? e.target.closest(".setting-slider, button, select, input[type=checkbox]")
-        : null;
-      if (!el || prev !== null) return;
+    const BASE = "Оригінал недоторканий · тільки огляд · маска прев’ю не впливає на фото";
+    let liveTimer = null, liveText = null;
+    function hintText(el) {
       let text = el.title || "";
       if (!text && el.classList.contains("setting-slider")) {
-        const own = el.nextElementSibling;                 // ВЛАСНИЙ опис саме цього повзунка
+        const own = el.nextElementSibling;
         if (own && own.classList.contains("hint")) text = own.textContent.trim();
       }
       if (!text) {
         const grp = el.closest("details, section.group");
         const hint = grp && grp.querySelector(".hint");
-        if (hint && !el.classList.contains("setting-slider")) text = hint.textContent.trim();
+        if (hint) text = hint.textContent.trim();
       }
-      if (text) {
-        prev = corner.textContent;
-        corner.textContent = text;
-        corner.style.color = "#e8e4f5";
-      }
+      return text;
+    }
+    function show(el) {
+      const text = hintText(el);
+      if (!text) return;
+      if (liveTimer) { clearTimeout(liveTimer); liveTimer = null; }
+      liveText = corner.textContent;
+      corner.textContent = text;
+      corner.style.color = "#e8e4f5";
+    }
+    function restore() {
+      if (liveText === null) return;
+      corner.textContent = liveText;
+      corner.style.color = "";
+      liveText = null;
+    }
+    function isControl(el) {
+      return !!(el && el.closest && el.closest(".setting-slider, button, select, input[type=checkbox]"));
+    }
+    document.addEventListener("mouseover", (e) => {
+      try {
+        const el = e.target && e.target.closest ? e.target.closest(".setting-slider, button, select, input[type=checkbox]") : null;
+        if (el) show(el);
+        else if (liveText !== null && !e.relatedTarget) restore();   // мишка на порожньому місці
+        else if (liveText !== null && e.relatedTarget && !isControl(e.relatedTarget) && e.target === corner) restore();
+      } catch (_) {}
     });
     document.addEventListener("mouseout", (e) => {
-      const el = e.target && e.target.closest
-        ? e.target.closest(".setting-slider, button, select, input[type=checkbox]")
-        : null;
-      /* 1.6.8 (п.4.2): перехід мишки на дочірній <span> НЕ гасить підказку. */
-      if (el && e.relatedTarget && el.contains(e.relatedTarget)) return;
-      if (el && prev !== null) {
-        corner.textContent = prev;
-        corner.style.color = "";
-        prev = null;
-      }
+      try {
+        const el = e.target && e.target.closest ? e.target.closest(".setting-slider, button, select, input[type=checkbox]") : null;
+        if (!el) return;
+        if (e.relatedTarget && el.contains(e.relatedTarget)) return;   // перехід всередині кнопки
+        if (!e.relatedTarget || !isControl(e.relatedTarget)) restore();
+      } catch (_) {}
     });
+    /* пер-контрольна підв'язка (надійніше в UXP): */
+    setTimeout(() => {
+      try {
+        document.querySelectorAll(".setting-slider, button, select, input[type=checkbox]").forEach((el) => {
+          if (el.__rsHint) return;
+          el.__rsHint = true;
+          el.addEventListener("mouseenter", () => { try { show(el); } catch (_) {} });
+          el.addEventListener("mouseleave", () => { try { restore(); } catch (_) {} });
+        });
+      } catch (_) {}
+    }, 300);
+    /* ЖИВИЙ ВІДГУК повзунка (1.6.9): видно, що тягнення реально керує шаром. */
+    window.__rsShowLive = (msg) => {
+      if (liveTimer) clearTimeout(liveTimer);
+      corner.textContent = msg;
+      corner.style.color = "#9fe6b8";
+      liveTimer = setTimeout(() => { liveTimer = null; corner.textContent = BASE; corner.style.color = ""; }, 1800);
+    };
   } catch (_) {}
 })();
 
@@ -2351,10 +2396,15 @@ async function showRetouchMask() {
   const photo = $("photoImage");
   if (!photo || photo.src.indexOf("data:image/jpeg;base64,") !== 0) { toast("Спершу відкрийте фото."); return; }
   const jpeg = photo.src.split(",")[1];
+  /* 1.6.9: маска показує СТАН ВИБОРУ: без галочки — усі люди; вибрана
+     одна — тільки вона (зелений на ній, решта червоні). */
+  const maskFaces = selectedFaces.size
+    ? (detectedFaces || []).filter((_, i) => selectedFaces.has(i))
+    : (detectedFaces || []);
   try {
     const response = await fetch(`${engineUrl}/preview_mask`, {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ jpeg, faces: detectedFaces || [] })
+      body: JSON.stringify({ jpeg, faces: maskFaces })
     });
     const data = await response.json();
     if (!data || !data.ok || !data.png) { toast("Масу не побудовано: " + (data.error || "?")); return; }
@@ -2367,8 +2417,8 @@ async function showRetouchMask() {
     img.style.cssText = "position:absolute;inset:0;margin:auto;max-width:100%;max-height:100%;width:auto;height:auto;object-fit:contain;pointer-events:none;z-index:2;";
     frame.appendChild(img);
     maskOverlayEl = img;
-    diag("ДЕ РЕТУШ: зелений = буде ретуш, червоний = не торкаємось.");
-    toast("Зелений — буде ретуш · червоний — не торкаємось");
+    diag(`ДЕ РЕТУШ: зелений = буде ретуш, червоний = не торкаємось · у масці людей: ${maskFaces.length}${selectedFaces.size ? " (тільки вибрана)" : " (усі)"}`);
+    toast(selectedFaces.size ? "Маска ТІЛЬКИ вибраної людини (зніми галочку — покаже всіх)" : "Маска УСІХ людей (клік по цифрі — тільки одна)");
     maskHideTimer = setTimeout(hideRetouchMask, 8000);
   } catch (error) {
     diag(`ДЕ РЕТУШ помилка: ${errorText(error)}`);

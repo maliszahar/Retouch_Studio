@@ -103,3 +103,17 @@ body.ws-open .launcher{display:none !important}.workspace{position:relative;heig
 .topbar .tool:not(.detect-button){border-color:transparent;background:transparent}
 .topbar .tool:not(.detect-button):hover{background:#2c2f36;border-color:transparent}
 .topbar .tool:not(.detect-button):active{background:#57438e}
+
+/* 1.6.9: без обводок УСІ кнопки (боролись з цього від початку) */
+.bottom-bar .tool, .log-drawer-head .tool{background:transparent;border-color:transparent}
+.bottom-bar .tool:hover, .log-drawer-head .tool:hover{background:#2c2f36;border-color:transparent}
+.apply{background:#267ee7;border-color:transparent}
+.apply:hover{background:#3a8cf0}
+.detect-button{background:#57438e;border-color:transparent}
+.detect-button:hover{background:#6a53ad}
+.detect-button:disabled{background:#30343c;color:#b7b3c8}
+/* 1.6.9: ⌖ «Маска» — червоно-зелена смужка знизу (что покаже маска) */
+#previewMaskButton{background-image:linear-gradient(90deg,#45d97c 0 50%,#e14a3c 50% 100%);background-size:100% 3px;background-repeat:no-repeat;background-position:bottom}
+/* 1.6.9: цифри-відсотки видно ЛИШЕ при наведенні/тягненні (бо ~20 чисел — занадто) */
+.slider-row output{opacity:0;transition:opacity .35s}
+.slider-row:hover output, output.show{opacity:1}
