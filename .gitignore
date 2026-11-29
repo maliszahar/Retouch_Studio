@@ -1,0 +1,6 @@
+__pycache__/
+Retouch_Studio/local_engine/last_detect_preview.bmp
+**/engine_log.txt
+*.bmp
+**/settings.json
+**/*.vbs

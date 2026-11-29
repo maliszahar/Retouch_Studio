@@ -2,7 +2,7 @@
   "manifestVersion": 5,
   "id": "ua.agentmode.retouchstudio",
   "name": "Retouch Studio",
-  "version": "1.0.3",
+  "version": "1.7.1",
   "main": "index.html",
   "requiredPermissions": {
     "network": {
@@ -21,23 +21,90 @@
     "localFileSystem": "request"
   },
   "icons": [
-    { "width": 23, "height": 23, "path": "icons/panel-dark.png", "scale": [1, 2], "theme": ["darkest", "dark", "medium"] },
-    { "width": 23, "height": 23, "path": "icons/panel-light.png", "scale": [1, 2], "theme": ["lightest", "light"] }
+    {
+      "width": 23,
+      "height": 23,
+      "path": "icons/panel-dark.png",
+      "scale": [
+        1,
+        2
+      ],
+      "theme": [
+        "darkest",
+        "dark",
+        "medium"
+      ]
+    },
+    {
+      "width": 23,
+      "height": 23,
+      "path": "icons/panel-light.png",
+      "scale": [
+        1,
+        2
+      ],
+      "theme": [
+        "lightest",
+        "light"
+      ]
+    }
   ],
-  "host": { "app": "PS", "minVersion": "25.0.0" },
+  "host": {
+    "app": "PS",
+    "minVersion": "25.0.0"
+  },
   "entrypoints": [
     {
       "type": "panel",
       "id": "retouchStudioPanel",
-      "label": { "default": "Retouch Studio v1.0.3" },
+      "label": {
+        "default": "Retouch Studio 1.7.1"
+      },
       "icons": [
-        { "width": 23, "height": 23, "path": "icons/panel-dark.png", "scale": [1, 2], "theme": ["darkest", "dark", "medium"] },
-        { "width": 23, "height": 23, "path": "icons/panel-light.png", "scale": [1, 2], "theme": ["lightest", "light"] }
+        {
+          "width": 23,
+          "height": 23,
+          "path": "icons/panel-dark.png",
+          "scale": [
+            1,
+            2
+          ],
+          "theme": [
+            "darkest",
+            "dark",
+            "medium"
+          ]
+        },
+        {
+          "width": 23,
+          "height": 23,
+          "path": "icons/panel-light.png",
+          "scale": [
+            1,
+            2
+          ],
+          "theme": [
+            "lightest",
+            "light"
+          ]
+        }
       ],
-      "minimumSize": { "width": 250, "height": 150 },
-      "maximumSize": { "width": 900, "height": 1400 },
-      "preferredDockedSize": { "width": 320, "height": 280 },
-      "preferredFloatingSize": { "width": 420, "height": 360 }
+      "minimumSize": {
+        "width": 300,
+        "height": 380
+      },
+      "maximumSize": {
+        "width": 5000,
+        "height": 5000
+      },
+      "preferredDockedSize": {
+        "width": 1100,
+        "height": 700
+      },
+      "preferredFloatingSize": {
+        "width": 1200,
+        "height": 800
+      }
     }
   ]
 }
