@@ -2,7 +2,7 @@
 <html lang="uk">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Retouch Studio 1.7.5</title><link rel="stylesheet" href="styles.css">
+<title>Retouch Studio 1.7.6</title><link rel="stylesheet" href="styles.css">
 </head>
 <body>
   <main class="launcher launcher-mini">
@@ -29,7 +29,7 @@
         <button id="compareButton" class="tool" title="До / Після: показати або приховати шар результату ретуші"><span class="glyph">◐</span><span class="btn-word">До/Після</span></button>
         <button id="previewMaskButton" class="tool" disabled title="Маска тимчасово недоступна: потрібне точне виділення людини"><span class="glyph">⌖</span><span class="btn-word">Маска</span><span class="rs-strip"><i class="g"></i><i class="r"></i></span></button>
         <button id="maskButton" class="tool" disabled title="Пензель тимчасово недоступний"><span class="glyph">✎</span><span class="btn-word">Пензель</span></button>
-        <button id="findFacesButton" class="tool detect-button" disabled title="Крок 1: знайти обличчя на фото">1 · Обличчя</button>
+        <button id="findFacesButton" class="tool detect-button" style="background-color:transparent;border-width:0;box-shadow:none" disabled title="Крок 1: знайти обличчя на фото">1 · Обличчя</button>
         <span id="brushChip" class="brush-chip"><span>Розмір</span><button id="brushSmaller" title="Менший ([)">−</button><span id="brushSizeText">28</span><button id="brushBigger" title="Більший (])">+</button></span>
         <label class="mix">Змішування <input id="mixSlider" type="range" min="0" max="100" value="100"><span id="mixValue">100%</span></label>
         <span class="spacer"></span>
@@ -43,7 +43,7 @@
       <div id="stepsPill" class="steps-pill">Крок 1 · натисніть «1 · Знайти обличчя»</div>
       <div class="body-grid">
         <nav class="tool-rail" aria-label="Інструменти перегляду">
-          <button class="rail-tool active" id="moveTool" title="Переміщення (перетягніть фото, коли збільшено)" aria-label="Переміщення"><span class="glyph">✥</span></button><button class="rail-tool" id="brushTool" disabled title="Пензель маски прев’ю; розмір: ] і [" aria-label="Пензель маски"><span class="glyph">✎</span></button><button class="rail-tool" id="eraseTool" disabled title="Стерти маску прев’ю; розмір: ] і [" aria-label="Стерти маску"><span class="glyph">⌫</span></button><button class="rail-tool" id="showHide" disabled title="Показати або приховати маску прев’ю" aria-label="Показати або приховати маску"><span class="glyph">◉</span></button><button class="rail-tool" id="undoButton" disabled title="Скасувати останню дію маски" aria-label="Скасувати"><span class="glyph">↺</span></button><button class="rail-tool" id="redoButton" disabled title="Повернути дію маски" aria-label="Повернути"><span class="glyph">↻</span></button>
+          <button class="rail-tool active" id="moveTool" style="background-color:transparent;border-width:0;box-shadow:none" title="Переміщення (перетягніть фото, коли збільшено)" aria-label="Переміщення"><span class="glyph">✥</span></button><button class="rail-tool" id="brushTool" disabled title="Пензель маски прев’ю; розмір: ] і [" aria-label="Пензель маски"><span class="glyph">✎</span></button><button class="rail-tool" id="eraseTool" disabled title="Стерти маску прев’ю; розмір: ] і [" aria-label="Стерти маску"><span class="glyph">⌫</span></button><button class="rail-tool" id="showHide" disabled title="Показати або приховати маску прев’ю" aria-label="Показати або приховати маску"><span class="glyph">◉</span></button><button class="rail-tool" id="undoButton" disabled title="Скасувати останню дію маски" aria-label="Скасувати"><span class="glyph">↺</span></button><button class="rail-tool" id="redoButton" disabled title="Повернути дію маски" aria-label="Повернути"><span class="glyph">↻</span></button>
         </nav>
         <section class="canvas-area">
           <div class="canvas-tags"><span>Обране фото</span><span>Оглядове прев’ю</span></div>
@@ -54,7 +54,7 @@
           <h1>Налаштування ретуші</h1>
           <p class="intro">Попередній перегляд змінюється окремо від оригіналу</p>
           <section class="group" id="subjectGroup" style="display:none"><h2>Хто на фото</h2><label class="preset preset-panel"><select id="subjectSelect" title="Оберіть профіль цієї людини вручну">
-            <option value="unknown">Оберіть тип людини</option>
+            <option value="unknown">Тип людини — оберіть вручну</option>
             <option value="woman">Жінка</option>
             <option value="man">Чоловік</option>
             <option value="child">Дитина</option>
@@ -67,7 +67,7 @@
           <div class="layer-note">Ретуш створює окремі шари. Перевіряйте результат і межі у Photoshop.</div>
         </aside>
       </div>
-      <div class="bottom-bar"><span id="canvasMessage" class="canvas-message">Оберіть людину на фото</span><span id="resolutionInfo">Фото не змінено</span><span class="spacer"></span><button id="logDrawerButton" class="tool">Журнал</button><button id="cancelButton" class="tool">Скасувати</button><button id="applyButton" class="apply" disabled title="Ретуш призупинено до надійного виділення людини.">Ретуш тимчасово недоступна</button></div>
+      <div class="bottom-bar"><span id="canvasMessage" class="canvas-message">Оберіть людину на фото</span><span id="resolutionInfo">Фото не змінено</span><span class="spacer"></span><button id="logDrawerButton" class="tool">Журнал</button><button id="cancelButton" class="tool">Скасувати</button><button id="applyButton" class="apply" style="background-color:transparent;border-width:0;box-shadow:none" disabled title="Ретуш призупинено до надійного виділення людини.">Ретуш тимчасово недоступна</button></div>
       <div id="settingsDrawer" class="log-drawer">
         <div class="log-drawer-head"><span>Налаштування</span><span class="spacer"></span><button id="closeSettingsButton" class="tool">Закрити</button></div>
         <div class="settings-drawer-body">

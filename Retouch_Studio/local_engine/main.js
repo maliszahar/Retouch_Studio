@@ -23,9 +23,9 @@ let currentDocument = null;
 let previewImage = null;          // {width, height} джерела прев’ю
 /* НОМЕР ЗБІРКИ: виден у заголовку вікна і в чіпі рушія — щоб завжди було
    видно, яка збірка встановлена (легко перевірити перед відкатом на стару). */
-const BUILD_VERSION = "1.7.5";
-// У 1.7.5 видалено некоректну маску у рушії, потрібен новий server.py.
-const COMPATIBLE_ENGINE_BUILDS = ["1.7.5"];
+const BUILD_VERSION = "1.7.6";
+// Зміни 1.7.6 лише в панелі; рушій 1.7.5 залишається сумісним.
+const COMPATIBLE_ENGINE_BUILDS = ["1.7.5", "1.7.6"];
 let originalPreviewURI = null;    // dataURI/BlobURL оригіналу (ДО ретуші)
 let retouchedPreviewURI = null;   // dataURI композита з шарами ретуші (ПІСЛЯ)
 let previewIsRetouched = false;   // що зараз показано у вікні плагіна
@@ -1711,7 +1711,7 @@ function updateSubjectInfo() {
   sel.value = index < 0 ? "unknown" : faceProfile(index);
   info.style.display = "block";
   info.textContent = index < 0 ? "Спочатку знайдіть і виберіть людину на фото." :
-    `Людина ${index + 1}: ${faceProfile(index) === "unknown" ? "оберіть тип вручну" : faceProfileLabel(index) + " (вручну)"}. Автоматичне визначення тимчасово вимкнене.`;
+    `Людину ${index + 1} вибрано. ${faceProfile(index) === "unknown" ? "Тип (жінка, чоловік, дитина) поки треба обрати вручну." : "Тип: " + faceProfileLabel(index) + " (вручну)."}`;
 }
 $("subjectSelect").addEventListener("change", (e) => {
   const index = currentFaceIndex();

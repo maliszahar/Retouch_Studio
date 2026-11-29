@@ -135,12 +135,19 @@ output.show{opacity:1}
 
 .image-frame .face-chips{margin-left:0}
 
-/* 1.7.5: нейтральні стани без кольорової обводки (окремі ID для UXP). */
-#findFacesButton,#findFacesButton:hover,#findFacesButton:focus,#findFacesButton:active,
-#moveTool,#moveTool:hover,#moveTool:focus,#moveTool:active,
-#applyButton,#applyButton:hover,#applyButton:focus,#applyButton:active{
-  border:0 !important;outline:0 !important;box-shadow:none !important;background:#484b51;color:#fff}
-#findFacesButton:disabled,#applyButton:disabled{background:#30343c;color:#a6abb5}
-#findFacesButton{border:0 !important;outline:0 !important;box-shadow:none !important}
-#moveTool{border:0 !important;outline:0 !important;box-shadow:none !important}
-#applyButton{border:0 !important;outline:0 !important;box-shadow:none !important}
+/* 1.7.6: окремі селектори по ID: ні кольорової, ні сірої заливки.
+   У Photoshop UXP об'єднані/складні селектори можуть відкидатися. */
+#findFacesButton{background-color:transparent;background:transparent;border:0;outline:0;box-shadow:none;color:#eee}
+#findFacesButton:hover{background-color:transparent;background:transparent;border:0;outline:0;box-shadow:none;color:#fff}
+#findFacesButton:focus{background-color:transparent;background:transparent;border:0;outline:0;box-shadow:none}
+#findFacesButton:active{background-color:transparent;background:transparent;border:0;outline:0;box-shadow:none}
+#findFacesButton:disabled{background-color:transparent;background:transparent;border:0;color:#999}
+#moveTool{background-color:transparent;background:transparent;border:0;outline:0;box-shadow:none}
+#moveTool:hover{background-color:transparent;background:transparent;border:0;outline:0;box-shadow:none}
+#moveTool:focus{background-color:transparent;background:transparent;border:0;outline:0;box-shadow:none}
+#moveTool:active{background-color:transparent;background:transparent;border:0;outline:0;box-shadow:none}
+#applyButton{background-color:transparent;background:transparent;border:0;outline:0;box-shadow:none;color:#eee}
+#applyButton:hover{background-color:transparent;background:transparent;border:0;outline:0;box-shadow:none;color:#fff}
+#applyButton:focus{background-color:transparent;background:transparent;border:0;outline:0;box-shadow:none}
+#applyButton:active{background-color:transparent;background:transparent;border:0;outline:0;box-shadow:none}
+#applyButton:disabled{background-color:transparent;background:transparent;border:0;color:#999}
