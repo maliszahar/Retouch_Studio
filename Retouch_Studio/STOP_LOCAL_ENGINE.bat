@@ -1,4 +1,6 @@
 @echo off
+echo. > "%~dp0stop.flag"
+if exist "%~dp0local_engine" echo. > "%~dp0local_engine\stop.flag"
 setlocal
 title Retouch Studio - stop engine
 echo === Retouch Studio: stop the local engine ===

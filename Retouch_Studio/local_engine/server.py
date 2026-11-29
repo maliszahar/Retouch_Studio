@@ -257,6 +257,14 @@ def handle_settings(query, raw):
     тож ПЕРЕУСТАНОВКА плагіна його не чіпає (бекап/відновити)."""
     if query == "POST":
         data = json.loads(raw.decode("utf-8", "replace"))
+        if not isinstance(data, dict):
+            raise ValueError("налаштування мають бути JSON-об'єктом")
+        for k, val in (data.get("sliders") or {}).items():
+            if not isinstance(val, (int, float)) or not (0 <= val <= 100):
+                raise ValueError(f"повзунок {k}: значення має бути числом 0..100")
+        for k, val in (data.get("zones") or {}).items():
+            if not isinstance(val, bool):
+                raise ValueError(f"зона {k}: має бути true/false")
         with open(SETTINGS_PATH, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False, indent=1)
         log("Налаштування повзунків збережено →", SETTINGS_PATH)
@@ -819,7 +827,7 @@ def retouch_skin(pixels, width, height, faces_in, strength=35):
 # moles=0 ЗА ЗАМОВЧУВАННЯМ → родинки ЗАЛИШАЮТЬСЯ (користувач сам вмикає їх прибирання).
 
 ENGINE_VERSION = "1.0.0-beta"
-ENGINE_BUILD = "1.6.7"   # мітка збірки: панель звіряє її зі своєю (build-версія)
+ENGINE_BUILD = "1.6.8"   # мітка збірки: панель звіряє її зі своєю (build-версія)
 DEBUG_DUMP = os.environ.get("RS_DEBUG_DUMP", "") == "1"   # дамп фото на диск ТІЛЬКИ за явним дозволом
 PIPELINE_LOCK = threading.Lock()   # 1.6.7: ThreadingHTTPServer + спільні моделі → серіалізуємо важкі запити
 _MP_TASK_DET = None                # кеш mediapipe task-детектора (створюється один раз)
@@ -975,7 +983,10 @@ def _apply_redness(running, skin, redness):
     excess = a - medA
     t = np.clip(excess / 20.0, 0.0, 1.0) * (redness / 100.0) * 0.8
     t = t * (skin > 0)
-    out_a = a * (1.0 - t)
+    # 1.6.8 (огляд #2, п.2.4): a* у 8-біт LAB = 128 нейтраль; множення (1-t)
+    # зсувало a НИЖЧЕ 128 → шкіра зеленіла. Тепер знімаємо ЛИШЕ надлишок
+    # над медіаною: out_a = a - excess*t ≥ medA — зелений відтінок неможливий.
+    out_a = a - excess * t
     out = cv2.cvtColor(_to_uint8(np.stack([L, out_a, b], 2)), cv2.COLOR_LAB2RGB).astype(np.float32)
     out = np.where(skin[..., None] > 0, out, running)
     alpha = (t > 0.03) & (skin > 0)
@@ -1070,9 +1081,11 @@ def _apply_eyeglow(running, skin, amount, box):
     for key in ("eyeL", "eyeR"):
         cx, cy, rx, ry = zones[key]
         ell = _ellipse_mask(skin.shape, cx, cy, rx, ry) > 0.35
-        zone = ell & (skin > 0)
+        zone = ell   # 1.6.8 (п.2.4): БЕЗ вимоги шкіри — білки/райдужка не шкіра,
+                     # інакше судини ніколи не потрапляли в шар
         if not zone.any():
             continue
+        a0 = a.copy()
         # 1) підсвітка райдужки: середні тони (не білок, не зіниця)
         iris = zone & (L > 45) & (L < 190)
         lift = k * 14.0 * (1.0 - np.abs(L - 120) / 120.0)
@@ -1084,8 +1097,9 @@ def _apply_eyeglow(running, skin, amount, box):
             vessel = whites & (a > medA_w + 5.0)
             av = np.clip(a - k * (a - medA_w - 5.0) * (vessel > 0), medA_w - 2, 255)
             a = np.where(vessel, av, a)
-        delta = np.abs(gl - L)
-        alpha = np.maximum(alpha, ((delta > 1.2) & zone).astype(np.uint8))
+        # 3) альфа = і яскравісна зміна (райдужка), і зміна a (судини)
+        changed = ((np.abs(gl - L) > 1.2) | (np.abs(a - a0) > 1.0)) & zone
+        alpha = np.maximum(alpha, changed.astype(np.uint8))
         L = gl
     if not alpha.any():
         return running, alpha
@@ -1245,7 +1259,9 @@ def _beard_score(running, box):
     if refL < 20:
         return 0.0   # обличчя майже чорне — оцінка неможлива
     lx0, lx1 = max(0, int((bx + 0.10 * bw) * w)), min(w, int((bx + 0.90 * bw) * w))
-    ly0, ly1 = max(0, int((by + 0.60 * bh) * h)), min(h, int((by + 1.02 * bh) * h))
+    # 1.6.8 (п.2.6): 0.62..0.92 bh — не зачіпаємо тінь ПІД підборіддям (була
+    # хибна «борода» у жінок у темному ключі) і губи.
+    ly0, ly1 = max(0, int((by + 0.62 * bh) * h)), min(h, int((by + 0.92 * bh) * h))
     if lx1 - lx0 < 8 or ly1 - ly0 < 8:
         return 0.0
     low = L[ly0:ly1, lx0:lx1]
@@ -1398,6 +1414,8 @@ def preview_mask_reply(data):
     if bgr is None:
         return {"ok": False, "error": "jpeg не розпізнано"}
     arr = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)   # imdecode дає BGR — конвеєр працює в RGB
+    if max(arr.shape[0], arr.shape[1]) > 12000 or arr.shape[0] * arr.shape[1] > 80000000:
+        return {"ok": False, "error": "зображення завелике (jpeg-бомба відхилено)"}   # 1.6.8 (п.1.2)
     h, w = arr.shape[:2]
     ycrcb = cv2.cvtColor(arr, cv2.COLOR_RGB2YCrCb).astype(np.float32)
     Y, Cr, Cb = ycrcb[:, :, 0], ycrcb[:, :, 1], ycrcb[:, :, 2]
@@ -1471,6 +1489,8 @@ def auto_preset_reply(data):
             arr = np.frombuffer(buf, dtype=np.uint8)
             img = cv2.imdecode(arr, cv2.IMREAD_GRAYSCALE)
             if img is not None:
+                if max(img.shape[0], img.shape[1]) > 12000:   # 1.6.8 (п.1.2): jpeg-бомба
+                    raise ValueError("зображення завелике")
                 h0, w0 = img.shape[:2]
                 small = cv2.resize(img, (160, max(1, int(160 * h0 / max(1, w0)))))
                 dark = float(small.mean()) < 78.0
@@ -1499,6 +1519,21 @@ class Handler(BaseHTTPRequestHandler):
     # падає з «Network request failed» (з'єднання вже закрито сервером).
     protocol_version = "HTTP/1.1"
 
+    timeout = 30   # 1.6.8 (п.1.2): обірваний запит не тримає сокет (і обчислення) вічно
+
+    def _security_check(self):
+        # 1.6.8 (п.1.2): Host-allowlist (захист від DNS rebinding) + відсіч
+        # браузерних запитів (CSRF через no-cors: CORS-фільтр не блокує SEND).
+        # UXP-панель не шле Origin/Sec-Fetch-* — її це не зачіпає.
+        host = (self.headers.get("Host") or "").strip().lower()
+        if host not in ("localhost:8765", "127.0.0.1:8765", ""):
+            self._json(403, {"ok": False, "error": "дозволені тільки localhost-запити"})
+            return False
+        if "Origin" in self.headers or "Sec-Fetch-Site" in self.headers:
+            self._json(403, {"ok": False, "error": "браузерні запити не приймаються (тільки панель Photoshop)"})
+            return False
+        return True
+
     def _cors(self):
         # 1.6.7: Access-Control-Allow-Origin: * ВИДАЛЕНО.
         # Раніше БУДЬ-ЯКИЙ сайт у браузері міг зробити fetch на 127.0.0.1:8765
@@ -1523,6 +1558,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = self.path.split("?")[0]
+        if not self._security_check():
+            return
         if path == "/health":
             self._json(200, {
                 "ok": True,
@@ -1560,6 +1597,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = self.path.split("?")[0]
+        if not self._security_check():
+            return
         try:
             if int(self.headers.get("Content-Length") or 0) > self.MAX_BODY:
                 self._json(413, {"ok": False, "error": "запит надто великий (ліміт 64 МБ)"})
@@ -1567,12 +1606,14 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             pass
         if path == "/retouch-skin":
-            with PIPELINE_LOCK:
-                self._handle_retouch()
+            self._handle_retouch()   # 1.6.8: лок ВНУТРІ після читання тіла (подвійний лок = дедлок)
             return
         if path == "/settings":
             try:
                 length = int(self.headers.get("Content-Length") or 0)
+                if length > 16384:
+                    self._json(413, {"ok": False, "error": "налаштування надто великі (ліміт 16 КБ)"})
+                    return
                 raw = self.rfile.read(length) if length else b""
                 self._json(200, handle_settings("POST", raw))
             except Exception as error:
@@ -1610,6 +1651,9 @@ class Handler(BaseHTTPRequestHandler):
             payload = json.loads(raw.decode("utf-8", "replace"))
             width = int(payload["width"])
             height = int(payload["height"])
+            if not (1 <= width <= 12000 and 1 <= height <= 12000):
+                self._json(400, {"ok": False, "error": f"нереальний розмір {width}×{height} (детектор, ліміт 12000)"})
+                return
             pixels = base64.b64decode(payload["pixels"], validate=False)
             log(f"Розшифровано: {width}×{height}, {len(pixels)} байт пікселів (очікувалось {width*height*3})")
             with PIPELINE_LOCK:
@@ -1641,6 +1685,9 @@ class Handler(BaseHTTPRequestHandler):
             payload = json.loads(raw.decode("utf-8", "replace"))
             width = int(payload["width"])
             height = int(payload["height"])
+            if not (1 <= width <= 12000 and 1 <= height <= 12000):
+                self._json(400, {"ok": False, "error": f"нереальний розмір {width}×{height} (ліміт 12000×12000)"})
+                return
             pixels = base64.b64decode(payload["pixels"], validate=False)
             faces_in = payload.get("faces") or []
             params = payload.get("params") or {}
@@ -1651,7 +1698,10 @@ class Handler(BaseHTTPRequestHandler):
                 f"хто: {subject}, "
                 f"параметри: " + ", ".join(f"{k}={params.get(k, EFFECT_DEFAULTS[k])}" for k in EFFECT_DEFAULTS))
             t0 = time.time()
-            layers, spots, new_skin_ref, subject_info = retouch_pipeline(pixels, width, height, faces_in, params, skin_ref, person_token, subject)
+            # 1.6.8 (п.1.2): лок ТІЛЬКИ навколо обчислення — тіло вже прочитане,
+            # тож обірваний запит більше не тримає конвеєр назавжди.
+            with PIPELINE_LOCK:
+                layers, spots, new_skin_ref, subject_info = retouch_pipeline(pixels, width, height, faces_in, params, skin_ref, person_token, subject)
             elapsed = int((time.time() - t0) * 1000)
             log(f"РЕТУШ: {len(layers)} шарів, {spots} дефектів, {elapsed} мс")
             if int(payload.get("contract") or 1) >= 2:
@@ -1709,7 +1759,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    log(f"Запуск локального рушія Retouch Studio 1.0.0-beta (збірка 1.6.7) · python {sys.version.split()[0]}")
+    log(f"Запуск локального рушія Retouch Studio 1.0.0-beta (збірка 1.6.8) · python {sys.version.split()[0]}")
     info = model_info()
     if "size" in info:
         log(f"Модель (тільки читання): {info['path']} · {info['size']} байт · sha1 {info['sha1_8']} · "

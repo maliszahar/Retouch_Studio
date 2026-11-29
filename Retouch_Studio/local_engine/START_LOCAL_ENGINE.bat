@@ -1,7 +1,8 @@
 @echo off
 setlocal
 set PYTHONUNBUFFERED=1
-cd /d "%~dp0local_engine"
+if exist "%~dp0server.py" (cd /d "%~dp0") else (cd /d "%~dp0local_engine")
+if not exist "server.py" (echo server.py not found & pause & exit /b 1)
 echo === Retouch Studio local engine ===
 echo THIS WINDOW IS THE ENGINE. Minimize it, do NOT close it while retouching.
 echo Step 1/3: checking if the engine is already running...
@@ -40,6 +41,7 @@ echo To stop the engine for real: close this window or press Ctrl+C here.
 echo.
 
 :serve
+if exist "stop.flag" (del "stop.flag" & echo === STOP requested - engine halted. Close this window. === & timeout /t 2 /nobreak >nul & goto :eof)
 %PYEXE% server.py
 set RC=%errorlevel%
 echo %date% %time% engine exited, code %RC% >> engine_log.txt
