@@ -837,7 +837,7 @@ def retouch_skin(pixels, width, height, faces_in, strength=35):
 # moles=0 ЗА ЗАМОВЧУВАННЯМ → родинки ЗАЛИШАЮТЬСЯ (користувач сам вмикає їх прибирання).
 
 ENGINE_VERSION = "1.0.0-beta"
-ENGINE_BUILD = "1.6.9"   # мітка збірки: панель звіряє її зі своєю (build-версія)
+ENGINE_BUILD = "1.7.0"   # мітка збірки: панель звіряє її зі своєю (build-версія)
 DEBUG_DUMP = os.environ.get("RS_DEBUG_DUMP", "") == "1"   # дамп фото на диск ТІЛЬКИ за явним дозволом
 PIPELINE_LOCK = threading.Lock()   # 1.6.7: ThreadingHTTPServer + спільні моделі → серіалізуємо важкі запити
 _MP_TASK_DET = None                # кеш mediapipe task-детектора (створюється один раз)
@@ -1453,7 +1453,8 @@ def preview_mask_reply(data):
     skin = cv2.morphologyEx(skin, cv2.MORPH_CLOSE, k)
     skin = cv2.morphologyEx(skin, cv2.MORPH_OPEN, k)
     zone = skin.astype(np.float32)
-    for f in (data.get("faces") or []):
+    faces_in = data.get("faces") or []
+    for f in faces_in:
         try:
             x, y, ww, hh = float(f.get("x", 0)), float(f.get("y", 0)), float(f.get("w", 0)), float(f.get("h", 0))
             x0, x1 = max(0, int((x - 0.25 * ww) * w)), min(w, int((x + ww + 0.25 * ww) * w))
@@ -1461,6 +1462,22 @@ def preview_mask_reply(data):
             zone[y0:y1, x0:x1] = np.maximum(zone[y0:y1, x0:x1], 1.0)
         except Exception:
             pass
+    # 1.7.0: маска ПОВИННА показувати саме вибір. Раніше «шкіра за кольором»
+    # шукалась по ВСЬОМУ фото → вибрана одна людина, а зеленіло всіх. Тепер
+    # коли панель надіслала список облич, дозволена зона = розширені рамки
+    # ЛИШЕ ЦИХ людей (обличчя ± запас: шия/плечі/руки поруч).
+    if faces_in:
+        allowed = np.zeros((h, w), np.float32)
+        for f in faces_in:
+            try:
+                x, y, ww, hh = float(f.get("x", 0)), float(f.get("y", 0)), float(f.get("w", 0)), float(f.get("h", 0))
+                x0 = max(0, int((x - 0.35 * ww) * w)); x1 = min(w, int((x + ww + 0.35 * ww) * w))
+                y0 = max(0, int((y - 0.25 * hh) * h)); y1 = min(h, int((y + hh + 1.00 * hh) * h))
+                allowed[y0:y1, x0:x1] = 1.0
+            except Exception:
+                pass
+        allowed = cv2.GaussianBlur(allowed, (61, 61), 0)
+        zone = zone * (allowed > 0.2)
     zone = cv2.GaussianBlur(zone, (31, 31), 0)
     green = np.clip(zone, 0, 1) > 0.35
     out = np.zeros((h, w, 4), dtype=np.uint8)
@@ -1769,7 +1786,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    log(f"Запуск локального рушія Retouch Studio 1.0.0-beta (збірка 1.6.9) · python {sys.version.split()[0]}")
+    log(f"Запуск локального рушія Retouch Studio 1.0.0-beta (збірка 1.7.0) · python {sys.version.split()[0]}")
     info = model_info()
     if "size" in info:
         log(f"Модель (тільки читання): {info['path']} · {info['size']} байт · sha1 {info['sha1_8']} · "

@@ -23,7 +23,7 @@ let currentDocument = null;
 let previewImage = null;          // {width, height} джерела прев’ю
 /* НОМЕР ЗБІРКИ: виден у заголовку вікна і в чіпі рушія — щоб завжди було
    видно, яка збірка встановлена (легко перевірити перед відкатом на стару). */
-const BUILD_VERSION = "1.6.9";
+const BUILD_VERSION = "1.7.0";
 let originalPreviewURI = null;    // dataURI/BlobURL оригіналу (ДО ретуші)
 let retouchedPreviewURI = null;   // dataURI композита з шарами ретуші (ПІСЛЯ)
 let previewIsRetouched = false;   // що зараз показано у вікні плагіна
@@ -2062,7 +2062,19 @@ function updateSubjectInfo() {
     const nb = parseInt(String(b).replace(/\D/g, "")) || 0;
     return na - nb;
   });
-  if (!keys.length) { info.style.display = "none"; return; }
+  if (!keys.length) {
+    /* 1.7.0: чесна діагностика. Обличчя знайдені, а «хто є хто» не прийшов
+       → на машині СТАРИЙ server.py (суб'єкти у /detect з'явились у 1.6.6). */
+    if ((detectedFaces || []).length > 0) {
+      info.textContent = "Рушій не повернув «хто є хто» — server.py старий: онови з ZIP → рестарт START bat (має бути збірка 1.7.0)";
+      info.style.color = "#e8c85c";
+      info.style.display = "block";
+    } else {
+      info.style.display = "none";
+    }
+    return;
+  }
+  info.style.color = "";
   const sel = $("subjectSelect");
   const manual = sel && sel.value && sel.value !== "auto";
   const parts = keys.map(k => `${k.replace(/обличчя/i, "Людина")}: ${SUBJECT_UK[subjectByFace[k]] || subjectByFace[k]}`);
@@ -2350,8 +2362,12 @@ setPanelState();
         document.querySelectorAll(".setting-slider, button, select, input[type=checkbox]").forEach((el) => {
           if (el.__rsHint) return;
           el.__rsHint = true;
+          /* 1.7.0: і mouse-І pointer-події — частина версій UXP надійно
+             дає тільки pointer*; хто з них живий, той і працює. */
           el.addEventListener("mouseenter", () => { try { show(el); } catch (_) {} });
           el.addEventListener("mouseleave", () => { try { restore(); } catch (_) {} });
+          el.addEventListener("pointerenter", () => { try { show(el); } catch (_) {} });
+          el.addEventListener("pointerleave", () => { try { restore(); } catch (_) {} });
         });
       } catch (_) {}
     }, 300);
