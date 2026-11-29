@@ -23,9 +23,9 @@ let currentDocument = null;
 let previewImage = null;          // {width, height} джерела прев’ю
 /* НОМЕР ЗБІРКИ: виден у заголовку вікна і в чіпі рушія — щоб завжди було
    видно, яка збірка встановлена (легко перевірити перед відкатом на стару). */
-const BUILD_VERSION = "1.7.4";
-// Ця збірка змінює лише панель: рушій 1.7.3 лишився незмінним.
-const COMPATIBLE_ENGINE_BUILDS = ["1.7.3", "1.7.4"];
+const BUILD_VERSION = "1.7.5";
+// У 1.7.5 видалено некоректну маску у рушії, потрібен новий server.py.
+const COMPATIBLE_ENGINE_BUILDS = ["1.7.5"];
 let originalPreviewURI = null;    // dataURI/BlobURL оригіналу (ДО ретуші)
 let retouchedPreviewURI = null;   // dataURI композита з шарами ретуші (ПІСЛЯ)
 let previewIsRetouched = false;   // що зараз показано у вікні плагіна
@@ -345,9 +345,9 @@ function updateEngineUi() {
        перевірку/відновлення (ніколи не буває глухого «Чекаю на сервер…»). */
     if (retouchBusy) return; // опитування рушія не повинно вмикати кнопку під час ретуші
     apply.disabled = !currentDocument;
-    apply.textContent = localEngineReady ? "Ретушувати вибрану людину" : "Перевірити рушій";
+    apply.textContent = localEngineReady ? "Ретуш тимчасово недоступна" : "Перевірити рушій";
     apply.title = localEngineReady
-      ? "Крок 3: ретуш шкіри на НОВИХ шарах — оригінал не змінюється."
+      ? "Ретуш призупинено до надійного виділення людини."
       : "Рушій не відповідає. НАЖМИ — перевірю ще раз і підкажу, як перезапустити без перезавантаження Photoshop.";
   }
   const testBtn = $("testDocButton");
@@ -661,7 +661,6 @@ function frameSize() {
    flex-центрування img не можна — саме через це рамки були великі й зміщені). */
 function layoutPhoto() {
   const img = $("photoImage");
-  const overlay = $("faceOverlay");
   const mask = $("maskLayer");
   if (!img || !previewImage) return null;
   const { w: fw, h: fh } = frameSize();
@@ -678,8 +677,7 @@ function layoutPhoto() {
   panX = L - (fw - dispW) / 2;
   panY = T - (fh - dispH) / 2;
   const sp = (v) => `${Math.round(v)}px`;
-  const mp = $("maskPreviewOverlay");   // 1.6.8 (п.2.8): маска ⌖ рухається разом із зумом
-  [img, overlay, mask, $("faceChips")].concat(mp ? [mp] : []).filter(Boolean).forEach(el => {
+  [img, mask, $("faceChips")].filter(Boolean).forEach(el => {
     el.style.left = sp(L); el.style.top = sp(T);
     el.style.width = sp(dispW); el.style.height = sp(dispH);
   });
@@ -855,7 +853,6 @@ async function drawDocumentPreview(doc) {
   retry.style.display = "none";
   loading.style.display = "block";
   photo.style.display = "none";
-  $("faceOverlay").style.display = "none";
   $("maskLayer").style.display = "none";
   resetDiag();
   let image = null;
@@ -863,7 +860,7 @@ async function drawDocumentPreview(doc) {
   try {
     diag(`ЗБІРКА ПАНЕЛІ: ${BUILD_VERSION}`);
     diag(`Photoshop ${app.version || "версія невідома"} · документ «${doc.name || "без назви"}»`);
-    diag(`${BUILD_VERSION}: кожен ефект ретуші — окремий шар зі своїм повзунком; бінарний обмін RS02; тайли 1024²; рамка обличчя зникає за 5 с; квадрати вибору поверх фото.`);
+    diag(`${BUILD_VERSION}: цифри вибору без рамок; стару прямокутну маску прибрано, ретуш тимчасово недоступна.`);
     loadingText.textContent = "Читаю прев’ю з Photoshop…";
     /* getPixels/encodeImageData вимагають модальну область (UXP) */
     let jpegBase64 = null;
@@ -960,9 +957,6 @@ function hardClearChildren(el) {
   try { left = el.children.length; } catch (_) { left = -1; }
   if (left > 0) diag(`УВАГА: не вдалось повністю очистити контейнер (${left} дітей лишилось)`);
 }
-function clearOverlay(overlay) {
-  hardClearChildren(overlay);
-}
 /* Чистка списку облич: відсіяти шум і фальш-детекції (яскраві плями на кшталт
    лампи/софтбокса), склеїти дублікати (перетин >55%), відсортувати ЗЛІВА НАПРАВО.
    Чіпи збоку = рамки на фото = РЕАЛЬНІ люди. */
@@ -979,7 +973,7 @@ function cleanFaceList(faces) {
       const iy = Math.max(0, Math.min(y + h, g.y + g.h) - Math.max(y, g.y));
       if (ix * iy > 0.50 * Math.min(w * h, g.w * g.h)) { dup = true; break; }
     }
-    if (!dup) kept.push({ x, y, w, h, subject: f.subject || null });
+    if (!dup) kept.push({ x, y, w, h }); // координати лише для розташування цифр
   }
   diag(`ОБЛИЧЧЯ: сиро ${(faces || []).length} → чисто ${kept.length} (фальш/дублікати відсіяно)`);
   return kept.sort((a, b) => (a.x - b.x) || ((a.y || 0) - (b.y || 0)));
@@ -989,16 +983,8 @@ function selectedFaceKey(docId, index) {
   const f = detectedFaces[index];
   return f ? `${docId}:${Math.round(f.x * 1000)}:${Math.round(f.y * 1000)}` : null;
 }
-function faceProfile(index) {
-  // Початкова підказка видима в списку і реально передається рушію;
-  // ручне виправлення зберігається окремо для кожної людини.
-  return subjectOverrides[index] || (detectedFaces[index] && detectedFaces[index].subject) || "auto";
-}
-function faceProfileLabel(index) {
-  const face = detectedFaces[index];
-  const profile = faceProfile(index);
-  return SUBJECT_UK[profile === "auto" && face ? face.subject : profile] || "не визначено";
-}
+function faceProfile(index) { return subjectOverrides[index] || "unknown"; }
+function faceProfileLabel(index) { return SUBJECT_UK[faceProfile(index)] || "виберіть вручну"; }
 // Пріоритет: над головою, потім ліворуч/праворуч. Усі координати — в
 // екранних пікселях: розмір кнопки не змінюється разом із зумом фото.
 function faceChipPositions(faces, photo, viewport, size) {
@@ -1056,8 +1042,6 @@ function toggleFaceSelect(index) {
   if (retouchBusy || !detectedFaces[index]) return;
   selectedFaces = new Set([index]); // завжди одна людина, повторний клік не вибирає всіх
   diag(`ВИБІР: людина ${index + 1}`);
-  if (maskRequested) showRetouchMask(); // маска лишається увімкненою і переходить до нового вибору
-  flashFaceOutline(index, 2000);
   renderFaceChips();
   updateSubjectInfo();
   updateStepsPill();
@@ -1069,12 +1053,8 @@ function updateStepsPill() {
   const index = currentFaceIndex();
   pill.textContent = index < 0 ? "Знайдіть та виберіть людину" : `Вибрано людину ${index + 1} · ретуш по одній`;
 }
-// Після пошуку показуємо лише цифри. Рамка з'являється тільки від кліку.
-function drawFaceOverlay(faces) {
-  const overlay = $("faceOverlay");
-  if (faceFlashTimer) { clearTimeout(faceFlashTimer); faceFlashTimer = null; }
-  clearOverlay(overlay);
-  overlay.style.display = "none";
+// На фото показуємо тільки цифри, без намальованих рамок.
+function showFaceMarkers() {
   layoutPhoto();
   renderFaceChips();
   updateStepsPill();
@@ -1157,17 +1137,15 @@ async function findFaces() {
     diag(`Пошук: успіх через ${usedUrl} · детектор: ${data.detector || "?"} · облич: ${(data.faces || []).length}`);
     detectedFaces = cleanFaceList(data.faces || []);   // фільтр шуму/фальш + ЗЛІВА НАПРАВО
     detectedDocId = doc.id;
-    subjectByFace = {};   // нові обличчя → нові профілі
     subjectOverrides = {};
     /* 1.6.8 (п.2.6): профіль попереднього фото НЕ тягнеться на нове —
        «чоловік» з попереднього портрета не має розмивати жінку на наступному. */
     const subjSel0 = $("subjectSelect");
-    if (subjSel0 && subjSel0.value !== "auto") {
-      subjSel0.value = "auto";
-      diag("ПРОФІЛЬ: скидання на Авто (новий пошук облич) — визначимо заново по кожній людині");
+    if (subjSel0 && subjSel0.value !== "unknown") {
+      subjSel0.value = "unknown";
+      diag("ПРОФІЛЬ: новий пошук — типи потрібно задати вручну");
     }
-    /* «ХТО НА ФОТО» одразу після пошку (рушій дає subject у /detect): */
-    (detectedFaces || []).forEach((f, i) => { if (f.subject) subjectByFace[`Обличчя ${i + 1}`] = f.subject; });
+    /* Тип людини користувач задає самостійно після вибору цифри. */
     updateSubjectInfo();
     lastSkinRef = null;
     personToken = data.person_token || null;
@@ -1177,12 +1155,11 @@ async function findFaces() {
     if (data.engine_version && String(data.engine_version) !== "1.0.0-beta") {
       diag(`УВАГА: рушій v${data.engine_version}, а плагін розрахований на 1.0.0-beta — оновіть server.py (HOW_TO_UPDATE.txt у папці рушія).`);
     }
-    hideRetouchMask(); // після нового пошуку старий вибір і його маска недійсні
     selectedFaces = new Set(); // людина вибирається тільки вручну натисканням цифри
     updateSubjectInfo();
     setTimeout(() => autoPickPreset("пошук облич"), 400);
     compareHidden = false;
-    drawFaceOverlay(detectedFaces);
+    showFaceMarkers();
     $("canvasMessage").textContent = detectedFaces.length
       ? `Знайдено людей: ${detectedFaces.length} · виберіть одну`
       : "Облич не знайдено на оглядовому прев’ю · фото не змінено";
@@ -1347,9 +1324,7 @@ async function createTestDocument() {
     detectedFaces = []; detectedDocId = null; selectedFaces = new Set();
     personToken = null; personModel = null; lastSkinRef = null;
     lastRetouchLayers = []; compareHidden = false;
-    const overlay = $("faceOverlay");
-    if (overlay) { clearOverlay(overlay); overlay.style.display = "none"; }
-    renderFaceChips();
+      renderFaceChips();
     updateStepsPill();
     runPreviewWithLog(newDoc);
   } catch (error) {
@@ -1504,366 +1479,11 @@ function gatherPaintedZones() {
   return rects.slice(0, 8);
 }
 
-/* ---------- Ретуш шкіри: ділянками по вибраних обличчях + намальованих зонах ---------- */
+/* Тимчасова зупинка: колишній вибір прямокутної ділянки не відділяв
+   інших людей. Поки немає перевіреної маски людини, пікселі не записуємо. */
 async function retouchSkinTest() {
-  const doc = getDocument();
-  if (!doc) { toast("Немає активного документа."); return; }
-  if (!localEngineReady) { openLogDrawer(); probeEngine(true); toast("Рушій не підключено — журнал відкрито."); return; }
-  if (retouchBusy) return;
-  const faceIndex = currentFaceIndex();
-  if (detectedDocId !== doc.id || faceIndex < 0) { toast("Спершу знайдіть і виберіть одну людину."); return; }
-  // Кольорова маска не відокремлює руки іншої людини, навіть якщо її
-  // обличчя поза кропом. Тимчасово не запускаємо ретуш групового фото.
-  if (detectedFaces.length > 1) {
-    diag("РЕТУШ ЗУПИНЕНО: на фото кілька людей; поточна маска не відокремлює їхні руки/тіла.");
-    toast("Ретуш сімейного фото тимчасово зупинено: маска ще не відділяє людей одна від одної.");
-    return;
-  }
-  const selectedFace = detectedFaces[faceIndex];
-  const faceKey = selectedFaceKey(doc.id, faceIndex);
-  if (compareHidden) { toast("Спершу поверніть результат кнопкою «До/Після»."); return; }
-  if (processedFaceKeys.has(faceKey)) { toast("Цю людину вже оброблено в цій сесії. Щоб уникнути подвійної ретуші, перевірте шари в Photoshop; повторний запуск поки заблоковано."); return; }
-  // Якщо інше знайдене обличчя потрапляє в кроп, краще зупинитись, ніж ретушувати його випадково.
-  const padBottom = $("neckOn").checked ? 0.30 : 0.06;
-  const crop = { x0: selectedFace.x - .30 * selectedFace.w, x1: selectedFace.x + 1.30 * selectedFace.w,
-    y0: selectedFace.y - .20 * selectedFace.h, y1: selectedFace.y + (1 + padBottom) * selectedFace.h };
-  const overlaps = detectedFaces.some((f, i) => i !== faceIndex && f.x < crop.x1 && f.x + f.w > crop.x0 && f.y < crop.y1 && f.y + f.h > crop.y0);
-  if (overlaps) { toast("Обличчя розташовані надто близько: автоматичну ретуш зупинено, щоб не зачепити іншу людину."); diag("РЕТУШ: кроп перетинає інше обличчя — зупинено."); return; }
-  retouchBusy = true;
-  updateSubjectInfo();
-  const button = $("applyButton");
-  button.disabled = true;
-  const label = button.textContent;
-  button.textContent = "Ретуш…";
-  /* ТАЙМЕР СЕКУНД: поки іде ретуш — кнопка показує, скільки триває. */
-  const retouchT0 = Date.now();
-  const retouchTimer = setInterval(() => {
-    if (!button.disabled) { clearInterval(retouchTimer); return; }
-    button.textContent = `Ретуш… ${Math.round((Date.now() - retouchT0) / 1000)} с`;
-  }, 500);
-  /* 1.6.7: рушій працює з 8-біт RGB. У 16-біт/CMYK/Grayscale кольори лягли б
-     зіпсованими — чесно кажемо ЩО зробити, замість тихого браку. */
-  try {
-    const mode = String(doc.mode || "");
-    const depth = Number(doc.componentDepth || doc.depth || 8) || 8;
-    const bad = (mode && !mode.toLowerCase().includes("rgb")) || depth > 8;
-    if (bad) {
-      clearInterval(retouchTimer);
-      button.disabled = false;
-      button.textContent = label;
-      retouchBusy = false; updateSubjectInfo();
-      const why = (mode && !mode.toLowerCase().includes("rgb"))
-        ? `режим ${mode}` : `${depth}-біт`;
-      toast(`Документ: ${why}. Конвертуй: Image → Mode → RGB Color / 8 Bits/Channel`);
-      diag(`РЕТУШ СКАСОВАНО: документ ${why} — рушію потрібен 8-біт RGB.`);
-      openLogDrawer();
-      return;
-    }
-    diag(`РЕТУШ: режим документа ${mode || "RGB (за замовчуванням)"} · глибина ${depth}-біт — ОК`);
-  } catch (_) { /* режим прочитати не вдалось — не блокуємо ретуш */ }
-  diag("РЕТУШ: старт (багатошаровий конвеєр v1.0.0-beta, build " + BUILD_VERSION + ")");
-  let image = null, created = null;
-  /* 1.6.8 (п.2.1): карта шарів ПРИВ'ЯЗАНА до документа. Чужий документ → карта
-     недійсна (інакше живий повзунок змінив би, а чистка ВИДАЛИЛА б РІДНИЙ шар
-     іншого фото з тим самим id). */
-  if (effectLayersDocId !== doc.id) {
-    effectLayerIdMap = {};
-    effectLayerAmount = {};
-    lastRetouchLayers = [];
-    processedFaceKeys = new Set();
-  }
-  effectLayersDocId = doc.id;
-  // Попередні результати інших людей залишаються у Photoshop, а живі
-  // повзунки керують лише останнім створеним набором шарів.
-  effectLayerIdMap = {};
-  effectLayerAmount = {};
-  effectLayersFaceKey = faceKey;
-  const effectLayers = effectLayerIdMap;
-  const freshLayerIds = [];   // тільки шари ЦІЄЇ спроби — їх і чистимо при помилці
-  let createdAny = false;
-  const writtenIds = new Set(); // тільки шари, куди справді записані пікселі
-  try {
-    /* УСІ звернення до Photoshop (getPixels/putPixels/batchPlay) — в ОДНІЙ
-       модальній області: вимога UXP, бо UI більше не в модальному діалозі. */
-    await ensureModal(async () => {
-    if (detectedDocId !== doc.id || !(detectedFaces || []).length) {
-      diag("РЕТУШ: для цього документа облич ще немає — спершу «1 · Обличчя»…");
-      await findFaces();
-      if (!(detectedFaces || []).length) throw new Error("Облич не знайдено — ретушувати ніде.");
-    }
-    const skinAllOn = false; // до надійного виділення людини працюємо лише з обличчям/шиєю
-    const faceOn = $("faceOn") ? $("faceOn").checked : true;
-    const neckOn = $("neckOn") ? $("neckOn").checked : true;
-    const paintedOn = false; // намальовані ділянки поки не гарантують належність людині
-    const faceBoxes = faceOn
-      ? (selectedFaces.size ? (detectedFaces || []).filter((_, i) => selectedFaces.has(i)) : (detectedFaces || []).slice())
-      : [];
-    diag(`РЕТУШ: уся шкіра:${skinAllOn ? "так" : "ні"} · облич у роботі: ${faceBoxes.length}${selectedFaces.size ? " (вибрані кліком)" : " (усі)"}`);
-    /* У режимі «Уся шкіра» пензель не потрібен: обробляється весь документ.
-       Пензель (Руки/Ноги) — для точкового коригування, коли «Уся шкіра» вимкнена. */
-    const paintedZones = paintedOn && !skinAllOn ? gatherPaintedZones() : [];
-    if (paintedZones.length) diag(`РЕТУШ: намальованих зон (пензель): ${paintedZones.length}`);
-    if (!skinAllOn && !faceBoxes.length && !paintedZones.length) {
-      throw new Error("Немає чого ретушувати: увімкніть «Уся шкіра», або знайдіть обличчя («1 · Обличчя»), або намалюйте зону пензлем.");
-    }
-    const params = readRetouchParams();
-    diag(`РЕТУШ: параметри ${JSON.stringify(params)}`);
-    const result = await withTimeout(imaging.getPixels({
-      documentID: doc.id, colorSpace: "RGB", componentSize: 8, applyAlpha: true
-    }), 60000, "Photoshop не відповів на запит зображення за 60 с.");
-    image = result.imageData;
-    const W = image.width, H = image.height;
-    diag(`РЕТУШ: зчитано повний документ ${W}×${H}`);
-    if (W * H > 100000000) throw new Error(`Документ надто великий (${W}×${H}) — створіть тестову копію.`);
-    const pixels = await withTimeout(image.getData({ chunky: true }), 60000, "Photoshop не передав дані за 60 с.");
-    diag(`РЕТУШ: getData OK ${pixels.length} байт`);
-    const crops = [];
-    const bottomPad = neckOn ? 0.30 : 0.06;
-    const TILE = 1024, TILE_MAX = TILE * TILE;   // 1024² = ~1 Мп на запит; без перекриття,
-                                                 // щоб ефект не подвоювався у смугах перекриття
-    const tileStarts = (lo, hi, step) => {
-      const s = new Set();
-      let v = lo;
-      while (v < hi) {
-        if (v + TILE >= hi) { s.add(Math.max(lo, hi - TILE)); break; }
-        s.add(v); v += step;
-      }
-      if (!s.size) s.add(lo);
-      return Array.from(s).sort((a, b) => a - b);
-    };
-    const pushRect = (rx0, ry0, rw, rh, faceRect, label) => {
-      const bytes = new Uint8Array(rw * rh * 3);
-      for (let row = 0; row < rh; row++) {
-        const src = ((ry0 + row) * W + rx0) * 3;
-        bytes.set(pixels.subarray(src, src + rw * 3), row * rw * 3);
-      }
-      crops.push({
-        left: rx0, top: ry0, width: rw, height: rh,
-        b64: bytesToBase64(bytes),
-        face: faceRect, kind: faceRect ? "face" : "zone",
-        label
-      });
-    };
-    /* Прямокутник обличчя всередині тила (найбільший перетин), якщо є. */
-    const faceRectForTile = (tx, ty, tw, th) => {
-      let best = null, bestArea = 0;
-      for (const f of faceBoxes) {
-        const fx = f.x * W, fw = f.w * W, fy = f.y * H, fh = f.h * H;
-        const ix0 = Math.max(fx, tx), ix1 = Math.min(fx + fw, tx + tw);
-        const iy0 = Math.max(fy, ty), iy1 = Math.min(fy + fh, ty + th);
-        const area = (ix1 - ix0) * (iy1 - iy0);
-        if (ix1 - ix0 > 32 && iy1 - iy0 > 32 && area > bestArea) {
-          bestArea = area;
-          best = { x: (ix0 - tx) / tw, y: (iy0 - ty) / th, w: (ix1 - ix0) / tw, h: (iy1 - iy0) / th };
-        }
-      }
-      return best;
-    };
-    /* Швидкий клієнтський фільтр «чи є тут шкіра»: консервативна евристика
-       за кольором (крок 6 px). Тило без обличчя і без схожих на шкіру
-       пікселів пропускаємо — економимо десятки секунд на фоні й одязі.
-       Краще зайвий тил, ніж пропущена шкіра. */
-    const tileHasSkinLike = (x, y, w, h) => {
-      let checked = 0, hits = 0;
-      for (let row = y; row < y + h; row += 6) {
-        for (let col = x; col < x + w; col += 6) {
-          const i = (row * W + col) * 3;
-          const r = pixels[i], g = pixels[i + 1], b = pixels[i + 2];
-          checked++;
-          if (r > 55 && g > 28 && r > g && (r - b) > 10 && (g - b) > -8 && (r - g) < 90) hits++;
-        }
-      }
-      return checked > 0 && hits / checked > 0.004;
-    };
-    if (skinAllOn) {
-      /* РЕЖИМ «УСЯ ШКІРА»: сітка тилів на ВЕСЬ документ — шкіра обробляється
-         всюди: руки, ноги, шия, декольте, спина. Тили без обличчя і без
-         схожих на шкіру пікселів пропускаються. Спершу тили з обличчям —
-         вони дають рушію еталон тону шкіри (skin_ref) для решти тилів. */
-      /* 1.6.8 (п.2.3): обличчя йде ЦІЛИМ кропом (до 2048²) — межа тайла
-         1024 більше НЕ ріже обличчя навпіл («зуби на половині носа»). */
-      const faceCropRects = [];
-      for (const f of faceBoxes) {
-        const x0 = Math.max(0, Math.round((f.x - 0.30 * f.w) * W));
-        const y0 = Math.max(0, Math.round((f.y - 0.20 * f.h) * H));
-        const x1 = Math.min(W, Math.round((f.x + f.w + 0.30 * f.w) * W));
-        const y1 = Math.min(H, Math.round((f.y + f.h + bottomPad * f.h) * H));
-        const cw = x1 - x0, ch = y1 - y0;
-        if (cw < 32 || ch < 32 || cw * ch > 4 * TILE_MAX) continue;   // гігантські кропи → старий шлях по тайлах
-        pushRect(x0, y0, cw, ch, {
-          x: (f.x * W - x0) / cw, y: (f.y * H - y0) / ch, w: (f.w * W) / cw, h: (f.h * H) / ch
-        }, "уся шкіра · обличчя ціле");
-        faceCropRects.push({ x0, y0, x1, y1 });
-      }
-      /* 1.6.8 (п.2.3): вибрана людина → «Уся шкіра» ЛИШЕ в її зоні
-         (обличчя ± запас: шия/декольте/плечі), а не весь кадр з усіма людьми. */
-      const selRects = selectedFaces.size
-        ? (detectedFaces || []).filter((_, i) => selectedFaces.has(i)).map(f => ({
-            x0: Math.max(0, Math.round((f.x - 0.6 * f.w) * W)),
-            y0: Math.max(0, Math.round((f.y - 0.3 * f.h) * H)),
-            x1: Math.min(W, Math.round((f.x + 1.6 * f.w) * W)),
-            y1: Math.min(H, Math.round((f.y + 2.2 * f.h) * H)),
-          }))
-        : null;
-      if (selRects) diag(`РЕТУШ: вибрано людину — «Уся шкіра» тільки в її зоні (${selRects.length} облич)`);
-      const pending = [];
-      for (const ty of tileStarts(0, H, TILE)) {
-        const th = Math.min(TILE, H - ty);
-        for (const tx of tileStarts(0, W, TILE)) {
-          const tw = Math.min(TILE, W - tx);
-          if (selRects && !selRects.some(r => tx < r.x1 && tx + tw > r.x0 && ty < r.y1 && ty + th > r.y0)) continue;
-          if (faceCropRects.some(r => tx >= r.x0 && ty >= r.y0 && tx + tw <= r.x1 && ty + th <= r.y1)) continue;  // тил цілком у кропі обличчя
-          const faceRect = faceRectForTile(tx, ty, tw, th);
-          if (!faceRect && !tileHasSkinLike(tx, ty, tw, th)) continue;
-          pending.push({ tx, ty, tw, th, faceRect });
-        }
-      }
-      pending.sort((a, b) => (b.faceRect ? 1 : 0) - (a.faceRect ? 1 : 0));
-      const withFace = pending.filter(t => t.faceRect).length;
-      pending.forEach(t => pushRect(t.tx, t.ty, t.tw, t.th, t.faceRect, "уся шкіра"));
-      diag(`РЕТУШ: «уся шкіра» — тилів у роботі: ${pending.length} (з обличчям: ${withFace}); фон/одяг пропущено`);
-    } else {
-      const pushCrop = (f, label, smallPad) => {
-        const ps = smallPad || 0.30;
-        const x0 = Math.max(0, Math.round((f.x - ps * f.w) * W));
-        const y0 = Math.max(0, Math.round((f.y - 0.20 * f.h) * H));
-        const x1 = Math.min(W, Math.round((f.x + f.w + ps * f.w) * W));
-        const y1 = Math.min(H, Math.round((f.y + f.h + bottomPad * f.h) * H));
-        const cw = x1 - x0, ch = y1 - y0;
-        if (cw < 32 || ch < 32) { diag(`РЕТУШ: ${label} — ділянка занадто мала, пропущена`); return; }
-        if (cw * ch <= 4 * TILE_MAX) {   // 1.6.8 (п.2.3): до 2048² обличчя НЕ ріжається тайлами
-          pushRect(x0, y0, cw, ch, {
-            x: (f.x * W - x0) / cw, y: (f.y * H - y0) / ch, w: (f.w * W) / cw, h: (f.h * H) / ch
-          }, label);
-          return;
-        }
-        throw new Error("Ділянка обличчя завелика для безпечної обробки без стиків. Спробуйте тестову копію меншого розміру.");
-        let n = 0, nf = 0;
-        for (const ty of tileStarts(y0, y1, TILE)) {
-          const th = Math.min(TILE, y1 - ty);
-          for (const tx of tileStarts(x0, x1, TILE)) {
-            const tw = Math.min(TILE, x1 - tx);
-            const faceRect = faceRectForTile(tx, ty, tw, th);
-            if (faceRect) nf++;
-            pushRect(tx, ty, tw, th, faceRect, label);
-            n++;
-          }
-        }
-        diag(`РЕТУШ: ${label} — ${cw}×${ch} розбито на ${n} тилів (${nf} з обличчям)`);
-      };
-      faceBoxes.forEach((f) => pushCrop(f, `обличчя ${(detectedFaces || []).indexOf(f) + 1}`, 0.30));
-      paintedZones.forEach((z, k) => pushCrop(z, `малюнок ${k + 1} (руки/ноги)`, 0.15));
-    }
-    if (!crops.length) throw new Error("Жодної придатної ділянки для ретуші (шкіру не знайдено).");
-    /* ОДИН шар на кожен ефект (безпечне створення з доведеною новизною). */
-    for (const def of EFFECT_DEFS) {
-      const percent = sliderVal(def.out, 0);
-      if (percent <= 0) { diag(`РЕТУШ: «${def.name}» = 0% — шар НЕ створюється (відгук: нульові ефекти не засмічують шари)`); continue; }
-      const layerName = `${def.name} · людина ${faceIndex + 1}`;
-      const layer = await createPixelLayer(doc, layerName);
-      try { layer.name = layerName; } catch (_) {}
-      effectLayerIdMap[def.id] = layer.id;
-      effectLayerAmount[def.id] = percent;   // 1.6.8 (п.2.2): еталон для лінійної opacity
-      freshLayerIds.push(layer.id);
-      diag(`РЕТУШ: створено шар ефекту «${def.id}» id=${layer.id}`);
-    }
-    let spotsTotal = 0;
-    for (let i = 0; i < crops.length; i++) {
-      const c = crops[i];
-      diag(`РЕТУШ: ${c.label} · ділянка ${c.width}×${c.height} @(${c.left},${c.top}) → рушій…`);
-      const reqObj = { contract: 2, width: c.width, height: c.height, pixels: c.b64, faces: [{ ...c.face, kind: c.kind }], params };
-      const subjSel = $("subjectSelect");
-      if (subjSel) reqObj.subject = faceProfile(faceIndex);
-      if (personToken) reqObj.person_token = personToken;
-      reqObj.origin_x = c.left; reqObj.origin_y = c.top; reqObj.doc_w = W; reqObj.doc_h = H;
-      if (c.kind === "zone" && lastSkinRef) reqObj.skin_ref = lastSkinRef;
-      const data = await postRetouch(JSON.stringify(reqObj));
-      if (c.kind === "face" && data.skin_ref) {
-        lastSkinRef = data.skin_ref;
-        diag(`РЕТУШ: еталон шкіри Cr=${Math.round(data.skin_ref.Cr)}, Cb=${Math.round(data.skin_ref.Cb)} — для намальованих зон`);
-      }
-      const layers = data.layers || [];
-      spotsTotal += data.spots || 0;
-      diag(`РЕТУШ: ${c.label} — ${layers.length} шарів ефектів за ${data.elapsed_ms || "?"} мс${data.subject ? ` · профіль: ${data.subject}` : ""}`);
-      if (data.subject && faceProfile(faceIndex) === "auto") {
-        detectedFaces[faceIndex].subject = data.subject;
-        updateSubjectInfo(); renderFaceChips();
-      }
-      for (const L of layers) {
-        const layerId = effectLayers[L.id];
-        if (layerId == null) { diag(`РЕТУШ: невідомий шар ефекту «${L.id}» — пропущено`); continue; }
-        let bytes;
-        if (L.bytes) {
-          bytes = L.bytes;               // бінарний транспорт (contract 2)
-        } else {
-          const binary = atob(L.pixels); // запасний шлях: base64 (contract 1)
-          bytes = new Uint8Array(binary.length);
-          for (let j = 0; j < binary.length; j++) bytes[j] = binary.charCodeAt(j);
-        }
-        /* Шар приходить обрізаним до bbox альфи: L.left/top — зміщення ВСЕРЕДИНІ кропу. */
-        const outImageData = await imaging.createImageDataFromBuffer(bytes, {
-          width: L.width, height: L.height, components: 4, colorSpace: "RGB"
-        });
-        created = outImageData;
-        const dstLeft = c.left + (L.left || 0), dstTop = c.top + (L.top || 0);
-        diag(`РЕТУШ: запис ${L.width}×${L.height} (RGBA) @(${dstLeft},${dstTop}) → шар «${L.id}» id=${layerId}`);
-        await withTimeout(imaging.putPixels({
-          layerID: layerId, imageData: outImageData,
-          replace: false, targetBounds: { left: dstLeft, top: dstTop },
-          commandName: `Retouch Studio: ${L.id}`
-        }), 60000, "putPixels не відповів за 60 с.");
-        writtenIds.add(layerId);
-        createdAny = true;
-        try { created.dispose(); created = null; } catch (_) {}
-      }
-    }
-    /* Шари ефектів, у які не потрапило жодного пікселя (наприклад, родинки при 0%),
-       прибираємо — щоб не накопичувались порожні шари. */
-    for (const def of EFFECT_DEFS) {
-      const id = effectLayerIdMap[def.id];
-      if (id != null && !writtenIds.has(id)) {
-        try { await deleteLayer(doc, id); } catch (_) {}
-        delete effectLayerIdMap[def.id];
-        diag(`РЕТУШ: шар «${def.id}» порожній (ефект нічого не змінив) — видалено.`);
-      }
-    }
-    /* Після запису пікселів — opacity = повзунок × мікс, режим змішування. */
-    await refreshAllOpacities(doc);
-    lastRetouchLayers = lastRetouchLayers.concat(Object.values(effectLayerIdMap));
-    if (writtenIds.size) processedFaceKeys.add(faceKey);
-    compareHidden = false;
-    diag(`РЕТУШ: готово — ${lastRetouchLayers.length} шарів на окремих шарах. Оригінальні шари не чіпалися.`);
-    await refreshRetouchPreview(doc);   // показати результат у вікні плагіна (ДО/ПІСЛЯ працює і тут)
-    const doneOverlay = $("faceOverlay");
-    if (doneOverlay) { doneOverlay.classList.add("faded"); doneOverlay.style.display = "none"; }   // після ретуші рамки НЕ повертаються
-    toast(writtenIds.size ? `Результат за ${Math.round((Date.now() - retouchT0) / 1000)} с. Перевірте межі ретуші у Photoshop.` : "Рушій не повернув змін для вибраної людини. Перевірте повзунки та журнал.");
-    $("canvasMessage").textContent = `Ретуш: ${spotsTotal} дефектів на ${lastRetouchLayers.length} шарах · оригінал недоторканий`;
-    $("resolutionInfo").textContent = "Оригінальні шари недоторкані · кожен ефект на своєму шарі";
-    updateStepsPill();
-    });
-  } catch (error) {
-    diag(`РЕТУШ ПОМИЛКА: ${errorText(error)}`);
-    /* Якщо жодного пікселя не записалось — прибираємо порожні шари цієї спроби. */
-    if (!createdAny) {
-      for (const id of freshLayerIds) {
-        try { await deleteLayer(doc, id); } catch (_) {}
-      }
-      diag("РЕТУШ: порожні шари цієї спроби видалено (пікселі не записались).");
-    }
-    toast(`Ретуш не вдалося: ${errorText(error)}`);
-    openLogDrawer();
-  } finally {
-    if (image) image.dispose();
-    if (created) { try { created.dispose(); } catch (_) {} }
-    clearInterval(retouchTimer);   // зупинити таймер секунд
-    if (createdAny) {
-      processedFaceKeys.add(faceKey);
-      for (const id of writtenIds) if (!lastRetouchLayers.includes(id)) lastRetouchLayers.push(id);
-    }
-    retouchBusy = false; updateSubjectInfo();
-    button.disabled = !localEngineReady || !getDocument();
-    button.textContent = label;
-  }
+  diag("РЕТУШ ЗУПИНЕНО: очікуємо на точне виділення людини замість прямокутної області.");
+  toast("Ретуш тимчасово недоступна: потрібне точне виділення людини.");
 }
 
 /* ---------- До / Після: показати або приховати шар результату ---------- */
@@ -1892,7 +1512,6 @@ async function refreshRetouchPreview(doc, silent) {
     photo.style.display = "block";
     await smartWaitImage(photo, retouchedPreviewURI, 12000, "RS·композит dataURI");
     previewIsRetouched = true;
-    if (maskRequested) showRetouchMask(); // після зміни прев’ю маску переобчислюємо
     log("ПІСЛЯ: прев’ю показує результат. «До / Після» перемикає оригінал ↔ результат.");
   } catch (error) {
     log(`ПІСЛЯ: прев’ю результату не вдалось (${errorText(error)}) — результат дивіться у документі Photoshop.`);
@@ -1991,7 +1610,6 @@ async function openWorkspace() {
   detectedDocId = null;
   selectedFaces = new Set();
   updateSubjectInfo();
-  hideRetouchMask();
   personToken = null;
   personModel = null;
   lastSkinRef = null;
@@ -2007,7 +1625,6 @@ async function openWorkspace() {
   $("retryPreview").style.display = "none";
   $("loading").style.display = "block";
   $("photoImage").style.display = "none";
-  $("faceOverlay").style.display = "none";
   $("maskLayer").style.display = "block";
   setTimeout(() => {
     syncWorkspaceSize();
@@ -2091,24 +1708,23 @@ function updateSubjectInfo() {
   const index = currentFaceIndex();
   if (section) section.style.display = index < 0 ? "none" : "block";
   sel.disabled = index < 0 || retouchBusy;
-  sel.value = index < 0 ? "auto" : faceProfile(index);
+  sel.value = index < 0 ? "unknown" : faceProfile(index);
   info.style.display = "block";
   info.textContent = index < 0 ? "Спочатку знайдіть і виберіть людину на фото." :
-    `Людина ${index + 1}: ${faceProfileLabel(index)}${subjectOverrides[index] ? " (вручну)" : " (припущення, перевірте)"}. Якщо це дитина, виберіть її вручну.`;
+    `Людина ${index + 1}: ${faceProfile(index) === "unknown" ? "оберіть тип вручну" : faceProfileLabel(index) + " (вручну)"}. Автоматичне визначення тимчасово вимкнене.`;
 }
 $("subjectSelect").addEventListener("change", (e) => {
   const index = currentFaceIndex();
   if (index < 0 || retouchBusy) return;
-  if (e.target.value === "auto") delete subjectOverrides[index];
+  if (e.target.value === "unknown") delete subjectOverrides[index];
   else subjectOverrides[index] = e.target.value;
   diag(`ПРОФІЛЬ: людина ${index + 1} → ${e.target.value}`);
   updateSubjectInfo();
   renderFaceChips();
 });
 $("previewMaskButton").addEventListener("click", () => {
-  if (maskRequested) hideRetouchMask(); else showRetouchMask();
+  toast("Маска тимчасово недоступна: потрібне точне виділення людини.");
 });
-$("neckOn").addEventListener("change", () => { if (maskRequested) showRetouchMask(); });
 $("closeSettingsButton").addEventListener("click", () => {
   const drawer = $("settingsDrawer");
   if (drawer) drawer.classList.remove("show");
@@ -2397,85 +2013,6 @@ setPanelState();
   } catch (_) {}
 })();
 
-/* Одна тимчасова рамка: попередній таймер і рамку прибираємо відразу,
-   щоб швидкі кліки не показували кількох вибраних людей одночасно. */
-let faceFlashTimer = null;
-function flashFaceOutline(index, ms) {
-  const overlay = $("faceOverlay"), face = detectedFaces[index];
-  if (!overlay || !face) return;
-  if (faceFlashTimer) clearTimeout(faceFlashTimer);
-  clearOverlay(overlay);
-  const box = document.createElement("div");
-  box.className = "face-box flash-outline";
-  box.style.left = `${face.x * 100}%`;
-  box.style.top = `${face.y * 100}%`;
-  box.style.width = `${face.w * 100}%`;
-  box.style.height = `${face.h * 100}%`;
-  box.textContent = `Людина ${index + 1}`;
-  overlay.appendChild(box);
-  overlay.classList.remove("faded");
-  overlay.style.display = "block";
-  faceFlashTimer = setTimeout(() => {
-    clearOverlay(overlay);
-    overlay.style.display = "none";
-    faceFlashTimer = null;
-  }, ms || 2000);
-}
-
-// Увімкнений стан зберігаємо навіть під час запиту. Номер запиту не дає
-// пізній відповіді повернути маску після вимкнення чи перемикання людини.
-let maskOverlayEl = null;
-let maskRequested = false;
-let maskRequestId = 0;
-function removeMaskImage() {
-  if (maskOverlayEl) { try { maskOverlayEl.remove(); } catch (_) {} maskOverlayEl = null; }
-}
-function setMaskButtonState(on) {
-  const button = $("previewMaskButton");
-  if (button) { button.classList.toggle("mask-active", on); button.setAttribute("aria-pressed", on ? "true" : "false"); }
-}
-async function showRetouchMask() {
-  const index = currentFaceIndex();
-  if (index < 0) { toast("Спершу виберіть людину за номером."); return; }
-  if (!localEngineReady || !engineUrl) { toast("Рушій не підключено — маска недоступна."); return; }
-  const photo = $("photoImage");
-  if (!photo || photo.src.indexOf("data:image/jpeg;base64,") !== 0) { toast("Спершу відкрийте фото."); return; }
-  maskRequested = true;
-  setMaskButtonState(true);
-  removeMaskImage();
-  const requestId = ++maskRequestId;
-  try {
-    const response = await fetch(`${engineUrl}/preview_mask`, {
-      method: "POST", headers: { "Content-Type": "text/plain" },
-      body: JSON.stringify({ jpeg: photo.src.split(",")[1], faces: [detectedFaces[index]], neck: $("neckOn").checked })
-    });
-    const data = await response.json();
-    if (!maskRequested || requestId !== maskRequestId || currentFaceIndex() !== index) return;
-    if (!response.ok || !data || !data.ok || !data.png) throw new Error((data && data.error) || "немає маски");
-    const img = document.createElement("img");
-    img.id = "maskPreviewOverlay";
-    img.src = `data:image/png;base64,${data.png}`;
-    img.alt = "Орієнтовна маска за кольором біля обличчя";
-    img.style.cssText = "position:absolute;left:0;top:0;pointer-events:none;z-index:2;";
-    photo.parentElement.appendChild(img);
-    maskOverlayEl = img;
-    layoutPhoto();
-    diag(`МАСКА: колір у ділянці обличчя ${index + 1}; належність шкіри конкретній людині не визначається.`);
-    toast("Маска орієнтовна: колір біля обличчя, не виділення тіла людини.");
-  } catch (error) {
-    if (!maskRequested || requestId !== maskRequestId) return;
-    hideRetouchMask();
-    diag(`МАСКА: помилка: ${errorText(error)}`);
-    toast(`Маску не побудовано: ${errorText(error)}`);
-  }
-}
-function hideRetouchMask() {
-  maskRequested = false;
-  maskRequestId++;
-  setMaskButtonState(false);
-  removeMaskImage();
-}
-
 /* ---------- Відновлення рушія БЕЗ перезавантаження Photoshop ----------
    Клік по чіпу «Чекаю на сервер…», по сірій кнопці ретуші або по «⟳ Рушій»
    у міні-панелі: перевіряємо рушій; якщо мертвий — покрокова підказка.
@@ -2525,7 +2062,6 @@ let autoOpenInFlight = false;
 let lastWorkspaceCloseAt = 0;    // × = пауза ~20 с, потім вікно повертається саме
 let lastAutoOpenDocId = null;
 let lastAutoDetectDocId = null;  // авто-пошук облич: один раз на фото
-let subjectByFace = {};          // «обличчя N» -> man/woman/child (від рушія)
 const SUBJECT_UK = { man: "чоловік", woman: "жінка", child: "дитина" };
 
 function isWorkspaceOpen() {

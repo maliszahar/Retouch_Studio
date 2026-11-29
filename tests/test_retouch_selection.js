@@ -1,45 +1,10 @@
-// Перевірка вибору й потоку шарів без Photoshop; реальний UXP тестується окремо.
-const assert = require('assert');
-const fs = require('fs');
-const vm = require('vm');
-const path = require('path');
-const src = fs.readFileSync(path.join(__dirname, '../Retouch_Studio/local_engine/main.js'), 'utf8');
-const cut = (a, b) => src.slice(src.indexOf(a), src.indexOf(b, src.indexOf(a)));
-const functions = cut('function currentFaceIndex()', 'function renderFaceChips()') +
-  cut('async function retouchSkinTest()', '/* ---------- До / Після:');
-const script = `
-let detectedFaces = [{x:.05,y:.15,w:.15,h:.2,subject:'man'}, {x:.65,y:.15,w:.15,h:.2,subject:'woman'}];
-let selectedFaces = new Set([0]), detectedDocId = 1, subjectOverrides = {0:'man',1:'child'};
-let retouchBusy = false, processedFaceKeys = new Set(), localEngineReady = true;
-let effectLayersDocId = null, effectLayersFaceKey = null, effectLayerIdMap = {}, effectLayerAmount = {};
-let lastRetouchLayers = [], compareHidden = false, lastSkinRef = null, personToken = null;
-const SUBJECT_UK = {man:'чоловік',woman:'жінка',child:'дитина'};
-const EFFECT_DEFS = [{id:'smoothing',out:'smoothingOut',name:'Retouch · Згладжування'}];
-const BUILD_VERSION = 'test';
-let posts = [], deleted = [], messages = [], nextLayer = 0;
-const doc = {id:1, mode:'RGB', componentDepth:8};
-const elements = {neckOn:{checked:true},faceOn:{checked:true},subjectSelect:{value:'auto'},applyButton:{textContent:'Ретуш',disabled:false},canvasMessage:{},resolutionInfo:{}};
-function $(id) {return elements[id] || null;}
-function getDocument(){return doc;} function diag(){} function toast(t){messages.push(t);} function updateSubjectInfo(){}
-function openLogDrawer(){} function probeEngine(){} function updateStepsPill(){} function renderFaceChips(){}
-function errorText(e){return e.message;} function readRetouchParams(){return {smoothing:35};}
-function sliderVal(){return 35;} function ensureModal(fn){return fn();} function withTimeout(p){return p;}
-function bytesToBase64(){return 'test';} function gatherPaintedZones(){return [];}
-async function createPixelLayer(){return {id:++nextLayer};} async function deleteLayer(d,id){deleted.push(id);}
-async function postRetouch(payload){posts.push(JSON.parse(payload)); return {layers:[{id:'smoothing',bytes:new Uint8Array(4),width:1,height:1}],subject:'woman'};}
-async function refreshAllOpacities(){} async function refreshRetouchPreview(){}
-const imaging = {getPixels: async()=>({imageData:{width:400,height:400,getData:async()=>new Uint8Array(400*400*3),dispose(){}}}),
-  createImageDataFromBuffer: async()=>({dispose(){}}), putPixels:async()=>{}};
-${functions}
-(async()=>{
-  assert.equal(faceProfileLabel(0),'чоловік'); assert.equal(faceProfileLabel(1),'дитина');
-  await retouchSkinTest(); assert.equal(posts.length,0); assert(messages.some(x=>x.includes('сімейного фото'))); // чужа рука може бути поряд
-  detectedFaces = [detectedFaces[0]];
-  await retouchSkinTest(); assert.equal(posts.length,1); assert.equal(posts[0].subject,'man'); assert.deepEqual(lastRetouchLayers,[1]);
-  await retouchSkinTest(); assert.equal(posts.length,1); // повторне накладання заблоковано
-  assert.equal(effectLayersFaceKey,selectedFaceKey(1,0));
-  selectedFaces = new Set(); await retouchSkinTest(); assert.equal(posts.length,1);
-  console.log('OK: профілі, захист сімейного фото та від повторної ретуші');
-})().catch(e=>{console.error(e); process.exitCode=1;});
-`;
-vm.runInNewContext(script, {assert, console, process, setInterval, clearInterval, Uint8Array, Set, Math, Date});
+// До появи справжньої маски людини панель не має запускати ретуш.
+const assert=require('assert'),fs=require('fs'),vm=require('vm'),path=require('path');
+const src=fs.readFileSync(path.join(__dirname,'../Retouch_Studio/local_engine/main.js'),'utf8');
+const a=src.indexOf('async function retouchSkinTest()'),b=src.indexOf('/* ---------- До / Після:',a);
+assert(a>=0 && b>a);
+let messages=[];
+vm.runInNewContext(`${src.slice(a,b)}\nretouchSkinTest()`,{diag:()=>{},toast:t=>messages.push(t)});
+assert(messages.some(t=>t.includes('тимчасово недоступна')));
+assert(!src.includes('faceOverlay') && !src.includes('flashFaceOutline'));
+console.log('OK: ретуш призупинена, обводки облич не малюються');
