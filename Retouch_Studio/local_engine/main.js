@@ -23,7 +23,7 @@ let currentDocument = null;
 let previewImage = null;          // {width, height} джерела прев’ю
 /* НОМЕР ЗБІРКИ: виден у заголовку вікна і в чіпі рушія — щоб завжди було
    видно, яка збірка встановлена (легко перевірити перед відкатом на стару). */
-const BUILD_VERSION = "1.6.6";
+const BUILD_VERSION = "1.6.7";
 let originalPreviewURI = null;    // dataURI/BlobURL оригіналу (ДО ретуші)
 let retouchedPreviewURI = null;   // dataURI композита з шарами ретуші (ПІСЛЯ)
 let previewIsRetouched = false;   // що зараз показано у вікні плагіна
@@ -338,6 +338,15 @@ let engineDevice = null;   // {type:"gpu"/"cpu", name:"RTX 5060 Ti"} з /health
 let engineBuild = null;        // мітка збірки рушія (engine_build з /health)
 let buildMismatchToasted = false;   // тост «версії різні» — один раз за сесію
 async function probeEngine(verbose) {
+  if (healthCheckInFlight) return;   // 1.6.7: попередня перевірка ще летить — не накладаємось
+  healthCheckInFlight = true;
+  try {
+    await probeEngineInner(verbose);
+  } finally {
+    healthCheckInFlight = null;
+  }
+}
+async function probeEngineInner(verbose) {
   const results = [];
   for (const base of ENGINE_URLS) {
     const r = await tryEngineUrl(base, 3000);
@@ -1108,7 +1117,7 @@ async function findFaces() {
   } finally {
     if (image) image.dispose();
     button.disabled = !localEngineReady || !getDocument();
-    button.textContent = "Знайти обличчя";
+    button.textContent = "1 · Обличчя";
   }
 }
 
@@ -1432,6 +1441,25 @@ async function retouchSkinTest() {
     if (!button.disabled) { clearInterval(retouchTimer); return; }
     button.textContent = `Ретуш… ${Math.round((Date.now() - retouchT0) / 1000)} с`;
   }, 500);
+  /* 1.6.7: рушій працює з 8-біт RGB. У 16-біт/CMYK/Grayscale кольори лягли б
+     зіпсованими — чесно кажемо ЩО зробити, замість тихого браку. */
+  try {
+    const mode = String(doc.mode || "");
+    const depth = Number(doc.componentDepth || doc.depth || 8) || 8;
+    const bad = (mode && !mode.toLowerCase().includes("rgb")) || depth > 8;
+    if (bad) {
+      clearInterval(retouchTimer);
+      button.disabled = false;
+      button.textContent = label;
+      const why = (mode && !mode.toLowerCase().includes("rgb"))
+        ? `режим ${mode}` : `${depth}-біт`;
+      toast(`Документ: ${why}. Конвертуй: Image → Mode → RGB Color / 8 Bits/Channel`);
+      diag(`РЕТУШ СКАСОВАНО: документ ${why} — рушію потрібен 8-біт RGB.`);
+      openLogDrawer();
+      return;
+    }
+    diag(`РЕТУШ: режим документа ${mode || "RGB (за замовчуванням)"} · глибина ${depth}-біт — ОК`);
+  } catch (_) { /* режим прочитати не вдалось — не блокуємо ретуш */ }
   diag("РЕТУШ: старт (багатошаровий конвеєр v1.0.0-beta, build " + BUILD_VERSION + ")");
   let image = null, created = null;
   const effectLayers = effectLayerIdMap;   // id ефекту -> id шару Photoshop (глобально, для живих повзунців)

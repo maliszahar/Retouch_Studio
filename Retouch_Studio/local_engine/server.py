@@ -179,16 +179,23 @@ def build_bmp_bytes(pixels, width, height):
     return bytes(out)
 
 
+_MODEL_INFO_CACHE = None   # 1.6.7: sha1 3,7 МБ моделі на КОЖНИЙ /health (панель питає кожні 4 с) — рахуємо ОДИН раз
+
+
 def model_info():
+    global _MODEL_INFO_CACHE
+    if _MODEL_INFO_CACHE is not None:
+        return _MODEL_INFO_CACHE
     try:
         size = os.path.getsize(MODEL_PATH)
         h = hashlib.sha1()
         with open(MODEL_PATH, "rb") as f:
             for chunk in iter(lambda: f.read(1024 * 1024), b""):
                 h.update(chunk)
-        return {"path": MODEL_PATH, "size": size, "sha1_8": h.hexdigest()[:8],
+        _MODEL_INFO_CACHE = {"path": MODEL_PATH, "size": size, "sha1_8": h.hexdigest()[:8],
                 "matches_official_size": size == OFFICIAL_MODEL_SIZE,
                 "official_size": OFFICIAL_MODEL_SIZE}
+        return _MODEL_INFO_CACHE
     except Exception as error:
         return {"path": MODEL_PATH, "error": str(error)}
 
@@ -345,14 +352,10 @@ def detect_with_task_detector(arr, model_file):
         running_mode=mp_vision.RunningMode.IMAGE,
         min_detection_confidence=0.2,
     )
-    det = mp_vision.FaceDetector.create_from_options(opts)
-    try:
-        res = det.detect(to_mp_image(arr))
-    finally:
-        try:
-            det.close()
-        except Exception:
-            pass
+    global _MP_TASK_DET
+    if _MP_TASK_DET is None:   # 1.6.7: створення детектора на КОЖНИЙ запит — кешуємо
+        _MP_TASK_DET = mp_vision.FaceDetector.create_from_options(opts)
+    res = _MP_TASK_DET.detect(to_mp_image(arr))
     faces = []
     for d in (res.detections or []):
         bb = d.bounding_box
@@ -387,7 +390,12 @@ def detect_with_yunet(arr):
     model_file = find_model_file("*yunet*.onnx")
     if not model_file:
         raise RuntimeError("yunet .onnx не знайдено поруч із server.py")
-    det = cv2.FaceDetectorYN.create(model_file, "", (arr.shape[1], arr.shape[0]), score_threshold=0.5)
+    global _YUNET_DET, _YUNET_SIZE
+    want = (arr.shape[1], arr.shape[0])
+    if _YUNET_DET is None or _YUNET_SIZE != want:   # 1.6.7: кеш; перестворення лише при зміні розміру
+        _YUNET_DET = cv2.FaceDetectorYN.create(model_file, "", want, score_threshold=0.5)
+        _YUNET_SIZE = want
+    det = _YUNET_DET
     ok, faces_px = det.detect(cv2.cvtColor(arr, cv2.COLOR_RGB2BGR))
     faces = []
     for f in (faces_px if faces_px is not None else []):
@@ -576,13 +584,14 @@ def detect_faces(pixels, width, height):
     if len(pixels) != expected:
         raise ValueError(f"Розмір даних не збігається: отримано {len(pixels)}, очікувалось {expected} ({width}×{height}×3)")
 
-    try:
-        bmp = build_bmp_bytes(pixels, width, height)
-        with open(DUMP_PATH, "wb") as f:
-            f.write(bmp)
-        log(f"Діагностика: отримане зображення збережено -> {DUMP_PATH} ({len(bmp)} байт, {width}×{height})")
-    except Exception as dump_error:
-        log("Діагностика: не вдалося зберегти дамп:", dump_error)
+    if DEBUG_DUMP:
+        try:
+            bmp = build_bmp_bytes(pixels, width, height)
+            with open(DUMP_PATH, "wb") as f:
+                f.write(bmp)
+            log(f"Діагностика (RS_DEBUG_DUMP=1): зображення збережено -> {DUMP_PATH} ({len(bmp)} байт, {width}×{height})")
+        except Exception as dump_error:
+            log("Діагностика: не вдалося зберегти дамп:", dump_error)
 
     if FAKE_MODE:
         log("FAKE MODE: повертаю тестову рамку (без mediapipe)")
@@ -649,13 +658,10 @@ def detect_faces(pixels, width, height):
                     return detect_with_landmarker(a)
                 faces = run_collect("landmarker-800px", detect_small, 0.7, small)
                 if faces:
-                    sw = arr.shape[1] / small.shape[1]
-                    sh = arr.shape[0] / small.shape[0]
-                    for f in faces:
-                        f["x"] = f["x"] / sw
-                        f["y"] = f["y"] / sh
-                        f["w"] = min(1.0, f["w"] / sw)
-                        f["h"] = min(1.0, f["h"] / sh)
+                    # 1.6.7: координати landmarker ВЖЕ нормовані (0..1) і НЕ залежать
+                    # від масштабу — попередній перерахунок /sw,/sh БУВ ПОМИЛКОЙ
+                    # (рамки зменшувались і зсувались у лівий верхній кут).
+                    pass
 
     if not candidates:
         return [], "жоден детектор не знайшов облич", attempts, int((time.time() - total_t0) * 1000)
@@ -756,7 +762,7 @@ def find_blemish_mask(roi, dark_thr=9.0, red_thr=10.0):
 def retouch_skin(pixels, width, height, faces_in, strength=35):
     """Повертає (rgb_bytes, spots_total, faces_used, per_face, detector).
     strength 0..100: 0 — консервативно (лише явні дефекти), 100 — агресивно."""
-    st = max(0, min(100, int(strength or 35)))
+    st = 35 if strength is None else max(0, min(100, int(strength)))   # 1.6.7: 0 = справжній 0
     dark_thr = round(12 - 0.08 * st, 1)   # 35 -> 9.2, 100 -> 4, 0 -> 12
     red_thr = round(14 - 0.09 * st, 1)    # 35 -> 10.9, 100 -> 5, 0 -> 14
     log(f"Ретуш: strength={st} (dark_thr={dark_thr}, red_thr={red_thr})")
@@ -813,7 +819,12 @@ def retouch_skin(pixels, width, height, faces_in, strength=35):
 # moles=0 ЗА ЗАМОВЧУВАННЯМ → родинки ЗАЛИШАЮТЬСЯ (користувач сам вмикає їх прибирання).
 
 ENGINE_VERSION = "1.0.0-beta"
-ENGINE_BUILD = "1.6.6"   # мітка збірки: панель звіряє її зі своєю (build-версія)
+ENGINE_BUILD = "1.6.7"   # мітка збірки: панель звіряє її зі своєю (build-версія)
+DEBUG_DUMP = os.environ.get("RS_DEBUG_DUMP", "") == "1"   # дамп фото на диск ТІЛЬКИ за явним дозволом
+PIPELINE_LOCK = threading.Lock()   # 1.6.7: ThreadingHTTPServer + спільні моделі → серіалізуємо важкі запити
+_MP_TASK_DET = None                # кеш mediapipe task-детектора (створюється один раз)
+_YUNET_DET = None                  # кеш YuNet (перестворюється тільки при зміні розміру)
+_YUNET_SIZE = None
 
 EFFECT_DEFAULTS = {
     # Політика 1.6: усі ефекти = 0 за замовчуванням, крім Згладжування 35.
@@ -1489,9 +1500,11 @@ class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
     def _cors(self):
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "*")
+        # 1.6.7: Access-Control-Allow-Origin: * ВИДАЛЕНО.
+        # Раніше БУДЬ-ЯКИЙ сайт у браузері міг зробити fetch на 127.0.0.1:8765
+        # і прочитати відповіді рушія (зокрема /last_preview.bmp = фото).
+        # UXP-панелі CORS не потрібен (мережевий стек нативний) — все працює як працювало.
+        pass
 
     def _json(self, code, payload):
         body = json.dumps(payload, ensure_ascii=False, default=lambda o: float(o)).encode("utf-8")
@@ -1528,7 +1541,7 @@ class Handler(BaseHTTPRequestHandler):
             })
         elif path == "/settings":
             self._json(200, handle_settings("GET", b""))
-        elif path == "/last_preview.bmp":
+        elif path == "/last_preview.bmp" and DEBUG_DUMP:
             try:
                 with open(DUMP_PATH, "rb") as f:
                     data = f.read()
@@ -1543,10 +1556,19 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self._json(404, {"ok": False, "error": f"Невідомий шлях {path}"})
 
+    MAX_BODY = 64 * 1024 * 1024   # 1.6.7: ліміт тіла запиту (захист від сміттєвих запитів)
+
     def do_POST(self):
         path = self.path.split("?")[0]
+        try:
+            if int(self.headers.get("Content-Length") or 0) > self.MAX_BODY:
+                self._json(413, {"ok": False, "error": "запит надто великий (ліміт 64 МБ)"})
+                return
+        except ValueError:
+            pass
         if path == "/retouch-skin":
-            self._handle_retouch()
+            with PIPELINE_LOCK:
+                self._handle_retouch()
             return
         if path == "/settings":
             try:
@@ -1562,7 +1584,8 @@ class Handler(BaseHTTPRequestHandler):
                 length = int(self.headers.get("Content-Length") or 0)
                 raw = self.rfile.read(length) if length else b"{}"
                 data = json.loads(raw.decode("utf-8", "replace"))
-                self._json(200, preview_mask_reply(data))
+                with PIPELINE_LOCK:
+                    self._json(200, preview_mask_reply(data))
             except Exception as error:
                 log("ПОМИЛКА /preview_mask:", repr(error))
                 self._json(500, {"ok": False, "error": str(error)})
@@ -1589,7 +1612,8 @@ class Handler(BaseHTTPRequestHandler):
             height = int(payload["height"])
             pixels = base64.b64decode(payload["pixels"], validate=False)
             log(f"Розшифровано: {width}×{height}, {len(pixels)} байт пікселів (очікувалось {width*height*3})")
-            faces, detector, attempts, elapsed_ms = detect_faces(pixels, width, height)
+            with PIPELINE_LOCK:
+                faces, detector, attempts, elapsed_ms = detect_faces(pixels, width, height)
             last_diag["count"] = len(faces)
             last_diag["detector"] = detector
             last_diag["elapsed_ms"] = elapsed_ms
@@ -1685,7 +1709,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    log(f"Запуск локального рушія Retouch Studio 1.0.0-beta (збірка 1.6.6) · python {sys.version.split()[0]}")
+    log(f"Запуск локального рушія Retouch Studio 1.0.0-beta (збірка 1.6.7) · python {sys.version.split()[0]}")
     info = model_info()
     if "size" in info:
         log(f"Модель (тільки читання): {info['path']} · {info['size']} байт · sha1 {info['sha1_8']} · "
