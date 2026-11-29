@@ -663,7 +663,17 @@ def detect_faces(pixels, width, height):
     faces, detector_name = cross_validate(candidates)
     before_q = len(faces)
     faces = face_quality_filter(faces, arr)
-    log(f"Фінал: {len(faces)} рамок (з {before_q}; фальш-детекцій відсіяно: {before_q - len(faces)}) · {detector_name}")
+    # Підказка «хто на фото» ОДРАЗУ після пошку облич (без ретуші):
+    # beard-оцінка по кожній рамці → man/woman. Дитину рушій поки не відрізняє.
+    for f in faces:
+        try:
+            bs = _beard_score(arr, (f["x"], f["y"], f["w"], f["h"]))
+            f["beard"] = round(bs, 3)
+            f["subject"] = "man" if bs > 0.22 else "woman"
+        except Exception:
+            f["subject"] = "woman"
+    log(f"Фінал: {len(faces)} рамок (з {before_q}; фальш-детекцій відсіяно: {before_q - len(faces)}) · {detector_name}"
+        + (" · хто: " + ", ".join(f.get("subject", "?") for f in faces) if faces else ""))
     return faces, detector_name, attempts, int((time.time() - total_t0) * 1000)
 
 
@@ -803,7 +813,7 @@ def retouch_skin(pixels, width, height, faces_in, strength=35):
 # moles=0 ЗА ЗАМОВЧУВАННЯМ → родинки ЗАЛИШАЮТЬСЯ (користувач сам вмикає їх прибирання).
 
 ENGINE_VERSION = "1.0.0-beta"
-ENGINE_BUILD = "1.6.5"   # мітка збірки: панель звіряє її зі своєю (build-версія)
+ENGINE_BUILD = "1.6.6"   # мітка збірки: панель звіряє її зі своєю (build-версія)
 
 EFFECT_DEFAULTS = {
     # Політика 1.6: усі ефекти = 0 за замовчуванням, крім Згладжування 35.
@@ -1675,7 +1685,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    log(f"Запуск локального рушія Retouch Studio 1.0.0-beta (збірка 1.6.5) · python {sys.version.split()[0]}")
+    log(f"Запуск локального рушія Retouch Studio 1.0.0-beta (збірка 1.6.6) · python {sys.version.split()[0]}")
     info = model_info()
     if "size" in info:
         log(f"Модель (тільки читання): {info['path']} · {info['size']} байт · sha1 {info['sha1_8']} · "

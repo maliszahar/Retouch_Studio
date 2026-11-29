@@ -23,7 +23,7 @@ let currentDocument = null;
 let previewImage = null;          // {width, height} джерела прев’ю
 /* НОМЕР ЗБІРКИ: виден у заголовку вікна і в чіпі рушія — щоб завжди було
    видно, яка збірка встановлена (легко перевірити перед відкатом на стару). */
-const BUILD_VERSION = "1.6.5";
+const BUILD_VERSION = "1.6.6";
 let originalPreviewURI = null;    // dataURI/BlobURL оригіналу (ДО ретуші)
 let retouchedPreviewURI = null;   // dataURI композита з шарами ретуші (ПІСЛЯ)
 let previewIsRetouched = false;   // що зараз показано у вікні плагіна
@@ -891,7 +891,7 @@ function cleanFaceList(faces) {
       const iy = Math.max(0, Math.min(y + h, g.y + g.h) - Math.max(y, g.y));
       if (ix * iy > 0.50 * Math.min(w * h, g.w * g.h)) { dup = true; break; }
     }
-    if (!dup) kept.push({ x, y, w, h });
+    if (!dup) kept.push({ x, y, w, h, subject: f.subject || null });
   }
   diag(`ОБЛИЧЧЯ: сиро ${(faces || []).length} → чисто ${kept.length} (фальш/дублікати відсіяно)`);
   return kept.sort((a, b) => (a.x - b.x) || ((a.y || 0) - (b.y || 0)));
@@ -913,15 +913,15 @@ function renderFaceChips() {
     chip.className = "face-chip" + (selectedFaces.has(index) ? " selected" : "");
     /* ЗАВЖДИ цифра: вибір показуємо ЗЕЛЕНОЮ ОБВОДКОЮ, не галочкою. */
     chip.textContent = String(index + 1);
-    chip.title = `Обличчя ${index + 1}: клік — ретушувати лише його (повторний клік — зняти вибір)`;
+    chip.title = `Обличчя ${index + 1}: клік — ретушувати лише ЦЮ людину (галочка одна: клік по іншій перемикає; повторний — зняти)`;
     chip.addEventListener("click", () => toggleFaceSelect(index));
     wrap.appendChild(chip);
   });
 }
 function toggleFaceSelect(index) {
   if (selectedFaces.has(index)) selectedFaces.delete(index);
-  else selectedFaces.add(index);
-  diag(`ВИБІР: клік по обличчю ${index + 1} · тепер вибрано: ${selectedFaces.size ? [...selectedFaces].sort((a, b) => a - b).join(", ") : "усі"}`);
+  else selectedFaces = new Set([index]);   // галочка тільки ОДНА: новий клік перемикає на іншу людину
+  diag(`ВИБІР: клік по обличчю ${index + 1} · вибрана людина: ${selectedFaces.size ? [...selectedFaces].sort((a, b) => a - b).join(", ") : "немає (ретуш усіх)"}`);
   flashFaceOutline(index, 4000);   // зелена обводка саме цієї людини на 4 с
   const overlay = $("faceOverlay");
   if (overlay) overlay.style.display = "block";
@@ -975,7 +975,7 @@ function drawFaceOverlay(faces) {
     box.style.width = `${face.w * 100}%`;
     box.style.height = `${face.h * 100}%`;
     box.textContent = `Обличчя ${index + 1}`;
-    box.title = "Клікніть, щоб ретушувати лише це обличчя (повторний клік — зняти вибір)";
+    box.title = "Клікніть, щоб ретушувати лише ЦЮ людину (галочка одна; повторний клік — зняти вибір)";
     box.addEventListener("pointerdown", (e) => { if (e.stopPropagation) e.stopPropagation(); });
     box.addEventListener("click", () => {
       if (selectedFaces.has(index)) { selectedFaces.delete(index); box.classList.remove("selected"); }
@@ -1073,6 +1073,16 @@ async function findFaces() {
     detectedFaces = cleanFaceList(data.faces || []);   // фільтр шуму/фальш + ЗЛІВА НАПРАВО
     detectedDocId = doc.id;
     subjectByFace = {};   // нові обличчя → нові профілі
+    /* «ХТО НА ФОТО» одразу після пошку (рушій дає subject у /detect): */
+    (detectedFaces || []).forEach((f, i) => { if (f.subject) subjectByFace[`Обличчя ${i + 1}`] = f.subject; });
+    updateSubjectInfo();
+    if ((detectedFaces || []).length === 1 && detectedFaces[0].subject) {
+      const sel = $("subjectSelect");
+      if (sel && sel.value === "auto") {
+        sel.value = detectedFaces[0].subject;
+        toast(`Хто на фото: ${SUBJECT_UK[detectedFaces[0].subject] || detectedFaces[0].subject} — помилка? зміни у списку вище`);
+      }
+    }
     lastSkinRef = null;
     personToken = data.person_token || null;
     personModel = data.person_model || null;
@@ -1904,7 +1914,7 @@ function updateSubjectInfo() {
   if (!keys.length) { info.style.display = "none"; return; }
   const sel = $("subjectSelect");
   const manual = sel && sel.value && sel.value !== "auto";
-  const parts = keys.map(k => `${k.replace("обличчя", "Людина")}: ${SUBJECT_UK[subjectByFace[k]] || subjectByFace[k]}`);
+  const parts = keys.map(k => `${k.replace(/обличчя/i, "Людина")}: ${SUBJECT_UK[subjectByFace[k]] || subjectByFace[k]}`);
   info.textContent = parts.join(" · ") + (manual ? " · у вас вручну (перебиває)" : " · рушій визначив (помилка — зміни список вище)");
   info.style.display = "block";
 }

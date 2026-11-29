@@ -97,3 +97,9 @@ body.ws-open .launcher{display:none !important}.workspace{position:relative;heig
 /* 1.6.4: слова на верхніх кнопках + обводка «знайти людину» */
 .btn-word{font-size:11px;color:#e8e4f5;margin-left:4px}
 .face-box.flash-outline{border:3px solid #45d97c;background:rgba(69,217,124,0.08);box-shadow:0 0 14px rgba(69,217,124,0.45);pointer-events:none}
+
+/* 1.6.6: верхні кнопки без обводок — як бокові зліва (рамку лишають тільки
+   акцентні: «1 · Обличчя» і кнопка ретуші) */
+.topbar .tool:not(.detect-button){border-color:transparent;background:transparent}
+.topbar .tool:not(.detect-button):hover{background:#2c2f36;border-color:transparent}
+.topbar .tool:not(.detect-button):active{background:#57438e}
