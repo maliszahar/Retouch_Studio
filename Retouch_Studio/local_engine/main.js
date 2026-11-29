@@ -23,7 +23,9 @@ let currentDocument = null;
 let previewImage = null;          // {width, height} джерела прев’ю
 /* НОМЕР ЗБІРКИ: виден у заголовку вікна і в чіпі рушія — щоб завжди було
    видно, яка збірка встановлена (легко перевірити перед відкатом на стару). */
-const BUILD_VERSION = "1.7.3";
+const BUILD_VERSION = "1.7.4";
+// Ця збірка змінює лише панель: рушій 1.7.3 лишився незмінним.
+const COMPATIBLE_ENGINE_BUILDS = ["1.7.3", "1.7.4"];
 let originalPreviewURI = null;    // dataURI/BlobURL оригіналу (ДО ретуші)
 let retouchedPreviewURI = null;   // dataURI композита з шарами ретуші (ПІСЛЯ)
 let previewIsRetouched = false;   // що зараз показано у вікні плагіна
@@ -364,7 +366,7 @@ function updateEngineUi() {
     }
     $("engineChipText").textContent = localEngineReady ? deviceText : "Чекаю на сервер…";
     chip.title = localEngineReady
-      ? `Рушій працює через ${engineUrl} · збірка ${BUILD_VERSION}`
+      ? `Рушій працює через ${engineUrl} · рушій ${engineBuild || "невідома"} · панель ${BUILD_VERSION}`
       : "Чекаю, поки запуститься рушій. Якщо довго — один раз запустіть REGISTER_START_BUTTON.bat (робить автостарт при вході Windows).";
   }
   const status = $("engineStatusLine");
@@ -404,11 +406,11 @@ async function probeEngineInner(verbose) {
       const eb = r.engineBuild || null;
       if (eb && eb !== engineBuild) {
         engineBuild = eb;
-        if (eb !== BUILD_VERSION) {
+        if (COMPATIBLE_ENGINE_BUILDS.indexOf(eb) === -1) {
           diag(`УВАГА: ПАНЕЛЬ ${BUILD_VERSION} ≠ РУШІЙ ${eb} — онови відстаючу частину (панель = ccx + повний рестарт PS; рушій = server.py з ZIP + перезапуск START bat).`);
           if (!buildMismatchToasted) { buildMismatchToasted = true; toast(`Версії різні: панель ${BUILD_VERSION} / рушій ${eb} — онови відстаючу`); }
         } else {
-          diag(`ВЕРСІЇ збігаються: панель ${BUILD_VERSION} = рушій ${eb} ✓`);
+          diag(`ВЕРСІЇ сумісні: панель ${BUILD_VERSION}, рушій ${eb} ✓`);
         }
       } else if (!eb && engineBuild !== "невідома") {
         engineBuild = "невідома";
@@ -682,6 +684,7 @@ function layoutPhoto() {
     el.style.width = sp(dispW); el.style.height = sp(dispH);
   });
   lastPhotoRect = { left: L, top: T, width: dispW, height: dispH };
+  positionFaceChips(); // при зумі/переміщенні іконки залишаються поза обличчями
   return lastPhotoRect;
 }
 function setZoom(newZoom, anchor) {
@@ -996,6 +999,40 @@ function faceProfileLabel(index) {
   const profile = faceProfile(index);
   return SUBJECT_UK[profile === "auto" && face ? face.subject : profile] || "не визначено";
 }
+// Пріоритет: над головою, потім ліворуч/праворуч. Усі координати — в
+// екранних пікселях: розмір кнопки не змінюється разом із зумом фото.
+function faceChipPositions(faces, photo, viewport, size) {
+  const gap = 6, placed = [], result = [];
+  const intersects = (a, b) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+  const bounds = {x: -photo.left, y: -photo.top, w: viewport.w, h: viewport.h};
+  const boxes = faces.map(f => ({x:f.x * photo.width, y:f.y * photo.height, w:f.w * photo.width, h:f.h * photo.height}));
+  boxes.forEach(box => {
+    const x = box.x + box.w / 2 - size / 2;
+    const y = box.y - size - gap - box.h * 0.40; // невеликий запас на волосся
+    const sideY = box.y + box.h * 0.25 - size / 2;
+    const candidates = [{x, y}, {x:box.x - size - gap, y:sideY}, {x:box.x + box.w + gap, y:sideY}];
+    let chosen = null;
+    for (const p of candidates) {
+      const r = {x:p.x, y:p.y, w:size, h:size};
+      if (r.x < bounds.x || r.y < bounds.y || r.x + size > bounds.x + bounds.w || r.y + size > bounds.y + bounds.h) continue;
+      if (boxes.some(f => intersects(r, f)) || placed.some(f => intersects(r, f))) continue;
+      chosen = r; break;
+    }
+    result.push(chosen);
+    if (chosen) placed.push(chosen);
+  });
+  return result;
+}
+function positionFaceChips() {
+  const wrap = $("faceChips");
+  if (!wrap || !lastPhotoRect || !detectedFaces.length) return;
+  const positions = faceChipPositions(detectedFaces, lastPhotoRect, frameSize(), 26);
+  for (let i = 0; i < wrap.children.length; i++) {
+    const chip = wrap.children[i], p = positions[i];
+    chip.style.display = p ? "flex" : "none";
+    if (p) { chip.style.left = `${Math.round(p.x)}px`; chip.style.top = `${Math.round(p.y)}px`; }
+  }
+}
 function renderFaceChips() {
   const wrap = $("faceChips");
   if (!wrap) return;
@@ -1006,9 +1043,6 @@ function renderFaceChips() {
     chip.type = "button";
     chip.className = "face-chip" + (selectedFaces.has(index) ? " selected" : "");
     chip.textContent = String(index + 1);
-    // Координати прив'язані до фото: переміщуються разом із масштабом і панорамою.
-    chip.style.left = `${Math.max(0, Math.min(95, (face.x + face.w) * 100))}%`;
-    chip.style.top = `${Math.max(0, Math.min(95, face.y * 100))}%`;
     chip.title = `Людина ${index + 1} · ${faceProfileLabel(index)} — вибрати`;
     chip.setAttribute("aria-label", chip.title);
     chip.addEventListener("pointerdown", e => { if (e.stopPropagation) e.stopPropagation(); });
@@ -1016,12 +1050,13 @@ function renderFaceChips() {
     chip.addEventListener("click", () => toggleFaceSelect(index));
     wrap.appendChild(chip);
   });
+  positionFaceChips();
 }
 function toggleFaceSelect(index) {
   if (retouchBusy || !detectedFaces[index]) return;
   selectedFaces = new Set([index]); // завжди одна людина, повторний клік не вибирає всіх
   diag(`ВИБІР: людина ${index + 1}`);
-  hideRetouchMask();
+  if (maskRequested) showRetouchMask(); // маска лишається увімкненою і переходить до нового вибору
   flashFaceOutline(index, 2000);
   renderFaceChips();
   updateSubjectInfo();
@@ -1142,6 +1177,7 @@ async function findFaces() {
     if (data.engine_version && String(data.engine_version) !== "1.0.0-beta") {
       diag(`УВАГА: рушій v${data.engine_version}, а плагін розрахований на 1.0.0-beta — оновіть server.py (HOW_TO_UPDATE.txt у папці рушія).`);
     }
+    hideRetouchMask(); // після нового пошуку старий вибір і його маска недійсні
     selectedFaces = new Set(); // людина вибирається тільки вручну натисканням цифри
     updateSubjectInfo();
     setTimeout(() => autoPickPreset("пошук облич"), 400);
@@ -1476,6 +1512,13 @@ async function retouchSkinTest() {
   if (retouchBusy) return;
   const faceIndex = currentFaceIndex();
   if (detectedDocId !== doc.id || faceIndex < 0) { toast("Спершу знайдіть і виберіть одну людину."); return; }
+  // Кольорова маска не відокремлює руки іншої людини, навіть якщо її
+  // обличчя поза кропом. Тимчасово не запускаємо ретуш групового фото.
+  if (detectedFaces.length > 1) {
+    diag("РЕТУШ ЗУПИНЕНО: на фото кілька людей; поточна маска не відокремлює їхні руки/тіла.");
+    toast("Ретуш сімейного фото тимчасово зупинено: маска ще не відділяє людей одна від одної.");
+    return;
+  }
   const selectedFace = detectedFaces[faceIndex];
   const faceKey = selectedFaceKey(doc.id, faceIndex);
   if (compareHidden) { toast("Спершу поверніть результат кнопкою «До/Після»."); return; }
@@ -1849,6 +1892,7 @@ async function refreshRetouchPreview(doc, silent) {
     photo.style.display = "block";
     await smartWaitImage(photo, retouchedPreviewURI, 12000, "RS·композит dataURI");
     previewIsRetouched = true;
+    if (maskRequested) showRetouchMask(); // після зміни прев’ю маску переобчислюємо
     log("ПІСЛЯ: прев’ю показує результат. «До / Після» перемикає оригінал ↔ результат.");
   } catch (error) {
     log(`ПІСЛЯ: прев’ю результату не вдалось (${errorText(error)}) — результат дивіться у документі Photoshop.`);
@@ -2062,8 +2106,9 @@ $("subjectSelect").addEventListener("change", (e) => {
   renderFaceChips();
 });
 $("previewMaskButton").addEventListener("click", () => {
-  if (maskOverlayEl) hideRetouchMask(); else showRetouchMask();
+  if (maskRequested) hideRetouchMask(); else showRetouchMask();
 });
+$("neckOn").addEventListener("change", () => { if (maskRequested) showRetouchMask(); });
 $("closeSettingsButton").addEventListener("click", () => {
   const drawer = $("settingsDrawer");
   if (drawer) drawer.classList.remove("show");
@@ -2377,17 +2422,27 @@ function flashFaceOutline(index, ms) {
   }, ms || 2000);
 }
 
-// Маска є орієнтовною: побудована на зменшеному JPEG, а не на оригінальних пікселях.
+// Увімкнений стан зберігаємо навіть під час запиту. Номер запиту не дає
+// пізній відповіді повернути маску після вимкнення чи перемикання людини.
 let maskOverlayEl = null;
-let maskHideTimer = null;
+let maskRequested = false;
 let maskRequestId = 0;
+function removeMaskImage() {
+  if (maskOverlayEl) { try { maskOverlayEl.remove(); } catch (_) {} maskOverlayEl = null; }
+}
+function setMaskButtonState(on) {
+  const button = $("previewMaskButton");
+  if (button) { button.classList.toggle("mask-active", on); button.setAttribute("aria-pressed", on ? "true" : "false"); }
+}
 async function showRetouchMask() {
   const index = currentFaceIndex();
   if (index < 0) { toast("Спершу виберіть людину за номером."); return; }
   if (!localEngineReady || !engineUrl) { toast("Рушій не підключено — маска недоступна."); return; }
   const photo = $("photoImage");
   if (!photo || photo.src.indexOf("data:image/jpeg;base64,") !== 0) { toast("Спершу відкрийте фото."); return; }
-  hideRetouchMask();
+  maskRequested = true;
+  setMaskButtonState(true);
+  removeMaskImage();
   const requestId = ++maskRequestId;
   try {
     const response = await fetch(`${engineUrl}/preview_mask`, {
@@ -2395,29 +2450,30 @@ async function showRetouchMask() {
       body: JSON.stringify({ jpeg: photo.src.split(",")[1], faces: [detectedFaces[index]], neck: $("neckOn").checked })
     });
     const data = await response.json();
-    if (requestId !== maskRequestId || currentFaceIndex() !== index) return;
+    if (!maskRequested || requestId !== maskRequestId || currentFaceIndex() !== index) return;
     if (!response.ok || !data || !data.ok || !data.png) throw new Error((data && data.error) || "немає маски");
     const img = document.createElement("img");
     img.id = "maskPreviewOverlay";
     img.src = `data:image/png;base64,${data.png}`;
-    img.alt = "Орієнтовна маска шкіри вибраної людини";
+    img.alt = "Орієнтовна маска за кольором біля обличчя";
     img.style.cssText = "position:absolute;left:0;top:0;pointer-events:none;z-index:2;";
     photo.parentElement.appendChild(img);
     maskOverlayEl = img;
     layoutPhoto();
-    diag(`МАСКА: орієнтовна шкіра людини ${index + 1} на прев’ю; інші ефекти можуть мати інші межі.`);
-    toast("Орієнтовна маска шкіри вибраної людини; перевірте краї у Photoshop.");
-    maskHideTimer = setTimeout(hideRetouchMask, 8000);
+    diag(`МАСКА: колір у ділянці обличчя ${index + 1}; належність шкіри конкретній людині не визначається.`);
+    toast("Маска орієнтовна: колір біля обличчя, не виділення тіла людини.");
   } catch (error) {
-    if (requestId !== maskRequestId) return;
+    if (!maskRequested || requestId !== maskRequestId) return;
+    hideRetouchMask();
     diag(`МАСКА: помилка: ${errorText(error)}`);
     toast(`Маску не побудовано: ${errorText(error)}`);
   }
 }
 function hideRetouchMask() {
+  maskRequested = false;
   maskRequestId++;
-  if (maskHideTimer) { clearTimeout(maskHideTimer); maskHideTimer = null; }
-  if (maskOverlayEl) { try { maskOverlayEl.remove(); } catch (_) {} maskOverlayEl = null; }
+  setMaskButtonState(false);
+  removeMaskImage();
 }
 
 /* ---------- Відновлення рушія БЕЗ перезавантаження Photoshop ----------

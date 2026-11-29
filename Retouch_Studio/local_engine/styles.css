@@ -139,3 +139,7 @@ output.show{opacity:1}
 #moveTool,#brushTool,#eraseTool{border-color:transparent;box-shadow:none}
 /* UXP не завжди відображає CSS grid: список зон — надійний flex. */
 .check-grid{display:flex;flex-wrap:wrap;gap:7px}.check-grid label{min-width:90px;color:#ddd}
+/* 1.7.4: видно, що маску увімкнено до повторного натискання. */
+#previewMaskButton.mask-active{background:#325344;color:#fff;border-color:transparent}
+
+.image-frame .face-chips{margin-left:0}

@@ -33,15 +33,13 @@ const imaging = {getPixels: async()=>({imageData:{width:400,height:400,getData:a
 ${functions}
 (async()=>{
   assert.equal(faceProfileLabel(0),'чоловік'); assert.equal(faceProfileLabel(1),'дитина');
+  await retouchSkinTest(); assert.equal(posts.length,0); assert(messages.some(x=>x.includes('сімейного фото'))); // чужа рука може бути поряд
+  detectedFaces = [detectedFaces[0]];
   await retouchSkinTest(); assert.equal(posts.length,1); assert.equal(posts[0].subject,'man'); assert.deepEqual(lastRetouchLayers,[1]);
   await retouchSkinTest(); assert.equal(posts.length,1); // повторне накладання заблоковано
-  selectedFaces = new Set([1]); await retouchSkinTest();
-  assert.equal(posts.length,2); assert.equal(posts[1].subject,'child'); assert.deepEqual(lastRetouchLayers,[1,2]); assert.deepEqual(deleted,[]);
-  assert.equal(effectLayersFaceKey,selectedFaceKey(1,1));
-  selectedFaces = new Set([0]); detectedFaces[1] = {x:.2,y:.15,w:.15,h:.2}; processedFaceKeys.clear();
-  await retouchSkinTest(); assert.equal(posts.length,2); assert(messages.some(x=>x.includes('надто близько')));
-  selectedFaces = new Set(); await retouchSkinTest(); assert.equal(posts.length,2);
-  console.log('OK: профілі окремо, одна людина, попередні шари, захист від повтору і близьких облич');
+  assert.equal(effectLayersFaceKey,selectedFaceKey(1,0));
+  selectedFaces = new Set(); await retouchSkinTest(); assert.equal(posts.length,1);
+  console.log('OK: профілі, захист сімейного фото та від повторної ретуші');
 })().catch(e=>{console.error(e); process.exitCode=1;});
 `;
 vm.runInNewContext(script, {assert, console, process, setInterval, clearInterval, Uint8Array, Set, Math, Date});
