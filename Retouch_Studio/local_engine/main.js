@@ -23,7 +23,7 @@ let currentDocument = null;
 let previewImage = null;          // {width, height} джерела прев’ю
 /* НОМЕР ЗБІРКИ: виден у заголовку вікна і в чіпі рушія — щоб завжди було
    видно, яка збірка встановлена (легко перевірити перед відкатом на стару). */
-const BUILD_VERSION = "1.7.2";
+const BUILD_VERSION = "1.7.3";
 let originalPreviewURI = null;    // dataURI/BlobURL оригіналу (ДО ретуші)
 let retouchedPreviewURI = null;   // dataURI композита з шарами ретуші (ПІСЛЯ)
 let previewIsRetouched = false;   // що зараз показано у вікні плагіна
@@ -527,7 +527,7 @@ let autoPresetBusy = false;
 let autoPresetPending = false;
 async function autoPickPreset(contextLabel) {
   const toggle = $("autoPresetToggle");
-  if (!toggle || !toggle.checked) { diag("АВТО-ПРЕСЕТ: вимкнений галочкою «Авто» — пропуск"); return; }
+  if (!toggle || !toggle.checked || retouchBusy) { diag("АВТО-ПРЕСЕТ: вимкнений або ретуш триває — пропуск"); return; }
   const photo = $("photoImage");
   if (!photo || !photo.src || photo.src.indexOf("data:image/jpeg;base64,") !== 0) {
     diag("АВТО-ПРЕСЕТ: прев'ю ще не готове (немає jpeg) — спробуємо пізніше");
@@ -546,10 +546,11 @@ async function autoPickPreset(contextLabel) {
     }));
     const response = await fetch(`${engineUrl}/auto_preset`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "text/plain" },
       body: JSON.stringify({ jpeg, faces })
     });
     const data = await response.json();
+    if (!toggle.checked || retouchBusy) return;
     if (data && data.ok && data.preset) {
       const select = $("presetSelect");
       const known = select && Array.prototype.some.call(select.options, o => o.value === data.preset);
@@ -985,7 +986,11 @@ function selectedFaceKey(docId, index) {
   const f = detectedFaces[index];
   return f ? `${docId}:${Math.round(f.x * 1000)}:${Math.round(f.y * 1000)}` : null;
 }
-function faceProfile(index) { return subjectOverrides[index] || "auto"; }
+function faceProfile(index) {
+  // Початкова підказка видима в списку і реально передається рушію;
+  // ручне виправлення зберігається окремо для кожної людини.
+  return subjectOverrides[index] || (detectedFaces[index] && detectedFaces[index].subject) || "auto";
+}
 function faceProfileLabel(index) {
   const face = detectedFaces[index];
   const profile = faceProfile(index);
@@ -1007,6 +1012,7 @@ function renderFaceChips() {
     chip.title = `Людина ${index + 1} · ${faceProfileLabel(index)} — вибрати`;
     chip.setAttribute("aria-label", chip.title);
     chip.addEventListener("pointerdown", e => { if (e.stopPropagation) e.stopPropagation(); });
+    chip.addEventListener("mousedown", e => { if (e.stopPropagation) e.stopPropagation(); });
     chip.addEventListener("click", () => toggleFaceSelect(index));
     wrap.appendChild(chip);
   });
@@ -1015,7 +1021,8 @@ function toggleFaceSelect(index) {
   if (retouchBusy || !detectedFaces[index]) return;
   selectedFaces = new Set([index]); // завжди одна людина, повторний клік не вибирає всіх
   diag(`ВИБІР: людина ${index + 1}`);
-  flashFaceOutline(index, 4000);
+  hideRetouchMask();
+  flashFaceOutline(index, 2000);
   renderFaceChips();
   updateSubjectInfo();
   updateStepsPill();
@@ -1027,49 +1034,16 @@ function updateStepsPill() {
   const index = currentFaceIndex();
   pill.textContent = index < 0 ? "Знайдіть та виберіть людину" : `Вибрано людину ${index + 1} · ретуш по одній`;
 }
-let overlayFadeTimer = null;
-/* 1.0.0-beta: зелена рамка обличчя через 5 с гасне (0.28 прозорості), щоб не
-   заважала дивитись на фото; вибране обличчя лишається помітним. Оживає
-   при русі миші над фото, кліку по рамці чи квадратику вибору. */
-function armOverlayFade() {
-  const overlay = $("faceOverlay");
-  if (!overlay) return;
-  if (overlay.style.display === "none") return;   // після ретуші рамки не повертаються
-  overlay.classList.remove("faded");
-  if (overlayFadeTimer) { clearTimeout(overlayFadeTimer); overlayFadeTimer = null; }
-  if (!(detectedFaces || []).length) return;
-  overlayFadeTimer = setTimeout(() => { try { overlay.classList.add("faded"); } catch (_) {} }, 2000);   // рамки зникають за 2 с
-}
+// Після пошуку показуємо лише цифри. Рамка з'являється тільки від кліку.
 function drawFaceOverlay(faces) {
   const overlay = $("faceOverlay");
+  if (faceFlashTimer) { clearTimeout(faceFlashTimer); faceFlashTimer = null; }
   clearOverlay(overlay);
+  overlay.style.display = "none";
   layoutPhoto();
-  faces.forEach((face, index) => {
-    const box = document.createElement("div");
-    box.className = "face-box" + (selectedFaces.has(index) ? " selected" : "");
-    box.style.left = `${face.x * 100}%`;
-    box.style.top = `${face.y * 100}%`;
-    box.style.width = `${face.w * 100}%`;
-    box.style.height = `${face.h * 100}%`;
-    /* 1.7.1: «хто є хто» ПРЯМО на рамці — видно одразу, без пошуків по панелі. */
-    const subjUk = face.subject ? (SUBJECT_UK[face.subject] || face.subject) : "";
-    box.textContent = `Обличчя ${index + 1}${subjUk ? " · " + subjUk : ""}`;
-    box.title = "Клікніть, щоб ретушувати лише ЦЮ людину (галочка одна; повторний клік — зняти вибір)";
-    box.addEventListener("pointerdown", (e) => { if (e.stopPropagation) e.stopPropagation(); });
-    /* 1.6.8 (п.2.7): клік по РАМЦІ = той самий радіо-вибір, що й по цифрі
-     (раніше рамка ДОВДАВАЛА до вибору — порушувала «тільки одна»). */
-    box.addEventListener("click", () => toggleFaceSelect(index));
-    overlay.appendChild(box);
-  });
-  overlay.classList.toggle("has-selection", selectedFaces.size > 0);
-  overlay.style.display = "block";
   renderFaceChips();
   updateStepsPill();
-  armOverlayFade();
 }
-/* Оживлення рамок рухом миші ВИДАЛЕНО (відгук 1.3.9): рамки з'являються
-   тільки після пошуку облич, кліку по рамці/цифрі — і більше НІКОЛИ самі.
-   Саме цей обробник повертав рамки після ретуші й при кожному наведенні. */
 function bytesToBase64(bytes) {
   let binary = "";
   const chunkSize = 0x8000;
@@ -1168,7 +1142,7 @@ async function findFaces() {
     if (data.engine_version && String(data.engine_version) !== "1.0.0-beta") {
       diag(`УВАГА: рушій v${data.engine_version}, а плагін розрахований на 1.0.0-beta — оновіть server.py (HOW_TO_UPDATE.txt у папці рушія).`);
     }
-    selectedFaces = detectedFaces.length ? new Set([0]) : new Set();
+    selectedFaces = new Set(); // людина вибирається тільки вручну натисканням цифри
     updateSubjectInfo();
     setTimeout(() => autoPickPreset("пошук облич"), 400);
     compareHidden = false;
@@ -1972,6 +1946,8 @@ async function openWorkspace() {
   detectedFaces = [];
   detectedDocId = null;
   selectedFaces = new Set();
+  updateSubjectInfo();
+  hideRetouchMask();
   personToken = null;
   personModel = null;
   lastSkinRef = null;
@@ -2047,6 +2023,7 @@ function updatePresetTitle() {
   select.title = option ? `Пресет: ${option.textContent}` : "Пресет ретуші";
 }
 $("presetSelect").addEventListener("change", event => { updatePresetTitle(); usePreset(event.target.value); });
+$("autoPresetToggle").addEventListener("change", event => { if (event.target.checked) autoPickPreset("увімкнення Авто"); });
 updatePresetTitle();
 document.querySelectorAll(".setting-slider").forEach(input => input.addEventListener("input", () => onSliderLive(input)));
 $("mixSlider").addEventListener("input", event => {
@@ -2065,19 +2042,21 @@ $("settingsButton").addEventListener("click", () => {
   if (drawer) drawer.classList.toggle("show");
 });
 function updateSubjectInfo() {
-  const info = $("subjectInfo"), sel = $("subjectSelect");
+  const info = $("subjectInfo"), sel = $("subjectSelect"), section = $("subjectGroup");
   if (!info || !sel) return;
   const index = currentFaceIndex();
+  if (section) section.style.display = index < 0 ? "none" : "block";
   sel.disabled = index < 0 || retouchBusy;
   sel.value = index < 0 ? "auto" : faceProfile(index);
   info.style.display = "block";
   info.textContent = index < 0 ? "Спочатку знайдіть і виберіть людину на фото." :
-    `Людина ${index + 1}: ${faceProfileLabel(index)}${faceProfile(index) === "auto" ? " (припущення)" : " (вручну)"}. Якщо це дитина, виберіть її вручну.`;
+    `Людина ${index + 1}: ${faceProfileLabel(index)}${subjectOverrides[index] ? " (вручну)" : " (припущення, перевірте)"}. Якщо це дитина, виберіть її вручну.`;
 }
 $("subjectSelect").addEventListener("change", (e) => {
   const index = currentFaceIndex();
   if (index < 0 || retouchBusy) return;
-  subjectOverrides[index] = e.target.value;
+  if (e.target.value === "auto") delete subjectOverrides[index];
+  else subjectOverrides[index] = e.target.value;
   diag(`ПРОФІЛЬ: людина ${index + 1} → ${e.target.value}`);
   updateSubjectInfo();
   renderFaceChips();
@@ -2373,72 +2352,70 @@ setPanelState();
   } catch (_) {}
 })();
 
-/* ---------- ЗНАЙТИ ЛЮДИНУ (1.6.4): клік по цифрі збоку → зелена обводка САМЕ
-   цієї людини на фото на 4 с (рамки після ретуші не повертаються, але
-   навігація «хто є хто» — не ретуш-оверлей, тому дозволена по кліку). */
+/* Одна тимчасова рамка: попередній таймер і рамку прибираємо відразу,
+   щоб швидкі кліки не показували кількох вибраних людей одночасно. */
+let faceFlashTimer = null;
 function flashFaceOutline(index, ms) {
-  try {
-    const overlay = $("faceOverlay");
-    const face = (detectedFaces || [])[index];
-    if (!overlay || !face) return;
-    const box = document.createElement("div");
-    box.className = "face-box flash-outline";
-    box.style.left = `${face.x * 100}%`;
-    box.style.top = `${face.y * 100}%`;
-    box.style.width = `${face.w * 100}%`;
-    box.style.height = `${face.h * 100}%`;
-    /* 1.7.1: «хто є хто» ПРЯМО на рамці — видно одразу, без пошуків по панелі. */
-    const subjUk = face.subject ? (SUBJECT_UK[face.subject] || face.subject) : "";
-    box.textContent = `Обличчя ${index + 1}${subjUk ? " · " + subjUk : ""}`;
-    overlay.appendChild(box);
-    overlay.classList.remove("faded");
-    overlay.style.display = "block";
-    setTimeout(() => { try { box.remove(); overlay.classList.add("faded"); } catch (_) {} }, ms || 4000);
-  } catch (_) {}
+  const overlay = $("faceOverlay"), face = detectedFaces[index];
+  if (!overlay || !face) return;
+  if (faceFlashTimer) clearTimeout(faceFlashTimer);
+  clearOverlay(overlay);
+  const box = document.createElement("div");
+  box.className = "face-box flash-outline";
+  box.style.left = `${face.x * 100}%`;
+  box.style.top = `${face.y * 100}%`;
+  box.style.width = `${face.w * 100}%`;
+  box.style.height = `${face.h * 100}%`;
+  box.textContent = `Людина ${index + 1}`;
+  overlay.appendChild(box);
+  overlay.classList.remove("faded");
+  overlay.style.display = "block";
+  faceFlashTimer = setTimeout(() => {
+    clearOverlay(overlay);
+    overlay.style.display = "none";
+    faceFlashTimer = null;
+  }, ms || 2000);
 }
 
-/* ---------- «ДЕ РЕТУШ?» (1.5.0): зелений = буде ретуш, червоний = ні ----------
-   Рушій малює масу ПО ПРЕВ'Ю (шкіра-евристика + рамки облич) → PNG лягає
-   точно над фото. Останній шар не чіпається — це тільки показ. */
+// Маска є орієнтовною: побудована на зменшеному JPEG, а не на оригінальних пікселях.
 let maskOverlayEl = null;
 let maskHideTimer = null;
+let maskRequestId = 0;
 async function showRetouchMask() {
-  if (!localEngineReady || !engineUrl) { toast("Рушій не підключено — маса недоступна."); return; }
+  const index = currentFaceIndex();
+  if (index < 0) { toast("Спершу виберіть людину за номером."); return; }
+  if (!localEngineReady || !engineUrl) { toast("Рушій не підключено — маска недоступна."); return; }
   const photo = $("photoImage");
   if (!photo || photo.src.indexOf("data:image/jpeg;base64,") !== 0) { toast("Спершу відкрийте фото."); return; }
-  const jpeg = photo.src.split(",")[1];
-  /* 1.6.9: маска показує СТАН ВИБОРУ: без галочки — усі люди; вибрана
-     одна — тільки вона (зелений на ній, решта червоні). */
-  const maskFaces = selectedFaces.size
-    ? (detectedFaces || []).filter((_, i) => selectedFaces.has(i))
-    : (detectedFaces || []);
+  hideRetouchMask();
+  const requestId = ++maskRequestId;
   try {
     const response = await fetch(`${engineUrl}/preview_mask`, {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ jpeg, faces: maskFaces })
+      method: "POST", headers: { "Content-Type": "text/plain" },
+      body: JSON.stringify({ jpeg: photo.src.split(",")[1], faces: [detectedFaces[index]], neck: $("neckOn").checked })
     });
     const data = await response.json();
-    if (!data || !data.ok || !data.png) { toast("Масу не побудовано: " + (data.error || "?")); return; }
-    hideRetouchMask();
-    const frame = photo.parentElement;
+    if (requestId !== maskRequestId || currentFaceIndex() !== index) return;
+    if (!response.ok || !data || !data.ok || !data.png) throw new Error((data && data.error) || "немає маски");
     const img = document.createElement("img");
     img.id = "maskPreviewOverlay";
     img.src = `data:image/png;base64,${data.png}`;
-    img.alt = "Маса ретуші";
-    /* 1.7.1: БЕЗ inset/margin:auto — вони конфліктували з left/top/width/height
-     від layoutPhoto → при зумі маска «розповзалась». Позицію дає ЛИШЕ layoutPhoto. */
+    img.alt = "Орієнтовна маска шкіри вибраної людини";
     img.style.cssText = "position:absolute;left:0;top:0;pointer-events:none;z-index:2;";
-    frame.appendChild(img);
+    photo.parentElement.appendChild(img);
     maskOverlayEl = img;
-    try { layoutPhoto(); } catch (_) {}   // одразу стати точно на фото
-    diag(`ДЕ РЕТУШ: зелений = буде ретуш, червоний = не торкаємось · у масці людей: ${maskFaces.length}${selectedFaces.size ? " (тільки вибрана)" : " (усі)"}`);
-    toast(selectedFaces.size ? "Маска ТІЛЬКИ вибраної людини (зніми галочку — покаже всіх)" : "Маска УСІХ людей (клік по цифрі — тільки одна)");
+    layoutPhoto();
+    diag(`МАСКА: орієнтовна шкіра людини ${index + 1} на прев’ю; інші ефекти можуть мати інші межі.`);
+    toast("Орієнтовна маска шкіри вибраної людини; перевірте краї у Photoshop.");
     maskHideTimer = setTimeout(hideRetouchMask, 8000);
   } catch (error) {
-    diag(`ДЕ РЕТУШ помилка: ${errorText(error)}`);
+    if (requestId !== maskRequestId) return;
+    diag(`МАСКА: помилка: ${errorText(error)}`);
+    toast(`Маску не побудовано: ${errorText(error)}`);
   }
 }
 function hideRetouchMask() {
+  maskRequestId++;
   if (maskHideTimer) { clearTimeout(maskHideTimer); maskHideTimer = null; }
   if (maskOverlayEl) { try { maskOverlayEl.remove(); } catch (_) {} maskOverlayEl = null; }
 }

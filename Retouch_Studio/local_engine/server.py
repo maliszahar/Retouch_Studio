@@ -837,7 +837,7 @@ def retouch_skin(pixels, width, height, faces_in, strength=35):
 # moles=0 ЗА ЗАМОВЧУВАННЯМ → родинки ЗАЛИШАЮТЬСЯ (користувач сам вмикає їх прибирання).
 
 ENGINE_VERSION = "1.0.0-beta"
-ENGINE_BUILD = "1.7.2"   # мітка збірки: панель звіряє її зі своєю (build-версія)
+ENGINE_BUILD = "1.7.3"   # мітка збірки: панель звіряє її зі своєю (build-версія)
 DEBUG_DUMP = os.environ.get("RS_DEBUG_DUMP", "") == "1"   # дамп фото на диск ТІЛЬКИ за явним дозволом
 PIPELINE_LOCK = threading.Lock()   # 1.6.7: ThreadingHTTPServer + спільні моделі → серіалізуємо важкі запити
 _MP_TASK_DET = None                # кеш mediapipe task-детектора (створюється один раз)
@@ -1415,77 +1415,46 @@ def retouch_pipeline(pixels, width, height, faces_in, params, skin_ref=None, per
 
 
 def preview_mask_reply(data):
-    """КНОПКА «ДЕ РЕТУШ?» (нове у 1.5.0): повертає PNG-маску ПО ПРЕВ'Ю:
-    зелений = тут буде ретуш (шкіра в зонах), червоний = не торкаємось.
-    Шкіра: евристика тону (Cr/Cb) ∪ розширені рамки облич; все інше червоніє
-    напівпрозоро. Розмір = прев'ю → в панелі кладеться точно над фото."""
-    import base64
+    """Орієнтовна маска шкіри лише в кропі однієї людини на JPEG-прев'ю.
+
+    Межі кропу як у панелі. Саме прев'ю менше за оригінал, тому точного
+    попіксельного збігу з результатом та іншими ефектами не обіцяємо.
+    """
     buf = base64.b64decode(data.get("jpeg") or "")
     if not buf or np is None or cv2 is None:
         return {"ok": False, "error": "немає прев'ю або бібліотек"}
     bgr = cv2.imdecode(np.frombuffer(buf, dtype=np.uint8), cv2.IMREAD_COLOR)
     if bgr is None:
         return {"ok": False, "error": "jpeg не розпізнано"}
-    arr = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)   # imdecode дає BGR — конвеєр працює в RGB
-    if max(arr.shape[0], arr.shape[1]) > 12000 or arr.shape[0] * arr.shape[1] > 80000000:
-        return {"ok": False, "error": "зображення завелике (jpeg-бомба відхилено)"}   # 1.6.8 (п.1.2)
+    arr = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
     h, w = arr.shape[:2]
-    ycrcb = cv2.cvtColor(arr, cv2.COLOR_RGB2YCrCb).astype(np.float32)
-    Y, Cr, Cb = ycrcb[:, :, 0], ycrcb[:, :, 1], ycrcb[:, :, 2]
-    # Еталон шкіри — ІЗ ЦЕНТРУ РАМКИ ОБЛИЧЧЯ (якщо є): фон може переважати
-    # у кадрі, і тоді глобальна медіана брала б колір фону за «шкіру».
-    refCr, refCb = 145.0, 108.0
+    if max(h, w) > 12000 or h * w > 80000000:
+        return {"ok": False, "error": "зображення завелике"}
+    faces = data.get("faces") or []
+    if len(faces) != 1:
+        return {"ok": False, "error": "спершу виберіть одну людину"}
     try:
-        f0 = (data.get("faces") or [None])[0]
-        if f0:
-            fx, fy, fw, fh = float(f0.get("x", 0)), float(f0.get("y", 0)), float(f0.get("w", 0)), float(f0.get("h", 0))
-            cx0, cx1 = max(0, int((fx + 0.20 * fw) * w)), min(w, int((fx + 0.80 * fw) * w))
-            cy0, cy1 = max(0, int((fy + 0.15 * fh) * h)), min(h, int((fy + 0.55 * fh) * h))
-            sub = ycrcb[cy0:cy1, cx0:cx1]
-            sub = sub[sub[:, :, 0] > 35]
-            if sub.size:
-                refCr, refCb = float(np.median(sub[:, 1])), float(np.median(sub[:, 2]))
-    except Exception:
-        pass
-    if refCr == 145.0 and refCb == 108.0:
-        m = (Y > 35)
-        if m.any():
-            refCr, refCb = float(np.median(Cr[m])), float(np.median(Cb[m]))
-    skin = ((np.abs(Cr - refCr) < 20) & (np.abs(Cb - refCb) < 20) & (Y > 35)).astype(np.uint8)
-    k = np.ones((5, 5), np.uint8)
-    skin = cv2.morphologyEx(skin, cv2.MORPH_CLOSE, k)
-    skin = cv2.morphologyEx(skin, cv2.MORPH_OPEN, k)
-    zone = skin.astype(np.float32)
-    faces_in = data.get("faces") or []
-    for f in faces_in:
-        try:
-            x, y, ww, hh = float(f.get("x", 0)), float(f.get("y", 0)), float(f.get("w", 0)), float(f.get("h", 0))
-            x0, x1 = max(0, int((x - 0.25 * ww) * w)), min(w, int((x + ww + 0.25 * ww) * w))
-            y0, y1 = max(0, int((y - 0.20 * hh) * h)), min(h, int((y + hh + 0.40 * hh) * h))
-            zone[y0:y1, x0:x1] = np.maximum(zone[y0:y1, x0:x1], 1.0)
-        except Exception:
-            pass
-    # 1.7.0: маска ПОВИННА показувати саме вибір. Раніше «шкіра за кольором»
-    # шукалась по ВСЬОМУ фото → вибрана одна людина, а зеленіло всіх. Тепер
-    # коли панель надіслала список облич, дозволена зона = розширені рамки
-    # ЛИШЕ ЦИХ людей (обличчя ± запас: шия/плечі/руки поруч).
-    if faces_in:
-        allowed = np.zeros((h, w), np.float32)
-        for f in faces_in:
-            try:
-                x, y, ww, hh = float(f.get("x", 0)), float(f.get("y", 0)), float(f.get("w", 0)), float(f.get("h", 0))
-                x0 = max(0, int((x - 0.35 * ww) * w)); x1 = min(w, int((x + ww + 0.35 * ww) * w))
-                y0 = max(0, int((y - 0.25 * hh) * h)); y1 = min(h, int((y + hh + 1.00 * hh) * h))
-                allowed[y0:y1, x0:x1] = 1.0
-            except Exception:
-                pass
-        allowed = cv2.GaussianBlur(allowed, (61, 61), 0)
-        zone = zone * (allowed > 0.2)
-    zone = cv2.GaussianBlur(zone, (31, 31), 0)
-    green = np.clip(zone, 0, 1) > 0.35
-    out = np.zeros((h, w, 4), dtype=np.uint8)
-    out[green] = (60, 200, 110, 130)          # ЗЕЛЕНИЙ: тут буде ретуш
-    out[~green] = (225, 70, 60, 70)           # ЧЕРВОНИЙ напівпрозорий: не торкаємось
+        f = faces[0]
+        x, y, fw, fh = (float(f[k]) for k in ("x", "y", "w", "h"))
+        if not all(math.isfinite(n) for n in (x, y, fw, fh)) or fw <= 0 or fh <= 0 or x < 0 or y < 0 or x + fw > 1.01 or y + fh > 1.01:
+            raise ValueError("некоректна рамка")
+        bottom = 0.30 if data.get("neck", True) else 0.06
+        # floor(n + .5) відповідає Math.round для невід'ємних координат.
+        rnd = lambda v: int(math.floor(v + 0.5))
+        x0 = max(0, rnd((x - .30 * fw) * w)); x1 = min(w, rnd((x + 1.30 * fw) * w))
+        y0 = max(0, rnd((y - .20 * fh) * h)); y1 = min(h, rnd((y + (1 + bottom) * fh) * h))
+        cw, ch = x1 - x0, y1 - y0
+        if cw < 1 or ch < 1:
+            raise ValueError("рамка поза фото")
+        box = ((x * w - x0) / cw, (y * h - y0) / ch, fw * w / cw, fh * h / ch)
+        skin = _skin_mask(arr[y0:y1, x0:x1].astype(np.float32), box, "face")
+    except (KeyError, TypeError, ValueError, OverflowError) as exc:
+        return {"ok": False, "error": f"не вдалося побудувати маску: {exc}"}
+    green = np.zeros((h, w), dtype=bool)
+    green[y0:y1, x0:x1] = skin > 0
+    out = np.empty((h, w, 4), dtype=np.uint8)
+    out[:] = (225, 70, 60, 70)
+    out[green] = (60, 200, 110, 130)
     okpng, png = cv2.imencode(".png", cv2.cvtColor(out, cv2.COLOR_RGBA2BGRA))
     if not okpng:
         return {"ok": False, "error": "png encode failed"}

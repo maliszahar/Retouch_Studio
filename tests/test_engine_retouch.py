@@ -40,7 +40,7 @@ try:
     base = f"http://127.0.0.1:{http.server_port}"
     with urlopen(Request(base + "/health", headers={"Host": "127.0.0.1:8765"})) as response:
         health = json.load(response)
-    assert health["engine_build"] == "1.7.2"
+    assert health["engine_build"] == "1.7.3"
     params["smoothing"] = 35
     body = json.dumps({"contract": 2, "width": 160, "height": 160,
                        "pixels": base64.b64encode(image.tobytes()).decode("ascii"),
@@ -53,7 +53,41 @@ try:
     assert meta["layers"][0]["id"] == "smoothing"
     assert len(raw) == 12 + length + meta["layers"][0]["length"]
     print("OK: /health і /retouch-skin, бінарний формат RS02")
+    ok, jpeg_raw = engine.cv2.imencode('.jpg', engine.cv2.cvtColor(image, engine.cv2.COLOR_RGB2BGR))
+    assert ok
+    jpeg64 = base64.b64encode(jpeg_raw.tobytes()).decode('ascii')
+    for endpoint, payload in (
+        ('/preview_mask', {'jpeg': jpeg64, 'faces': face, 'neck': True}),
+        ('/auto_preset', {'jpeg': jpeg64, 'faces': face}),
+    ):
+        req = Request(base + endpoint, data=json.dumps(payload).encode(),
+                      headers={'Content-Type': 'text/plain', 'Host': '127.0.0.1:8765'})
+        with urlopen(req) as response:
+            result = json.load(response)
+        assert result['ok'], result
+        assert result.get('png' if endpoint == '/preview_mask' else 'preset')
+    print('OK: /preview_mask і /auto_preset через HTTP')
 finally:
     http.shutdown()
     http.server_close()
     worker.join()
+
+# Маска зобов'язана обмежуватися кропом однієї вибраної людини.
+ok, encoded = engine.cv2.imencode('.jpg', engine.cv2.cvtColor(image, engine.cv2.COLOR_RGB2BGR))
+assert ok
+jpeg = base64.b64encode(encoded.tobytes()).decode('ascii')
+chosen = {'x': .15, 'y': .1, 'w': .35, 'h': .5}
+assert not engine.preview_mask_reply({'jpeg': jpeg, 'faces': []})['ok']
+assert not engine.preview_mask_reply({'jpeg': jpeg, 'faces': [chosen, chosen]})['ok']
+masks = []
+for neck in (False, True):
+    data = engine.preview_mask_reply({'jpeg': jpeg, 'faces': [chosen], 'neck': neck})
+    assert data['ok'], data
+    raw = np.frombuffer(base64.b64decode(data['png']), dtype=np.uint8)
+    rgba = engine.cv2.cvtColor(engine.cv2.imdecode(raw, engine.cv2.IMREAD_UNCHANGED), engine.cv2.COLOR_BGRA2RGBA)
+    green = rgba[:, :, 1] == 200
+    assert green.any()
+    assert not green[:, 100:].any(), 'Маска вийшла за кроп вибраного обличчя'
+    masks.append(green)
+assert masks[1].sum() >= masks[0].sum()
+print('OK: маска однієї людини, межі та перемикач шиї')

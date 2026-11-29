@@ -131,3 +131,11 @@ output.show{opacity:1}
 .canvas-message{position:static;min-width:0;flex:1;overflow:hidden;padding:0;background:transparent;border:0;color:#e1e3e8;font-size:11px;white-space:nowrap}
 .bottom-bar .spacer{display:none}.apply{white-space:nowrap;font-weight:700}
 @media(max-width:850px){.settings{flex-basis:250px;width:250px}.topbar .preset select{width:130px}.bottom-bar .apply{font-size:10px;padding:7px}}
+
+/* 1.7.3: явний вибір людини без кольорових рамок довкола всіх цифр. */
+.face-chip{border-color:transparent;background:#343943;color:#fff}
+.face-chip.selected{border-color:transparent;background:#3a7953;color:#fff}
+#compareButton,#previewMaskButton,#maskButton,#findFacesButton{border-color:transparent;box-shadow:none}
+#moveTool,#brushTool,#eraseTool{border-color:transparent;box-shadow:none}
+/* UXP не завжди відображає CSS grid: список зон — надійний flex. */
+.check-grid{display:flex;flex-wrap:wrap;gap:7px}.check-grid label{min-width:90px;color:#ddd}
