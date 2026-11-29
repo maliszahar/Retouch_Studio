@@ -114,3 +114,20 @@ body.ws-open .launcher{display:none !important}.workspace{position:relative;heig
 output.show{opacity:1}
 /* зелена обводка «знайти людину» */
 .face-box.flash-outline{border:3px solid #45d97c;background:rgba(69,217,124,0.08);box-shadow:0 0 14px rgba(69,217,124,0.45);pointer-events:none}
+
+/* 1.7.2: цифри прив'язані до координат фото; рамки тимчасові. */
+.image-frame .face-chips{position:absolute;right:auto;bottom:auto;z-index:3;background:transparent;border:0;padding:0;pointer-events:none}
+.face-chip{position:absolute;pointer-events:auto;width:26px;min-width:26px;height:26px;background:#20252e;color:#fff;border:1px solid #c9ced8;font-size:12px}
+.face-chip.selected{background:#153d2b;color:#fff;border:2px solid #7ee787}
+.settings{flex-basis:330px;width:330px;padding:10px}
+.settings h1{font-size:14px}.intro,.subject-info,.zone-warning{font-size:11px;line-height:1.45;color:#d1d5de}
+.subject-info{color:#b4eac7;margin:4px 0}.zone-warning{margin:4px 0 7px}
+.group{background:transparent;border:0;border-bottom:1px solid #484d57;border-radius:0;padding:9px 3px;margin:0}
+.group h2,.group summary{font-size:12px}.group summary:after{content:"▸";color:#d9deea;font-size:15px}.group[open] summary:after{content:"▾"}
+.slider-row{font-size:11px;margin-top:9px}.setting-slider{margin-bottom:5px}
+.layer-note{border:0;background:transparent;padding:9px 3px}
+.topbar .preset select{max-width:245px;width:220px}.topbar{gap:5px}
+.bottom-bar{padding:5px 10px;gap:6px}.bottom-bar #resolutionInfo{display:none}
+.canvas-message{position:static;min-width:0;flex:1;overflow:hidden;padding:0;background:transparent;border:0;color:#e1e3e8;font-size:11px;white-space:nowrap}
+.bottom-bar .spacer{display:none}.apply{white-space:nowrap;font-weight:700}
+@media(max-width:850px){.settings{flex-basis:250px;width:250px}.topbar .preset select{width:130px}.bottom-bar .apply{font-size:10px;padding:7px}}

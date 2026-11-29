@@ -837,7 +837,7 @@ def retouch_skin(pixels, width, height, faces_in, strength=35):
 # moles=0 ЗА ЗАМОВЧУВАННЯМ → родинки ЗАЛИШАЮТЬСЯ (користувач сам вмикає їх прибирання).
 
 ENGINE_VERSION = "1.0.0-beta"
-ENGINE_BUILD = "1.7.1"   # мітка збірки: панель звіряє її зі своєю (build-версія)
+ENGINE_BUILD = "1.7.2"   # мітка збірки: панель звіряє її зі своєю (build-версія)
 DEBUG_DUMP = os.environ.get("RS_DEBUG_DUMP", "") == "1"   # дамп фото на диск ТІЛЬКИ за явним дозволом
 PIPELINE_LOCK = threading.Lock()   # 1.6.7: ThreadingHTTPServer + спільні моделі → серіалізуємо важкі запити
 _MP_TASK_DET = None                # кеш mediapipe task-детектора (створюється один раз)
@@ -925,7 +925,10 @@ def _apply_smoothing(running, skin, smoothing, texture):
     out = low + high * (texture / 100.0)
     out = np.where(skin[..., None] > 0, out, running)
     diff = np.mean(np.abs(out - running), axis=2)
-    alpha = ((skin > 0) & (diff > 2))
+    # Захист текстури 90–95% робить зміну невеликою: поріг у 2 рівні
+    # відкидав майже всі пікселі, особливо для профілю дитини й чоловіка.
+    # Відсікаємо лише субпіксельний шум, не торкаючись ділянок поза маскою.
+    alpha = ((skin > 0) & (diff > 0.25))
     return out, alpha.astype(np.uint8)
 
 
