@@ -1,0 +1,5 @@
+# Окремий інструмент «Ласо для маски». Ті самі numpy/opencv/Pillow, що й у рушії (щоб не було двох різних cv2).
+numpy>=1.24,<2
+opencv-contrib-python>=4.8,<5
+Pillow>=10.0,<12
+scikit-image>=0.22,<0.25
