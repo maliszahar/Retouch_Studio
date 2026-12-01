@@ -32,17 +32,21 @@ from lasso_core import (MODE_REMOVE, MODE_RESTORE, LassoSession, MaskDoc, Render
                         build_pyramid, load_mask, load_photo, read_mask_size, render, save_result)
 from livewire import EdgeField, EdgeParams
 
-APP_TITLE = "Retouch Studio · Ласо для маски · by malysh"
+APP_VERSION = "1.9.3"
+APP_TITLE = f"Retouch Studio {APP_VERSION} · Ласо для маски · by malysh"
 
 # Українська розкладка на Linux/Mac (на Windows клавіші визначаємо за кодом — розкладка не важлива)
 CYR = {"н": "y", "у": "e", "к": "r", "в": "d", "ь": "m", "ф": "a", "щ": "o", "р": "h", "я": "z", "і": "s", "ы": "s",
        "х": "bracketleft", "ї": "bracketright", "ъ": "bracketright"}
+# Linux/Mac: назви клавіш української розкладки (для Ctrl+…)
+CYR_KEYSYM = {"Cyrillic_ya": "z", "Cyrillic_en": "y", "Cyrillic_i": "s", "Ukrainian_i": "s", "Cyrillic_yeru": "s",
+              "Cyrillic_ka": "r", "Cyrillic_u": "e"}
 WIN_VK = {219: "bracketleft", 221: "bracketright", 189: "minus", 187: "equal", 107: "plus", 109: "minus"}
 
 HELP = """ЯК ПРИБРАТИ РУКУ ДИТИНИ З МАСКИ МАМИ
 
 1. Збільште фото колесом миші (400–800 % біля пальців).
-   Зсув: права або середня кнопка миші, або Пробіл + рух.
+   Зсув: права або середня кнопка миші, або Пробіл + рух (під час обведення ставить паузу).
 2. Один раз КЛАЦНІТЬ на краю руки дитини.
 3. Ведіть курсор уздовж краю, кнопку НЕ тримайте.
    • Біле коло = «ширина пошуку краю». Лінія шукає край ТІЛЬКИ всередині кола.
@@ -56,6 +60,9 @@ HELP = """ЯК ПРИБРАТИ РУКУ ДИТИНИ З МАСКИ МАМИ
 5. Enter — замкнути контур. ЧЕРВОНЕ = що буде прибрано з маски.
    Маска ще НЕ змінена.
 6. Y — підтвердити.   E — повернутись і підправити контур.   Esc — скасувати.
+   ПАУЗА: якщо курсор вийшов за вікно, різко стрибнув або фото зсунули — ласо стає на паузу.
+   Жовта (закріплена) частина лишається. Клацніть біля КІНЦЯ жовтої лінії (помаранчеве коло),
+   щоб вести далі. Колесо миші (збільшення) паузи не викликає — точка під курсором не зсувається.
 7. Ctrl+Z / Ctrl+Y — скасувати / повторити зміну маски.
    R — повернути останній контур (наприклад, після Ctrl+Z підправити і застосувати знову).
 8. D — режим «Повернути з початкової маски» (зелене): якщо випадково зрізали живіт,
@@ -77,7 +84,11 @@ class App:
         t0 = time.perf_counter()
         msize = read_mask_size(mask_path)
         rgb, rot_note = load_photo(photo_path, exif=exif, mask_size=msize)
-        mask, mask_note = load_mask(mask_path)
+        try:
+            mask, mask_note = load_mask(mask_path)
+        except ValueError as e:
+            messagebox.showerror(APP_TITLE, str(e))
+            raise SystemExit(2)
         if mask.shape != rgb.shape[:2]:
             messagebox.showerror(APP_TITLE,
                                  f"Розмір маски {mask.shape[1]}×{mask.shape[0]} не збігається з фото "
@@ -190,6 +201,7 @@ class App:
         c = self.canvas
         c.bind("<Configure>", self._on_configure)
         c.bind("<Enter>", lambda e: c.focus_set())
+        c.bind("<Leave>", lambda e: (self.sess.pause("курсор вийшов за межі фото/вікна"), self.redraw()))
         c.bind("<Motion>", self._on_motion)
         c.bind("<B1-Motion>", self._on_motion)        # якщо все ж тримають кнопку — працює так само
         c.bind("<ButtonPress-1>", self._on_click)
@@ -240,6 +252,8 @@ class App:
 
     def _on_configure(self, e):
         if hasattr(self, "vp"):
+            if (e.width, e.height) != (self.vp.cw, self.vp.ch):
+                self.sess.pause("змінився розмір вікна")
             self.vp.resize(e.width, e.height)
             self.redraw()
 
@@ -248,6 +262,7 @@ class App:
         if self._space:
             if self._pan_from is None:
                 self._pan_from = (e.x, e.y)
+                self.sess.pause("фото зсувається")
             self._pan_move(e)
             return
         self._move = (e.x, e.y, bool(e.state & 0x0004))
@@ -256,6 +271,7 @@ class App:
     def _on_click(self, e):
         if self._space:
             self._pan_from = (e.x, e.y)
+            self.sess.pause("фото зсувається")
             return
         self._flush_move()
         self.sess.zoom = self.vp.zoom
@@ -265,6 +281,7 @@ class App:
 
     def _pan_start(self, e):
         self._pan_from = (e.x, e.y)
+        self.sess.pause("фото зсувається")
 
     def _pan_move(self, e):
         if self._pan_from is None:
@@ -313,6 +330,8 @@ class App:
             if e.keycode in WIN_VK:
                 return WIN_VK[e.keycode]
         c = (e.char or "").lower()
+        if not c or ord(c[0]) < 32:          # Ctrl+літера дає керуючий символ — беремо назву клавіші
+            c = CYR_KEYSYM.get(ks, ks.lower() if len(ks) == 1 else "")
         return CYR.get(c, c) or ks.lower()
 
     def _on_key(self, e):
@@ -373,6 +392,7 @@ class App:
             v = self.w_width.get()
             self._set_slider(self.w_width, min(60, v + (1 if v < 12 else 3)))
         elif k == "0":
+            self.sess.pause("фото показано повністю")
             self.vp.fit()
         elif k in ("1", "2", "4", "8"):
             self.vp.set_zoom(float(k), *self._mouse)
@@ -502,7 +522,7 @@ def main():
         if not mask:
             return
     root.deiconify()
-    app = App(root, photo, mask, a.exif)  # noqa: F841 — тримаємо посилання до кінця mainloop
+    root._lasso_app = App(root, photo, mask, a.exif)  # тримаємо посилання до кінця mainloop
     root.mainloop()
 
 

@@ -231,6 +231,152 @@ def test_speed():
         check(np.median(ms) < 40, f"плавно при {zoom * 100:.0f} %", "медіана < 40 мс")
 
 
+def test_pause_and_recovery():
+    print("\n[7] Пауза: стрибок курсора, вихід за вікно, зсув фото; повернення і виправлення")
+    H, W = 400, 400
+    img = skin(H, W)
+    img[:, 200:] -= (30, 25, 20)
+    field = EdgeField(to_u8(img))
+    doc = MaskDoc(np.full((H, W), 255, np.uint8))
+    sess = LassoSession(field, doc, Settings(width_screen=10))
+    sess.zoom = 2.0
+    pts = [(200 + 2 * math.sin(y / 7), float(y)) for y in np.arange(40, 200, 1.0)]
+    drive(sess, pts, step=1.0)
+    n_seg = len(sess.segments)
+    sess.move(380, 380)  # різкий стрибок (як повернення курсора у вікно в іншому місці)
+    check(sess.paused, "різкий стрибок курсора → пауза", sess.message[:60])
+    check(len(sess.segments) == n_seg and sess.live is None, "під час паузи нічого не закріплюється і живої лінії немає")
+    sess.move(300, 300)
+    sess.move(250, 250)
+    check(len(sess.segments) == n_seg, "рух під час паузи ігнорується")
+    sess.click(350, 350)
+    check(sess.paused, "клік ДАЛЕКО від кінця лінії паузу не знімає")
+    a = sess.anchor
+    sess.click(a[0] + 3, a[1] + 2)
+    check(not sess.paused, "клік біля кінця лінії — продовжуємо")
+    drive_more = [(200 + 2 * math.sin(y / 7), float(y)) for y in np.arange(a[1], 300, 1.0)]
+    for p in drive_more:
+        sess.move(*p)
+    check(len(sess.segments) > n_seg, "після продовження лінія знову закріплюється сама")
+    # помилкова частина: Backspace прибирає відрізки з кінця
+    k = len(sess.segments)
+    sess.pause("тест")
+    sess.backspace()
+    check(len(sess.segments) == k - 1 and sess.paused, "Backspace під час паузи прибирає відрізок і лишає паузу")
+    # Enter під час паузи — замикає від останньої закріпленої точки (окремий контур із 3 сторін)
+    sess.cancel()
+    sess.click(150, 100)
+    sess.click(250, 100, straight=True)
+    sess.click(250, 180, straight=True)
+    sess.click(150, 180, straight=True)
+    sess.move(170, 170)
+    sess.pause("тест")
+    sess.close()
+    check(sess.state == sess.PREVIEW and np.array_equal(doc.cur, doc.orig), "Enter під час паузи замикає; маска ще не змінена")
+    sess.reopen()
+    check(sess.state == sess.TRACING and sess.paused, "E (редагувати) повертає контур у паузі, без стрибків")
+    sess.cancel()
+    # зсув/вихід за вікно — пауза
+    sess.click(200, 50)
+    sess.move(201, 60)
+    sess.pause("курсор вийшов за межі фото/вікна")
+    check(sess.paused and "вийшов" in sess.message, "вихід курсора за вікно → пауза з поясненням")
+    sess.cancel()
+    check(sess.state == sess.IDLE and np.array_equal(doc.cur, doc.orig), "Esc скасовує; маска не змінена")
+
+
+def test_files_safety():
+    print("\n[8] Файли: вихідна маска не перезаписується, наявний _fixed.png не чіпається, кольоровий перегляд відхиляється")
+    import hashlib
+    import os
+    import tempfile
+    from PIL import Image
+    from lasso_core import load_mask, save_result
+    from extract_mask import extract, overlay_like_tests
+    d = tempfile.mkdtemp()
+    H, W = 120, 160
+    m = np.zeros((H, W), np.uint8)
+    m[20:100, 30:130] = 255
+    mp = os.path.join(d, "мама.png")
+    Image.fromarray(m).save(mp)
+    h0 = hashlib.sha256(open(mp, "rb").read()).hexdigest()
+    old_fixed = os.path.join(d, "мама_fixed.png")
+    open(old_fixed, "wb").write(b"old")
+    img = to_u8(skin(H, W))
+    field = EdgeField(img)
+    doc = MaskDoc(load_mask(mp)[0])
+    sess = LassoSession(field, doc, Settings())
+    sess.click(40, 30)
+    sess.move(80, 30, straight=True)
+    sess.click(80, 30, straight=True)
+    sess.click(80, 70, straight=True)
+    sess.click(40, 70, straight=True)
+    sess.close()
+    sess.confirm()
+    out = save_result(doc, sess, mp, "фото.jpg")
+    check(hashlib.sha256(open(mp, "rb").read()).hexdigest() == h0, "вихідна маска байт-у-байт та сама")
+    check(open(old_fixed, "rb").read() == b"old", "наявний мама_fixed.png не перезаписано")
+    check(out.endswith("мама_fixed_2.png") and os.path.exists(out + ".session.json"), "новий файл з новою назвою", os.path.basename(out))
+    saved = np.asarray(Image.open(out))
+    check(np.array_equal(saved, doc.cur), "збережено саме поточну маску")
+    out2 = save_result(doc, sess, mp, "фото.jpg")
+    check(out2 != out and np.array_equal(np.asarray(Image.open(out)), saved), "повторне збереження — ще один новий файл")
+    # кольоровий перегляд як маска — відмова
+    ov = overlay_like_tests(img, m > 0)
+    ovp = os.path.join(d, "1_BEFORE.png")
+    Image.fromarray(ov).save(ovp)
+    try:
+        load_mask(ovp)
+        ok = False
+    except ValueError:
+        ok = True
+    check(ok, "1_BEFORE.png не можна випадково взяти як маску (відмова з поясненням)")
+    # точне відновлення маски з перегляду, фото у JPG з EXIF-поворотом
+    ph = os.path.join(d, "фото.jpg")
+    pil = Image.fromarray(img)
+    exif = pil.getexif()
+    exif[0x0112] = 6   # поворот на 90°
+    pil.save(ph, quality=90, exif=exif)
+    from extract_mask import photo_as_tests_see_it
+    seen = photo_as_tests_see_it(ph)
+    mm = np.zeros(seen.shape[:2], bool)
+    mm[10:90, 20:70] = True
+    Image.fromarray(overlay_like_tests(seen, mm)).save(ovp)
+    got, rep = extract(ph, ovp)
+    check(got is not None and np.array_equal(got, mm), "маска з 1_BEFORE.png відновлена ТОЧНО (JPG + EXIF-поворот)", rep[-1])
+    bad = overlay_like_tests(seen, mm)
+    bad[0, 0] = (1, 2, 3)
+    Image.fromarray(bad).save(ovp)
+    got, rep = extract(ph, ovp)
+    check(got is None, "якщо перегляд не збігається з формулою — маска НЕ зберігається", rep[-1][:50])
+
+
+def test_parse_result():
+    print("\n[9] Читання result.txt тесту 1.9.2")
+    import os
+    import tempfile
+    from replay_result import parse_result
+    txt = "\n".join([
+        "Retouch Studio magnetic edge test 1.9.2",
+        "Original photo=3840x5760, baseline image=(1067, 1600), face on baseline=(500, 300)",
+        "Actions:",
+        "  auto_anchor=(100, 200) radius=45 fallback_straight=False",
+        "  auto_anchor=(107, 201) radius=45 fallback_straight=True",
+        "  auto_anchor=(114, 203) radius=45 fallback_straight=False",
+        "  preview anchors=4 radius=45 fallback_closing=False affected=1234",
+        "  CONFIRMED removed=1200",
+        "  auto_anchor=(500, 500) radius=30 fallback_straight=False",
+        "  auto_anchor=(510, 500) radius=30 fallback_straight=False",
+        "  auto_anchor=(510, 510) radius=30 fallback_straight=False",
+    ])
+    p = os.path.join(tempfile.mkdtemp(), "result-17.txt")
+    open(p, "w", encoding="utf-8").write(txt)
+    size, cs = parse_result(p)
+    check(size == (3840, 5760) and len(cs) == 2, "розмір фото і 2 контури", f"{size}, {len(cs)}")
+    check(cs[0]["points"][1] == (107, 201) and cs[0]["fallback"] == 1 and cs[0]["confirmed"], "точки, прямі відрізки, підтвердження")
+    check(not cs[1]["closed"], "незамкнений останній контур розпізнано")
+
+
 if __name__ == "__main__":
     t0 = time.time()
     test_circle_weak_edge()
@@ -238,7 +384,10 @@ if __name__ == "__main__":
     test_no_edge()
     test_mask_flow()
     test_real_photo_smoke()
+    test_pause_and_recovery()
+    test_files_safety()
+    test_parse_result()
     if "--quick" not in sys.argv:
         test_speed()
-    print(f"\nГотово за {time.time() - t0:.0f} с. " + ("ВСЕ ОК" if not FAILS else f"ПРОВАЛЕНО: {len(FAILS)} → {FAILS}"))
+    print(f"\nГотово за {time.time() - t0:.0f} с. " + ("ВСЕ ОК / ALL OK" if not FAILS else f"ПРОВАЛЕНО / FAILED: {len(FAILS)} → {FAILS}"))
     sys.exit(1 if FAILS else 0)

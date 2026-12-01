@@ -29,6 +29,15 @@ MODE_REMOVE = "remove"    # прибрати з маски (червоне)
 MODE_RESTORE = "restore"  # повернути з ПОЧАТКОВОЇ маски моделі (зелене) — нічого «нового» не додає
 
 
+def _ms_stats(ms: list[float]) -> dict:
+    """Медіана / 95 % / максимум часу розрахунку лінії — реальний замір на машині користувачки."""
+    if not ms:
+        return {"n": 0}
+    a = np.asarray(ms)
+    return {"n": int(a.size), "median": round(float(np.median(a)), 1),
+            "p95": round(float(np.percentile(a, 95)), 1), "max": round(float(a.max()), 1)}
+
+
 def _num(n: int) -> str:
     """1234567 → «1 234 567»."""
     return f"{n:,}".replace(",", " ")
@@ -75,9 +84,13 @@ def load_mask(path: str) -> tuple[np.ndarray, str]:
     if m.mode == "1":
         return np.ascontiguousarray(np.asarray(m.convert("L"))), note
     if m.mode != "L":
-        a = np.asarray(m.convert("RGB")).max(axis=2)
-        note += " → взято найсвітліший канал"
-        return np.ascontiguousarray(a), note
+        rgb = np.asarray(m.convert("RGB"))
+        if not (np.array_equal(rgb[:, :, 0], rgb[:, :, 1]) and np.array_equal(rgb[:, :, 1], rgb[:, :, 2])):
+            raise ValueError("Це кольорове зображення, а не чорно-біла маска (схоже на перегляд 1_BEFORE.png "
+                             "із зеленою накладкою). Спершу запустіть 1_EXTRACT_MASK.bat — він точно витягне "
+                             "маску з 1_BEFORE.png і фото.")
+        note += " → сірі пікселі збережені як RGB"
+        return np.ascontiguousarray(rgb[:, :, 0]), note
     return np.ascontiguousarray(np.asarray(m)), note
 
 
@@ -210,6 +223,8 @@ class Settings:
     stable_n: int = 5                # скільки оновлень поспіль шлях має не мінятись, щоб закріпитись
     snap_screen: float = 4.0         # радіус «притягування» кліку до краю (пікселі екрана)
     close_screen: float = 10.0       # клік ближче за це до старту — замикає контур
+    max_jump_screen: float = 80.0    # рух курсора більший за це між двома подіями = «стрибок» → пауза
+    resume_screen: float = 15.0      # після паузи продовжити можна кліком не далі за це від кінця лінії
     feather_px: float = 0.0          # м'якість краю всередину (пікселі фото)
     mode: str = MODE_REMOVE
     edge: EdgeParams = dc_field(default_factory=EdgeParams)
@@ -248,8 +263,11 @@ class LassoSession:
         self.recent: deque = deque(maxlen=max(2, self.s.stable_n))
         self.cursor: tuple[float, float] | None = None
         self.preview: Change | None = None
-        self.stats = {"auto": 0, "auto-long": 0, "click": 0, "straight": 0, "backspace": 0}
+        self.stats = {"auto": 0, "auto-long": 0, "click": 0, "straight": 0, "backspace": 0, "pauses": 0}
         self.t_start = None
+        self.paused = False
+        self.move_ms: list[float] = []   # час розрахунку живої лінії на кожен рух (для журналу)
+        self._prev_move: tuple[float, float] | None = None
 
     def px(self, screen_px: float) -> float:
         """Пікселі екрана → пікселі фото при поточному збільшенні."""
@@ -290,6 +308,19 @@ class LassoSession:
             self.message = "Ведіть курсор уздовж краю (кнопку НЕ тримати). Enter — замкнути."
             return
         # TRACING
+        if self.paused:
+            a = self.anchor
+            if math.hypot(x - a[0], y - a[1]) <= self.px(self.s.resume_screen):
+                self.paused = False
+                self.trail = [(x, y)]
+                self._prev_move = (x, y)
+                self.recent.clear()
+                self._recompute()
+                self.message = "Продовжуємо. Ведіть курсор уздовж краю."
+            else:
+                self.message = ("ПАУЗА: клацніть біля КІНЦЯ жовтої лінії (помаранчеве коло), щоб продовжити. "
+                                "Backspace — прибрати відрізок, Enter — замкнути, Esc — скасувати.")
+            return
         if self._near_start(x, y) and len(self.anchors()) >= 3:
             self.close()
             return
@@ -309,7 +340,12 @@ class LassoSession:
     def move(self, x: float, y: float, straight: bool = False) -> None:
         x, y = self._clip(x, y)
         self.cursor = (x, y)
-        if self.state != self.TRACING:
+        if self.state != self.TRACING or self.paused:
+            return
+        prev = self._prev_move
+        self._prev_move = (x, y)
+        if prev is not None and math.hypot(x - prev[0], y - prev[1]) > self.px(self.s.max_jump_screen):
+            self.pause("курсор стрибнув (швидкий рух або повернення у вікно)")
             return
         step = max(0.5, self.px(0.75))
         if not self.trail or math.hypot(x - self.trail[-1][0], y - self.trail[-1][1]) >= step:
@@ -318,8 +354,24 @@ class LassoSession:
         if self.live_kind == "auto" and self.s.auto_anchor:
             self._cool()
 
+    def pause(self, reason: str) -> None:
+        """Пауза обведення: жива лінія зникає, нічого не закріплюється, поки не клацнуть біля кінця лінії."""
+        if self.state != self.TRACING or self.paused:
+            return
+        self.paused = True
+        self.live = None
+        self.trail = []
+        self.recent.clear()
+        self._prev_move = None
+        self.stats["pauses"] += 1
+        self.message = (f"ПАУЗА ({reason}). Закріплена (жовта) частина збережена. Клацніть біля кінця жовтої лінії "
+                        "(помаранчеве коло), щоб продовжити; Backspace — прибрати відрізок; Enter — замкнути.")
+
     def _recompute(self, straight: bool = False) -> None:
         a = self.anchor
+        if self.paused:
+            self.live = None
+            return
         if a is None or self.cursor is None:
             self.live = None
             return
@@ -333,6 +385,7 @@ class LassoSession:
         r = live_wire(self.field, a, trail, self.wire_params())
         self.live, self.live_kind = r.path, "auto"
         self.last_ms, self.last_edge_share = r.ms, r.edge_share
+        self.move_ms.append(r.ms)
 
     def _cool(self) -> None:
         """«Охолодження» шляху: частина, що не мінялась кілька оновлень поспіль, закріплюється сама."""
@@ -386,7 +439,8 @@ class LassoSession:
             self.trail = [self.cursor] if self.cursor else []
             self.recent.clear()
             self._recompute()
-            self.message = "Останній відрізок прибрано."
+            self.message = ("Останній відрізок прибрано." if not self.paused else
+                            "Відрізок прибрано. ПАУЗА: клацніть біля нового кінця жовтої лінії, щоб продовжити.")
         else:
             self._reset_contour()
             self.message = "Контур скасовано."
@@ -395,8 +449,9 @@ class LassoSession:
         """Enter: замкнути контур і показати ЧЕРВОНИМ, що зміниться. Маска ще НЕ змінюється."""
         if self.state != self.TRACING:
             return False
-        if self.live is not None and len(self.live) >= 2 and self.cursor is not None:
+        if not self.paused and self.live is not None and len(self.live) >= 2 and self.cursor is not None:
             self._commit(self.live, self.live_kind if self.live_kind != "auto" else "click")
+        self.paused = False
         a, s = self.anchor, self.start
         if len(self.anchors()) < 3:
             self.message = "Замало точок для контуру — проведіть хоча б уздовж двох сторін."
@@ -453,10 +508,12 @@ class LassoSession:
         self.closing = None
         self.preview = None
         self.state = self.TRACING
-        self.trail = [self.cursor] if self.cursor else []
+        self.paused = True   # після повернення продовжуємо лише кліком біля кінця — без несподіваних стрибків
+        self.trail = []
         self.recent.clear()
         self._recompute()
-        self.message = "Редагування контуру: Backspace прибирає відрізки, Enter — замкнути знову."
+        self.message = ("Редагування контуру: Backspace прибирає відрізки з кінця; клік біля кінця жовтої лінії — "
+                        "вести далі; Enter — замкнути знову.")
 
     def _snapshot(self) -> dict:
         return {"start": self.start, "segments": [Segment(s.path.copy(), s.kind) for s in self.segments],
@@ -497,6 +554,7 @@ class LassoSession:
             "segments": dict(self.stats),
             "closing": self.closing.kind if self.closing else None,
             "seconds": round(time.time() - (self.t_start or time.time()), 1),
+            "line_ms": _ms_stats(self.move_ms),
             "polygon": simple.astype(int).tolist(),
         })
         self.last_contour = self._snapshot()
@@ -654,7 +712,12 @@ def render(vp: Viewport, photo_pyr, mask_pyr, sess: LassoSession, opt: RenderOpt
         else:
             cv2.rectangle(canvas, (q[0] - 2, q[1] - 2), (q[0] + 2, q[1] + 2), (0, 0, 0), -1)
             cv2.rectangle(canvas, (q[0] - 1, q[1] - 1), (q[0] + 1, q[1] + 1), (255, 255, 255), -1)
-    if opt.show_corridor and sess.cursor is not None and sess.state != LassoSession.PREVIEW:
+    if sess.paused and sess.anchor is not None:
+        q = tuple(np.rint(vp.to_screen([sess.anchor])[0]).astype(int))
+        rr = int(sess.s.resume_screen)
+        cv2.circle(canvas, q, rr, (0, 0, 0), 4, cv2.LINE_AA)
+        cv2.circle(canvas, q, rr, (255, 140, 0), 2, cv2.LINE_AA)
+    if opt.show_corridor and sess.cursor is not None and sess.state != LassoSession.PREVIEW and not sess.paused:
         c = tuple(np.rint(vp.to_screen([sess.cursor])[0]).astype(int))
         r = int(round(sess.s.width_screen))
         cv2.circle(canvas, c, r, (0, 0, 0), 3, cv2.LINE_AA)
@@ -665,8 +728,17 @@ def render(vp: Viewport, photo_pyr, mask_pyr, sess: LassoSession, opt: RenderOpt
 # ───────────────────────────── збереження ─────────────────────────────
 
 def save_result(doc: MaskDoc, sess: LassoSession, mask_path: str, photo_path: str, out_path: str | None = None) -> str:
+    # 'xb' = створити НОВИЙ файл; якщо такий уже є — помилка, а не перезапис (захист від гонки імен)
     out = out_path or unique_output_path(mask_path)
-    Image.fromarray(doc.cur, "L").save(out, optimize=False)
+    while True:
+        try:
+            with open(out, "xb") as f:
+                Image.fromarray(np.ascontiguousarray(doc.cur)).save(f, format="PNG", optimize=False)
+            break
+        except FileExistsError:
+            if out_path:
+                raise
+            out = unique_output_path(mask_path)
     diff = doc.cur != doc.orig
     undone = {c.op_index for c in doc.redo_stack}
     ops = [dict(op, undone=(i in undone)) for i, op in enumerate(sess.log)]
@@ -677,7 +749,7 @@ def save_result(doc: MaskDoc, sess: LassoSession, mask_path: str, photo_path: st
         "changed_px_total": int(np.count_nonzero(diff)),
         "operations": ops,
     }
-    with open(out + ".session.json", "w", encoding="utf-8") as f:
+    with open(out + ".session.json", "x", encoding="utf-8") as f:
         json.dump(meta, f, ensure_ascii=False, indent=1)
     doc.saved_version = doc.version
     return out

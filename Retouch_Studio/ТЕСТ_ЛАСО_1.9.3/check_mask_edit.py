@@ -50,14 +50,31 @@ def boundary_dist(a: np.ndarray, b: np.ndarray, zone: np.ndarray) -> np.ndarray:
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--original", required=True, help="маска від моделі (до правок)")
-    ap.add_argument("--fixed", required=True, help="маска після mask_lasso (_fixed.png)")
+    ap.add_argument("--original", help="маска від моделі (до правок), напр. 0_MASK_BEFORE.png")
+    ap.add_argument("--fixed", help="маска після ласо (_fixed.png)")
     ap.add_argument("--session", help="журнал контурів (за замовчуванням <fixed>.session.json)")
     ap.add_argument("--reference", help="еталонна маска (вручну, ретельно) — необов'язково")
     ap.add_argument("--photo", help="фото — лише для --save-crops")
     ap.add_argument("--save-crops", action="store_true", help="зберегти кадри фото з правками (пише фото на диск!)")
     ap.add_argument("--margin", type=int, default=40)
     a = ap.parse_args()
+    if not a.original or not a.fixed:
+        import tkinter as tk
+        from tkinter import filedialog, messagebox
+        root = tk.Tk()
+        root.withdraw()
+        a.original = a.original or filedialog.askopenfilename(title="1/3: ПОЧАТКОВА маска (0_MASK_BEFORE.png)",
+                                                              filetypes=[("PNG", "*.png")])
+        if not a.original:
+            return
+        a.fixed = a.fixed or filedialog.askopenfilename(title="2/3: ВИПРАВЛЕНА маска (…_fixed.png)",
+                                                        initialdir=os.path.dirname(a.original), filetypes=[("PNG", "*.png")])
+        if not a.fixed:
+            return
+        if not a.reference and messagebox.askyesno("Еталон", "Є еталонна маска, зроблена вручну (Pen Tool)?"):
+            a.reference = filedialog.askopenfilename(title="3/3: ЕТАЛОННА маска", initialdir=os.path.dirname(a.fixed),
+                                                     filetypes=[("PNG", "*.png")]) or None
+        root.destroy()
 
     orig, _ = load_mask(a.original)
     fixed, _ = load_mask(a.fixed)
@@ -69,8 +86,9 @@ def main():
     if os.path.exists(sess_path):
         with open(sess_path, encoding="utf-8") as f:
             ops = json.load(f).get("operations", [])
-    out_dir = os.path.splitext(a.fixed)[0] + "_check"
-    os.makedirs(out_dir, exist_ok=True)
+    import datetime
+    out_dir = os.path.splitext(a.fixed)[0] + "_check_" + datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+    os.makedirs(out_dir, exist_ok=False)   # завжди нова папка — старі звіти не перезаписуються
     lines: list[str] = []
 
     def say(s=""):
@@ -164,7 +182,7 @@ def main():
             Image.fromarray(c.astype(np.uint8)).save(os.path.join(out_dir, f"photo_crop_{i + 1}.png"))
         say("Збережено кадри фото (photo_crop_*.png) — видаліть їх після огляду.")
 
-    with open(os.path.join(out_dir, "report.txt"), "w", encoding="utf-8") as f:
+    with open(os.path.join(out_dir, "report.txt"), "x", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
     print(f"\nЗвіт: {os.path.join(out_dir, 'report.txt')}")
 

@@ -4,3 +4,5 @@ Retouch_Studio/local_engine/last_detect_preview.bmp
 *.bmp
 **/settings.json
 **/*.vbs
+**/.lasso_env/
+**/REPLAY_1.9.3_*/
