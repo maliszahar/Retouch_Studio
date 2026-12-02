@@ -1756,9 +1756,7 @@ $("saveLogButton").addEventListener("click", saveLogToFile);
 $("probeEngineButton").addEventListener("click", () => { openLogDrawer(); probeEngine(true); });
 $("closeLogButton").addEventListener("click", closeLogDrawer);
 
-/* Зум: кнопки + коліщатко */
-$("zoomIn").addEventListener("click", () => setZoom(zoom * 1.25, null));
-$("zoomOut").addEventListener("click", () => setZoom(zoom / 1.25, null));
+/* Зум: коліщатко миші + гарячі клавіші Ctrl+- / Ctrl+ */
 try {
   let wheelSeen = false;
   frameEl.addEventListener("wheel", (event) => {
@@ -1771,7 +1769,7 @@ try {
   }, { passive: false });
   diag("Коліщатко миші для зуму підключено.");
 } catch (error) {
-  diag(`Коліщатко недоступне (${errorText(error)}) — користуйтеся кнопками −/+`);
+  diag(`Коліщатко недоступне (${errorText(error)}) — масштабуйте гарячими клавішами Ctrl+- / Ctrl+`);
 }
 
 /* Перетягування (панорама) + малювання маски */
