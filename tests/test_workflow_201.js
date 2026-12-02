@@ -106,6 +106,13 @@ const { createPeoplePanel, profilePreset } = require(path.join(ENGINE, "workflow
     trigger(type, ev = {}) { for (const fn of (this.events[type] || [])) fn(ev); }
     appendChild(child) { this.children.push(child); return child; }
     getAttribute(k) { return this.attrs[k] || null; }
+    removeAttribute(k) { delete this.attrs[k]; }
+    set parentNode(v) { this._parent = v; }
+    get parentNode() { return this._parent || null; }
+    replaceChild(next, old) {
+      const idx = this.children.indexOf(old);
+      if (idx >= 0) { this.children[idx] = next; next._parent = this; }
+    }
     set src(v) { this.attrs.src = v; }
     get src() { return this.attrs.src; }
   }
@@ -120,6 +127,13 @@ const { createPeoplePanel, profilePreset } = require(path.join(ENGINE, "workflow
   ];
   const els = {};
   ids.forEach(id => { els[id] = new FakeEl(id); });
+  // Батьківський «фрейм» для overlay: імітує replaceChild, щоб відпрацювався
+  // шлях перестворення тегу (той, що працює в реальному UXP).
+  const frameEl = new FakeEl("frame");
+  els.workflowOverlay.parentNode = frameEl;
+  frameEl.appendChild(els.workflowOverlay);
+  // Пошук поточного overlay в дереві (як getElementById після перестворення).
+  const overlayEl = () => frameEl.children.find(c => c.id === "workflowOverlay");
   const sliderState = { smoothingOut: 35, textureOut: 90, molesOut: 0, rednessOut: 0 };
   const sliderInput = new FakeEl("smoothingSlider");
 
@@ -189,7 +203,13 @@ const { createPeoplePanel, profilePreset } = require(path.join(ENGINE, "workflow
   const toasts = [];
   const currentDoc = { id: 7 };
   const panel = createPeoplePanel({
-    $: id => els[id],
+    // Динамічне виглядання за id, як document.getElementById: після replaceChild
+    // новий елемент з ідентифікатором workflowOverlay знаходиться в дереві.
+    $: id => {
+      const found = frameEl.children.find(c => c.id === id);
+      if (found) return found;
+      return els[id];
+    },
     doc: () => currentDoc,
     clear: el => { el.children = []; },
     notify: msg => toasts.push(msg),
@@ -208,8 +228,8 @@ const { createPeoplePanel, profilePreset } = require(path.join(ENGINE, "workflow
 
   // Крок А: Загальна маска BiRefNet (авто-пошук) — створює маску, але людей ще не розділено.
   panel.sync(); await tick(); await tick(); await tick(); await tick();
-  assert.strictEqual(els.workflowOverlay.src, "data:image/png;base64,OV_BIREF");
-  assert.strictEqual(els.workflowOverlay.style.display, "block");
+  assert.strictEqual(overlayEl().src, "data:image/png;base64,OV_BIREF");
+  assert.strictEqual(overlayEl().style.display, "block");
   assert.strictEqual(els.findFacesButton.disabled, true);
   // Без розділення — цифри не видні.
   panel.showMarkers();
@@ -223,14 +243,14 @@ const { createPeoplePanel, profilePreset } = require(path.join(ENGINE, "workflow
 
   // Перевірка постійної видимості маски до повторного натискання кнопки.
   panel.toggleMask();
-  assert.strictEqual(els.workflowOverlay.style.display, "none");
+  assert.strictEqual(overlayEl().style.display, "none");
   panel.toggleMask();
-  assert.strictEqual(els.workflowOverlay.style.display, "block");
+  assert.strictEqual(overlayEl().style.display, "block");
 
   // Виправити загальну маску у ласо (фаза auto — з'являється кнопка «Виправити маску»).
   // Після розділення displayMask повертає маску людини, а не загальну — перевіряємо overlay людини.
   els.workflowEdit.trigger("click"); await tick();
-  assert.strictEqual(els.workflowOverlay.src, "data:image/png;base64,OV_M_1");
+  assert.strictEqual(overlayEl().src, "data:image/png;base64,OV_M_1");
 
   // Після розділення цифри залишаються видними (не зникають за 5 секунд).
   assert.strictEqual(els.workflowMarkers.children.length, 4);
@@ -240,7 +260,7 @@ const { createPeoplePanel, profilePreset } = require(path.join(ENGINE, "workflow
   assert.strictEqual(els.workflowPeople.children.length, 4);
   // Виправляємо чужі пальці у ласо.
   els.workflowEdit.trigger("click"); await tick();
-  assert.strictEqual(els.workflowOverlay.src, "data:image/png;base64,OV_PERSON_FIXED");
+  assert.strictEqual(overlayEl().src, "data:image/png;base64,OV_PERSON_FIXED");
 
   // Без вибору профілю підтвердження людини не пропускає далі.
   els.workflowConfirm.trigger("click"); await tick();
@@ -268,12 +288,12 @@ const { createPeoplePanel, profilePreset } = require(path.join(ENGINE, "workflow
 
   // Пробуємо другу модель RTMDet X — показується X, але правки M НЕ знищені й НЕ змішані!
   els.workflowSecond.trigger("click"); await tick(); await tick();
-  assert.strictEqual(els.workflowOverlay.src, "data:image/png;base64,OV_X_1");
+  assert.strictEqual(overlayEl().src, "data:image/png;base64,OV_X_1");
   assert(els.workflowChooseM.textContent.includes("є ручні правки"));
 
   // Перемикаємося назад на RTMDet M — виправлена маска OV_PERSON_FIXED, ✓ та redness=22 на місці!
   els.workflowChooseM.trigger("click"); await tick();
-  assert.strictEqual(els.workflowOverlay.src, "data:image/png;base64,OV_PERSON_FIXED");
+  assert.strictEqual(overlayEl().src, "data:image/png;base64,OV_PERSON_FIXED");
   assert.strictEqual(sliderState.rednessOut, 22);
   assert(els.workflowPeople.children[0].textContent.includes("✓"));
 
@@ -281,7 +301,7 @@ const { createPeoplePanel, profilePreset } = require(path.join(ENGINE, "workflow
   els.workflowReset.trigger("click"); await tick();
   assert.strictEqual(els.workflowCancelReset.style.display, "block");
   els.workflowCancelReset.trigger("click");
-  assert.strictEqual(els.workflowOverlay.src, "data:image/png;base64,OV_PERSON_FIXED");
+  assert.strictEqual(overlayEl().src, "data:image/png;base64,OV_PERSON_FIXED");
 
   // 5. resetAll — чисте скидання (хрестик × і «Скасувати всі дії»).
   panel.resetAll();

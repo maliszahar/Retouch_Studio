@@ -162,6 +162,41 @@ function createPeoplePanel(api) {
     retouch: "Г · Ретушувати можна: обранна людина підтверджена. Натисніть «Применити»."
   };
 
+  // Накладання маски.
+  // UXP-перлина: зміна src на новий data-URL іноді НЕ перезавантажує img —
+  // тож при зміні масци перестворюємо тег, щоб зображення однозначно обновилося
+  // (близько «маска не перемикає» під час вибору іншої цифри).
+  function setOverlay(mask, s) {
+    const overlay = $("workflowOverlay");
+    if (!overlay) return;
+    const src = mask && mask.overlay ? "data:image/png;base64," + mask.overlay : null;
+    const show = !!(mask && s.visible);
+    if (overlay.getAttribute("src") === src) {
+      overlay.style.display = show ? "block" : "none";
+      return;
+    }
+    let target = overlay;
+    try {
+      const parent = overlay.parentNode;
+      if (parent && typeof parent.replaceChild === "function") {
+        const next = document.createElement("img");
+        next.id = "workflowOverlay";
+        next.alt = "Маска людей";
+        if (src) next.src = src;
+        parent.replaceChild(next, overlay);
+        target = next;
+      } else if (src) {
+        overlay.src = src;
+      } else {
+        overlay.removeAttribute("src");
+      }
+    } catch (_) {
+      if (src) overlay.src = src;
+      else overlay.removeAttribute("src");
+    }
+    target.style.display = show ? "block" : "none";
+  }
+
   function render() {
     const s = state(), p = s && s.person();
     const phase = s ? s.phase : "auto";
@@ -249,14 +284,8 @@ function createPeoplePanel(api) {
       });
     }
 
-    // Накладання маски
-    const mask = s ? s.displayMask() : null;
-    const overlay = $("workflowOverlay");
-    if (mask && mask.overlay) {
-      const src = "data:image/png;base64," + mask.overlay;
-      if (overlay.getAttribute("src") !== src) overlay.src = src;
-    }
-    overlay.style.display = mask && s.visible ? "block" : "none";
+    // Накладання маски — через setOverlay (перестворення тегу при зміні src).
+    setOverlay(s ? s.displayMask() : null, s);
 
     // Профільний блок
     showProfile();
