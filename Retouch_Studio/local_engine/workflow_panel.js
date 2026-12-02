@@ -5,6 +5,10 @@ const { WorkflowState, personMarkerPositions, markerHitsHead } = require("./work
 
 const PROFILE_LABELS = {woman: "Жінка", man: "Чоловік", child: "Дитина"};
 
+// Цифри на фото: з'являються лише по зміні масштабу, зникають через 5 секунд.
+let markerTimer = null;
+let markersVisible = false;
+
 function profilePreset(profile) {
   // Обережні стартові значення, а не обіцянка якості; усі ефекти окрім smoothing = 0, родинки = 0.
   const sliders = {smoothingOut:35, wrinklesOut:0, blemishOut:0, molesOut:0, rednessOut:0,
@@ -107,8 +111,12 @@ function createPeoplePanel(api) {
   /* ---------- Рендерінг ---------- */
   function renderMarkers() {
     const s = state(), area = $("workflowMarkers"), r = rect();
+    if (!s || !r) return;
+    // Цифри не завжди видні: з'являються лише по зміні масштабу (зовні виклик showMarkers)
+    // або якщо явно активована тимчасова сеанс-змінна.
+    if (!markersVisible) { clear(area); return; }
     clear(area);
-    if (!s || !r || s.phase === "auto" && !s.people().length) return;
+    if (s.phase === "auto" && !s.people().length) return;
     if (!s.people().length) return;
     const points = personMarkerPositions(s.people(), r, viewport(), 26);
     s.people().forEach((p, i) => {
@@ -129,6 +137,20 @@ function createPeoplePanel(api) {
       b.disabled = busy;
       area.appendChild(b);
     });
+  }
+
+  // Показати цифри тимчасово (по зміні масштабу). Зникають через 5 секунд.
+  function showMarkers() {
+    const s = state();
+    if (!s || !s.people().length) return;
+    markersVisible = true;
+    if (markerTimer) { clearTimeout(markerTimer); markerTimer = null; }
+    renderMarkers();
+    markerTimer = setTimeout(() => {
+      markersVisible = false;
+      const area = $("workflowMarkers");
+      if (area) clear(area);
+    }, 5000);
   }
 
   const STATUS = {
@@ -154,8 +176,6 @@ function createPeoplePanel(api) {
     $(`stepsPill`).textContent = busy ? "Очікування моделі / ласо" : (s ? STATUS[phase] : STATUS.auto);
 
     /* --- Верхні кнопки роботи з масками: з'являються за станом --- */
-    // Загальна маска (авто-пошук): кнопка з'являється, якщо ще немає маски або автомат не спрацював
-    show("workflowStart", !hasGeneral || s.detectFailed);
     // Виправити маску (ласо) — доступна, якщо є загальна маска (auto) або обранна людина (select)
     show("workflowEdit", hasGeneral && phase !== "retouch");
     // Вибрати (хто на фото — профіль) — обов'язково під час select/retouch
@@ -189,9 +209,8 @@ function createPeoplePanel(api) {
 
     // Приховати все етапне меню, якщо маску немає
     const menuVisible = !!s && hasGeneral;
-    ["workflowStart", "workflowEdit", "workflowConfirm", "workflowSecond", "workflowModels",
+    ["workflowEdit", "workflowConfirm", "workflowSecond", "workflowModels",
      "workflowAdd", "workflowRemove", "workflowMove", "workflowBack", "workflowPeople"].forEach(id => {
-      if (id === "workflowStart" && !menuVisible) return;
     });
 
     // Маска: тоггл видимості
@@ -287,6 +306,7 @@ function createPeoplePanel(api) {
     await job("foreground", s, {}, result => {
       if (result.empty) { s.markDetectFailed(); notify("Загальна маска порожня — зробіть її вручну у ласо."); return; }
       s.setGeneral(result);
+      render();
       notify("Загальна маска готова — знайдені люди, зелена маска на всіх.");
     });
     if (!s.general) return;
@@ -294,20 +314,12 @@ function createPeoplePanel(api) {
     await job("instances", s, {mask:s.general.mask, model:"M"}, inst => {
       s.confirmGeneral();
       s.addVariant("M", inst);
+      render();
       notify(inst.people.length
         ? `Знайдено ${inst.people.length} людини. Оберіть цифру, щоб працювати з людиною.`
         : "Людей не знайдено. Оберіть «Загальна маска», щоб зробити маску вручну.");
     });
   }
-
-  bind("workflowStart", async s => {
-    if (!s) throw new Error("Відкрийте фото.");
-    if (s.general && !s.detectFailed) {
-      notify("Загальна маска вже створена. Щоб почати з нуля, натисніть «Скасувати всі дії».");
-      return;
-    }
-    await runDetection(s);
-  });
 
   /* Авто-пошук: після відкриття фото самостійно шукає людей. */
   async function autoDetect() {
@@ -426,7 +438,7 @@ function createPeoplePanel(api) {
   $(`presetSelect`).addEventListener("change", saveSettings);
 
   return {
-    render, layout, showProfile, autoDetect,
+    render, layout, showProfile, autoDetect, showMarkers,
     getState: () => state(),
     hasSessionMask() { const s = state(); return !!(s && s.general); },
     resetAll() {

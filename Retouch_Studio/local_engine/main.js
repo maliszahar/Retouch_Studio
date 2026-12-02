@@ -719,6 +719,8 @@ function setZoom(newZoom, anchor) {
   }
   $("zoomValue").textContent = `${Math.round(zoom * 100)}%`;
   scheduleHiRes();
+  // Цифри людей з'являються по зміні масштабу, зникають через 5 секунд.
+  if (peoplePanel && peoplePanel.showMarkers) peoplePanel.showMarkers();
 }
 /* ---------- HI-RES зум: шкіра і волосся лишаються різкими ---------- */
 function scheduleHiRes() {
@@ -1882,7 +1884,8 @@ $("findFacesButton").addEventListener("click", () => {
     toast("Загальна маска вже створенна. Щоб почати з нуля — «Скасувати всі дії».");
     return;
   }
-  $(`workflowStart`).click();
+  // Кнопка пошуку прибрана — авто-пошук викличемо напряму.
+  if (peoplePanel && peoplePanel.autoDetect) peoplePanel.autoDetect();
 });
 $("applyButton").addEventListener("click", () => {
   if (!localEngineReady) { recoverEngine(); return; }   // «Перевірити рушій» = перевірка/відновлення рушія

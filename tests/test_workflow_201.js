@@ -112,7 +112,7 @@ const { createPeoplePanel, profilePreset } = require(path.join(ENGINE, "workflow
 
   const ids = [
     "peopleWorkflow", "workflowStatus", "stepsPill", "workflowResume", "workflowReset", "workflowCancelReset",
-    "workflowStart", "workflowEdit", "workflowConfirm", "workflowSecond", "workflowModels",
+    "workflowEdit", "workflowConfirm", "workflowSecond", "workflowModels",
     "workflowChooseM", "workflowChooseX", "workflowPeople", "workflowAdd", "workflowRemove",
     "workflowMove", "workflowBack", "workflowOverlay", "workflowMarkers",
     "previewMaskButton", "showHide", "findFacesButton", "subjectGroup", "subjectSelect", "subjectInfo",
@@ -207,10 +207,12 @@ const { createPeoplePanel, profilePreset } = require(path.join(ENGINE, "workflow
   const tick = () => new Promise(r => setTimeout(r, 15));
 
   // Крок А: Загальна маска BiRefNet + авто-пошук людей (RTMDet M) — одна ланка.
-  els.workflowStart.trigger("click"); await tick(); await tick();
+  panel.sync(); await tick(); await tick(); await tick(); await tick();
   assert.strictEqual(els.workflowOverlay.src, "data:image/png;base64,OV_BIREF");
   assert.strictEqual(els.workflowOverlay.style.display, "block");
   assert.strictEqual(els.findFacesButton.disabled, true);
+  // Цифри з'являються лише по зміні масштабу — викличемо showMarkers.
+  panel.showMarkers();
   assert.strictEqual(els.workflowMarkers.children.length, 4);
 
   // Перевірка постійної видимості маски до повторного натискання кнопки.
