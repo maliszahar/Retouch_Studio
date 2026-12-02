@@ -237,7 +237,7 @@ def edit(rgb, mask, blank=False):
         mask_lasso.read_mask_size, mask_lasso.load_photo, mask_lasso.load_mask = orig_size, orig_photo, orig_mask
 
     root._lasso_app = app
-    root.title("Retouch Studio 2.0.2 · ласо 1.9.8 · by malysh")
+    root.title("Retouch Studio 2.0.2 · ласо 1.9.8 · by malysh · редагую")
     if blank:
         app.settings.mode = MODE_ADD
         app.mode_var.set(MODE_ADD)
@@ -245,7 +245,9 @@ def edit(rgb, mask, blank=False):
 
     bar = ttk.Frame(root, padding=(8, 4))
     bar.pack(side="top", fill="x", before=app.canvas.master)
-    ttk.Button(bar, text="✓ Застосувати маску й повернутися у плагін (Ctrl+S)", command=app.save).pack(side="left", fill="x", expand=True, padx=(0, 6))
+    ttk.Label(bar, text="Редагування маски — Ctrl+S застосувати, Esc скасувати, Enter завіршити контур",
+              foreground="#c9ced8").pack(side="left", fill="x", expand=True, padx=(0, 6))
+    ttk.Button(bar, text="✓ Застосувати маску й повернутися у плагін (Ctrl+S)", command=app.save).pack(side="left", padx=(0, 6))
     ttk.Button(bar, text="✖ Повернутися без застосування", command=app.quit).pack(side="right")
 
     # Поверх Photoshop навіть якщо server.py запущено приховано через VBS.

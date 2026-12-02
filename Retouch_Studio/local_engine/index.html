@@ -23,7 +23,7 @@
 
   <div id="workspace">
     <div class="workspace">
-      <div class="titlebar"><div class="title-left"><img class="brand-mark" src="icons/panel-dark@2x.png" alt=""><b>Retouch Studio <span id="titlebarBuild"></span></b><span class="filename" id="workspaceDocName"></span></div><div class="window-controls"><span id="engineChip" class="engine-chip off" title="Стан локального рушія. Після одноразової реєстрації (REGISTER_START_BUTTON.bat) рушій стартує САМ при вході Windows — чекати в папці не треба."><span class="dot"></span><span id="engineChipText">Чекаю на сервер…</span></span></div></div>
+      <div class="titlebar"><div class="title-left"><img class="brand-mark" src="icons/panel-dark@2x.png" alt=""><b>Retouch Studio <span id="titlebarBuild"></span></b><span class="filename" id="workspaceDocName"></span></div><div class="window-controls"><span id="engineChip" class="engine-chip off" title="Стан локального рушія. Після одноразової реєстрації (REGISTER_START_BUTTON.bat) рушій стартує САМ при вході Windows — чекати в папці не треба."><span class="dot"></span><span id="engineChipText">Чекаю на сервер…</span></span><button id="closeWindow" class="window-control close" title="Закрити робочий простір (стан збережено — можна відкрити знов)">×</button></div></div>
       <div id="engineDownBar" class="engine-down-bar" style="display:none">⚠ Рушій не запущений — подвійний клік START_LOCAL_ENGINE.bat у папці рушія (чорне вікно «RS Engine») → чіп позеленіє сам за ~5 с.</div>
       <div class="topbar">
         <button id="compareButton" class="tool" title="До / Після: показати або приховати шар результату ретуші"><span class="glyph">◐</span><span class="btn-word">До/Після</span></button>
@@ -53,24 +53,24 @@
         <aside class="settings">
           <section id="peopleWorkflow" class="group">
             <h2>Люди · новий процес 2.0.2</h2>
-            <p id="workflowStatus">Почніть із загальної маски переднього плану.</p>
+            <p id="workflowStatus">Завантажую фото…</p>
             <button id="workflowResume" class="tool" style="display:none">Продовжити очікування завдання</button>
-            <button id="workflowReset" class="tool">Новий сеанс · зі скиданням масок</button>
-            <button id="workflowCancelReset" class="tool" style="display:none">Скасувати скидання</button>
-            <button id="workflowStart" class="tool">1 · Загальна маска BiRefNet</button>
-            <button id="workflowEdit" class="tool">Виправити маску · ласо 1.9.8</button>
-            <button id="workflowNext" class="tool">Далі · підтвердити</button>
-            <button id="workflowSecond" class="tool">Спробувати другу модель · RTMDet X</button>
-            <div id="workflowModels">
+            <button id="workflowStart" class="tool">А · Загальна маска BiRefNet</button>
+            <button id="workflowEdit" class="tool" style="display:none">Виправити маску · ласо 1.9.8</button>
+            <button id="workflowConfirm" class="tool" style="display:none">Підтвердити людину → ретуш</button>
+            <button id="workflowSecond" class="tool" style="display:none">Спробувати другу модель · RTMDet X</button>
+            <div id="workflowModels" style="display:none">
               <button id="workflowChooseM" class="tool">Вибрати RTMDet M</button>
               <button id="workflowChooseX" class="tool">Вибрати RTMDet X</button>
             </div>
             <div id="workflowPeople"></div>
-            <button id="workflowAdd" class="tool">Додати пропущену людину · ласо</button>
-            <button id="workflowRemove" class="tool">Прибрати зайве виявлення</button>
-            <button id="workflowMove" class="tool">Переставити цифру · клік поза головою</button>
-            <button id="workflowBack" class="tool">Повернутися до перевірки кількості</button>
-            <p class="hint">Маски M/X і правки зберігаються окремо в пам'яті до закриття панелі. Пальці та контакт рук обов'язково перевірте. Кнопка «Маска» приховує/показує заливку. Виділення шкіри й ретуш ще недоступні.</p>
+            <button id="workflowAdd" class="tool" style="display:none">Додати пропущену людину · ласо</button>
+            <button id="workflowRemove" class="tool" style="display:none">Прибрати зайве виявлення</button>
+            <button id="workflowMove" class="tool" style="display:none">Переставити цифру · клік поза головою</button>
+            <button id="workflowBack" class="tool" style="display:none">Повернутися до перевірки кількості</button>
+            <button id="workflowReset" class="tool">Скасувати всі дії</button>
+            <button id="workflowCancelReset" class="tool" style="display:none">Скасувати скидання</button>
+            <p class="hint">Кнопки з'являються за станом — жодна не «глуха». Клік по цифрі біля голови вибирає людину. Підтвердивши людину, з'являться повзунки ретуші і кнопка «Применити». Маски M/X і правки зберігаються окремо в пам'яті до закриття панелі.</p>
           </section>
           <h1>Налаштування ретуші</h1>
           <p class="intro">Попередній перегляд змінюється окремо від оригіналу</p>
@@ -88,7 +88,7 @@
           <div class="layer-note">Ретуш створює окремі шари. Перевіряйте результат і межі у Photoshop.</div>
         </aside>
       </div>
-      <div class="bottom-bar"><span id="canvasMessage" class="canvas-message">Оберіть людину на фото</span><span id="resolutionInfo">Фото не змінено</span><span class="spacer"></span><button id="logDrawerButton" class="tool">Журнал</button><button id="cancelButton" class="tool">Скасувати</button><button id="applyButton" class="apply" style="background-color:transparent;border-width:0;box-shadow:none" disabled title="Ретуш призупинено до надійного виділення людини.">Ретуш тимчасово недоступна</button></div>
+      <div class="bottom-bar"><span id="canvasMessage" class="canvas-message">Оберіть людину на фото</span><span id="resolutionInfo">Фото не змінено</span><span class="spacer"></span><button id="logDrawerButton" class="tool">Журнал</button><button id="cancelButton" class="tool" title="Скинути маску й ручні правки поточного сеансу, повернутися до початку">Скасувати всі дії</button><button id="applyButton" class="apply" style="background-color:transparent;border-width:0;box-shadow:none" title="Застосувати ретуш обранної людини">Применить ретуш</button></div>
       <div id="settingsDrawer" class="log-drawer">
         <div class="log-drawer-head"><span>Налаштування</span><span class="spacer"></span><button id="closeSettingsButton" class="tool">Закрити</button></div>
         <div class="settings-drawer-body">

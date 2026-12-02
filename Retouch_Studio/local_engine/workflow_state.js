@@ -1,10 +1,15 @@
-/* 2.0.2 — незалежний від DOM стан. Маски M/X і ручні правки зберігаються окремо. */
+/* 2.0.2 — незалежний від DOM стан. Контекстно-залежний сценарій:
+   auto → виявлені люди з загальною масок (зеленою) + цифри → select
+   (обранна людина) → retouch (рetouch можливий). Маски M/X і правки
+   зберігаються окремо. Жодна «глуха» кнопка: кнопки з'являються за станом. */
 
 function intersects(a, b, pad = 0) {
   return a.x < b.x + b.w + pad && a.x + a.w + pad > b.x &&
          a.y < b.y + b.h + pad && a.y + a.h + pad > b.y;
 }
 
+/* Положення цифри поза головою: спробуємо зверху, зліва, справа, потім
+   у кутках. Термін «поза головою» — не на обличчі/голові. */
 function personMarkerPositions(people, photo, viewport, size = 26) {
   const gap = 6, placed = [], result = new Array(people.length).fill(null);
   const bounds = {x: -photo.left, y: -photo.top, w: viewport.w, h: viewport.h};
@@ -14,7 +19,6 @@ function personMarkerPositions(people, photo, viewport, size = 26) {
     w: p.head.w * photo.width,
     h: p.head.h * photo.height,
   }));
-  // Спершу враховуємо цифри, переставлені користувачем вручну.
   people.forEach((p, i) => {
     if (!p.marker) return;
     const r = {x: p.marker.x * photo.width - size / 2, y: p.marker.y * photo.height - size / 2, w: size, h: size};
@@ -60,26 +64,38 @@ function markerHitsHead(point, people, photo, size = 26) {
 class WorkflowState {
   constructor(docId) {
     this.docId = docId;
-    this.phase = "initial";
-    this.general = null;
+    /* phase: "auto" — виявлені люди, загальна маска (зелена) на всіх,
+       цифри з сірими кружками. "select" — обранна людина, можна
+       редагувати маску / обирати профіль. "retouch" — ретуш можливий
+       (обранна одна людина або на фото одна людина). */
+    this.phase = "auto";
+    this.general = null;          // загальна маска BiRefNet (зелена на всіх)
     this.generalConfirmed = false;
-    this.variants = {};
+    this.variants = {};           // {M: {...}, X: {...}}
     this.model = "M";
     this.selected = 0;
-    this.visible = true;
+    this.visible = true;          // тоггл зеленої маски
     this.nextId = 1;
+    this.detectFailed = false;    // автоматичний пошук не спрацював → кнопка «Загальна маска»
   }
   variant() { return this.variants[this.model]; }
   people() { return this.variant() ? this.variant().people : []; }
   person() { return this.people()[this.selected] || null; }
-  isSingleUnedited() {
+  /* Ретуш можливий: обранна людина підтверджена і її профіль вибрано,
+      ІЛЬ є єдина людина на фото (для неї загальна маска = маску людини). */
+  canRetouch() {
+    const people = this.people();
+    if (!people.length) return false;
+    if (people.length === 1) return !!this.person() && this.person().confirmed && this.hasProfile(this.person());
     const p = this.person();
-    return this.people().length === 1 && !!p && !p.manual && !p.edited;
+    return !!p && p.confirmed && this.hasProfile(p);
   }
+  hasProfile(p) { return !!p && ["woman", "man", "child"].includes(p.profile); }
+  isSingle() { return this.people().length === 1; }
   displayMask() {
     if (!this.general) return null;
-    if (this.phase === "general" || !this.person()) return this.general;
-    if (this.isSingleUnedited()) return this.general;
+    if (this.phase === "auto") return this.general;
+    if (this.isSingle() && !this.person().edited) return this.general;
     return this.person();
   }
   hasEdits(model) {
@@ -90,12 +106,20 @@ class WorkflowState {
   setGeneral(result) {
     if (this.generalConfirmed) throw new Error("Для зміни підтвердженої загальної маски почніть новий сеанс.");
     this.general = result;
-    this.phase = "general";
+    this.detectFailed = false;
+    this.phase = "auto";
   }
+  /* Явна виправка підтвердженої маски (користувач натиснув «Виправити маску»):
+     підтвердження не блокує, але маску можна змінити. */
+  updateGeneral(result) {
+    this.general = result;
+    this.detectFailed = false;
+    this.phase = "auto";
+  }
+  markDetectFailed() { this.detectFailed = true; }
   confirmGeneral() {
     if (!this.general || this.general.empty) throw new Error("Загальна маска порожня.");
     this.generalConfirmed = true;
-    this.phase = "count";
   }
   addVariant(model, result) {
     if (!this.generalConfirmed) throw new Error("Спершу підтвердіть загальну маску.");
@@ -112,17 +136,25 @@ class WorkflowState {
       countConfirmed: false,
       countEdited: false,
     };
+    /* Після додавання варіанта залишаємося в «auto»: зелена маска на всіх
+       людини + цифри. Перейти в «select» — лише при кліку по цифрі. */
+    this.phase = "auto";
   }
   choose(model) {
     if (!this.variants[model]) throw new Error("Результат ще не отримано.");
     this.model = model;
     this.selected = Math.max(0, Math.min(this.selected, this.people().length - 1));
-    this.phase = this.variant().countConfirmed ? (this.person() && this.person().confirmed ? "skin-pending" : "person") : "count";
+    this.phase = this.people().length ? "select" : "auto";
+  }
+  select(i) {
+    if (i < 0 || i >= this.people().length) return;
+    this.selected = i;
+    this.phase = "select";
   }
   addPerson(result) {
-    if (this.phase !== "count") throw new Error("Додавання доступне на етапі перевірки кількості.");
+    if (!this.generalConfirmed) throw new Error("Спершу підтвердіть загальну маску.");
     if (result.empty) throw new Error("Маска нової людини порожня.");
-    if (this.isSingleUnedited() && this.person().rawMask) {
+    if (this.isSingle() && this.person() && this.person().rawMask) {
       Object.assign(this.person(), this.person().rawMask);
     }
     this.variant().countEdited = true;
@@ -136,38 +168,53 @@ class WorkflowState {
       manual: true,
     });
     this.selected = this.people().length - 1;
+    this.phase = "select";
   }
   removePerson() {
-    if (this.phase !== "count") throw new Error("Видалення доступне на етапі перевірки кількості.");
     if (!this.people().length) throw new Error("Список виявлень уже порожній.");
     this.variant().countEdited = true;
     this.people().splice(this.selected, 1);
     this.selected = Math.max(0, Math.min(this.selected, this.people().length - 1));
-  }
-  confirmCount() {
-    if (!this.people().length) throw new Error("Не залишилося людей. Додайте пропущену людину вручну.");
-    const variant = this.variant();
-    if (this.isSingleUnedited()) {
-      // Етап В: для однієї людини окреме розділення не потрібне — беремо перевірену загальну маску.
-      const g = this.general;
-      Object.assign(this.person(), {mask: g.mask, overlay: g.overlay, width: g.width, height: g.height, empty: g.empty, confirmed: false});
-    }
-    variant.countConfirmed = true;
-    this.phase = this.person().confirmed ? "skin-pending" : "person";
+    this.phase = this.people().length ? "select" : "auto";
   }
   editPerson(result) {
     const person = this.person();
     if (!person) throw new Error("Виберіть людину.");
     const keepHead = person.head;
     Object.assign(person, result, {head: result.head || keepHead, confirmed: false, edited: true});
-    this.phase = "person";
+    this.phase = "select";
   }
   confirmPerson() {
     const person = this.person();
     if (!person || person.empty) throw new Error("Перевірте непорожню маску людини.");
     if (!["woman", "man", "child"].includes(person.profile)) throw new Error("Виберіть профіль людини вручну.");
+    /* Етап В: для однієї людини маску взяти з перевіреної загальної маски
+       (BiRefNet + правки ласо), якщо людину ще не витискано вручну. */
+    if (this.isSingle() && !person.edited && this.general) {
+      const g = this.general;
+      Object.assign(person, {mask: g.mask, overlay: g.overlay, width: g.width, height: g.height, empty: g.empty});
+    }
     person.confirmed = true;
-    this.phase = "skin-pending";
+    /* Після підтвердження: ретуш можливий, якщо є профіль (або єдина людина). */
+    this.phase = this.canRetouch() ? "retouch" : "select";
+  }
+  setProfile(profile) {
+    const person = this.person();
+    if (!person) throw new Error("Виберіть людину.");
+    person.profile = profile;
+    person.confirmed = false;
+    if (this.phase === "retouch") this.phase = "select";
+    if (profile !== "unknown" && this.canRetouch()) this.phase = "retouch";
+  }
+  reset() {
+    this.phase = "auto";
+    this.general = null;
+    this.generalConfirmed = false;
+    this.variants = {};
+    this.model = "M";
+    this.selected = 0;
+    this.visible = true;
+    this.detectFailed = false;
   }
 }
 

@@ -343,14 +343,20 @@ function updateEngineUi() {
     : "Кнопка завжди тут; зараз рушій не підключено. Причину дивіться в Журналі → Перевірити рушій.";
   const apply = $("applyButton");
   if (apply) {
-    /* Рушій мертвий → кнопка НЕ disabled, а клікабельна: клік запускає
-       перевірку/відновлення (ніколи не буває глухого «Чекаю на сервер…»). */
+    /* 2.0.2: кнопка «Применить» НИКОГДА не «глуха» — завжди клікабельна.
+       Якщо ретуш ще не готова (немає підтвердженої людини), клік посилає
+       користувача на те, що потрібно зробити; якщо рушій недоступний —
+       перевіряє/відновлює рушій. Жодного вигляду «недоступна без дії». */
     if (retouchBusy) return; // опитування рушія не повинно вмикати кнопку під час ретуші
-    apply.disabled = !currentDocument;
-    apply.textContent = localEngineReady ? "Ретуш тимчасово недоступна" : "Перевірити рушій";
-    apply.title = localEngineReady
-      ? "Ретуш призупинено до надійного виділення людини."
-      : "Рушій не відповідає. НАЖМИ — перевірю ще раз і підкажу, як перезапустити без перезавантаження Photoshop.";
+    apply.disabled = false;
+    const s = peoplePanel && peoplePanel.getState ? peoplePanel.getState() : null;
+    const ready = localEngineReady && !!s && s.canRetouch();
+    apply.textContent = localEngineReady ? "Применить ретуш" : "Перевірити рушій";
+    apply.title = ready
+      ? "Застосувати ретуш обранної людини до оригіналу Photoshop."
+      : (localEngineReady
+          ? "Ретуш ще не готова: оберіть цифру людини, підтвердіть її та профіль — потім кнопка застосує ретуш."
+          : "Рушій не відповідає. НАЖМИ — перевірю ще раз і підкажу, як перезапустити без перезавантаження Photoshop.");
   }
   const testBtn = $("testDocButton");
   if (testBtn) testBtn.disabled = !currentDocument;
@@ -1637,9 +1643,13 @@ async function openWorkspace() {
   }, 120);
 }
 
-/* × у шапці: сховати робочий простір, повернути міні-лаунчер. */
+/* × у шапці: закрити робочий простір і ЧИСТО скинути стан сеансу,
+   щоб при відкритті панелі все було з нуля (можна повторити позари).
+   Стан збережено лише як «чистий» — жодних масок/правок не залишається. */
 function closeWorkspacePanel() {
   lastWorkspaceCloseAt = Date.now();   // пауза 20 с, потім вікно повернеться саме
+  // 2.0.2: закриття × = скасування всіх дій сеансу (чисто, з нуля).
+  if (peoplePanel && peoplePanel.resetAll) peoplePanel.resetAll();
   dialog.style.display = "none";
   dialog.classList.remove("open");
   document.body.classList.remove("ws-open");
@@ -1683,7 +1693,12 @@ setInterval(() => {
 window.addEventListener("resize", syncWorkspaceSize);
 const closeWindowBtn = $("closeWindow");
 if (closeWindowBtn) closeWindowBtn.addEventListener("click", closeWorkspacePanel);   /* хрестик прибрано: закриття — рідний × Photoshop на панелі */
-$("cancelButton").addEventListener("click", closeWorkspacePanel);
+$("cancelButton").addEventListener("click", () => {
+  /* 2.0.2: «Скасувати всі дії» — чисте скидання сеансу, вікно залишається.
+     Закриття вікна — лише через хрестик × у шапці (він теж скидає). */
+  if (peoplePanel && peoplePanel.resetAll) peoplePanel.resetAll();
+  toast("Все скасовено — можна почати з нуля.");
+});
 function updatePresetTitle() {
   const select = $("presetSelect");
   const option = select.options && select.options[select.selectedIndex];
@@ -1863,10 +1878,43 @@ $("brushBigger").addEventListener("click", () => changeBrushSize(1.15));
    процеси сам, тому одноразова реєстрація залишається єдиним кроком. */
 
 $("compareButton").addEventListener("click", toggleCompare);
-$("findFacesButton").addEventListener("click", () => $("workflowStart").click());
+$("findFacesButton").addEventListener("click", () => {
+  // 2.0.2: «1 · Обличчя» = загальна маска BiRefNet. Якщо вже є — кажемо, що треба скасувати й почати з нуля.
+  if (peoplePanel && peoplePanel.hasSessionMask()) {
+    toast("Загальна маска вже створенна. Щоб почати з нуля — «Скасувати всі дії».");
+    return;
+  }
+  $(`workflowStart`).click();
+});
 $("applyButton").addEventListener("click", () => {
-  if (!localEngineReady) { recoverEngine(); return; }   // «Чекаю на сервер…» = перевірка/відновлення рушія
+  if (!localEngineReady) { recoverEngine(); return; }   // «Перевірити рушій» = перевірка/відновлення рушія
+  const s = peoplePanel && peoplePanel.getState ? peoplePanel.getState() : null;
+  if (!s || !s.canRetouch()) {
+    // Ретуш ще не готова — посилаємо на те, що потрібно зробити, замість «недоступна».
+    if (!s || !s.people().length) {
+      toast("Спершу знайдіть людей: відкрийте фото, потім оберіть цифру людини.");
+    } else {
+      toast("Оберіть цифру людини, підтвердіть її та профіль — потім кнопка застосує ретуш.");
+    }
+    openLogDrawer();
+    return;
+  }
   retouchSkinTest();
+});
+/* 2.0.2: збільшення/зменшення з ярукою, як у Photoshop — Ctrl+- і Ctrl+. (Ctrl+=). */
+document.addEventListener("keydown", (event) => {
+  try {
+    const mod = event.ctrlKey || event.metaKey;
+    if (!mod) return;
+    const key = event.key;
+    if (key === "-" || key === "_") {
+      event.preventDefault();
+      setZoom(zoom / 1.2);
+    } else if (key === "+" || key === "=" || key === ".") {
+      event.preventDefault();
+      setZoom(zoom * 1.2);
+    }
+  } catch (_) {}
 });
 
 /* ---------- Бекап / Відновлення налаштувань повзунків (через рушій на диск) ---------- */

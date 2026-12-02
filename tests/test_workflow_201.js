@@ -1,4 +1,4 @@
-/* Синтетичні тести логіки панелі 2.0.1 без Photoshop UXP. */
+/* Синтетичні тести логіки панелі 2.0.2 без Photoshop UXP. */
 const assert = require("assert");
 const fs = require("fs");
 const path = require("path");
@@ -21,7 +21,6 @@ const { createPeoplePanel, profilePreset } = require(path.join(ENGINE, "workflow
   people.forEach((p, idx) => {
     const r = pos[idx];
     assert(r, `Маркер ${idx + 1} має знайти місце`);
-    // Жоден маркер не перетинає жодну голову.
     for (const other of people) {
       const b = {
         x: other.head.x * photo.width,
@@ -33,7 +32,6 @@ const { createPeoplePanel, profilePreset } = require(path.join(ENGINE, "workflow
       assert(!hit, `Цифра ${idx + 1} не повинна лежати на голові`);
     }
   });
-  // Перевірка блокування кліку по голові при ручному переставлянні цифри.
   assert.strictEqual(markerHitsHead({ x: 20 + 0.20 * 400, y: 20 + 0.22 * 500 }, people, photo, 26), true);
   assert.strictEqual(markerHitsHead({ x: 20 + 0.20 * 400, y: 20 + 0.05 * 500 }, people, photo, 26), false);
 }
@@ -46,27 +44,45 @@ const { createPeoplePanel, profilePreset } = require(path.join(ENGINE, "workflow
   s.addVariant("M", {
     people: [{ mask: "M1_COARSE", overlay: "M1_OV", width: 100, height: 100, empty: false, head: { x: 0.3, y: 0.2, w: 0.2, h: 0.2 } }],
   });
-  // Поки людина одна — показується перевірена загальна маска, без примусового розділення.
   assert.strictEqual(s.displayMask().mask, "GEN_FULL");
-  // Якщо користувач бачить, що другу людину пропущено, і додає її ласо — перша повертається до своєї маски M1_COARSE!
   s.addPerson({ mask: "MANUAL_P2", overlay: "P2_OV", width: 100, height: 100, empty: false, head: { x: 0.7, y: 0.3, w: 0.15, h: 0.15 } });
   assert.strictEqual(s.people().length, 2);
   assert.strictEqual(s.people()[0].mask, "M1_COARSE");
   assert.deepStrictEqual(s.people()[1].head, { x: 0.7, y: 0.3, w: 0.15, h: 0.15 });
 
-  // А якщо людина справді одна і кількість підтверджено — зберігається загальна маска BiRefNet+ласо.
   const single = new WorkflowState(102);
   single.setGeneral({ mask: "GEN_VERIFIED", overlay: "GEN_OV", width: 100, height: 100, empty: false });
   single.confirmGeneral();
   single.addVariant("M", {
     people: [{ mask: "M_ONLY", overlay: "M_OV", width: 100, height: 100, empty: false, head: { x: 0.4, y: 0.2, w: 0.2, h: 0.2 } }],
   });
-  single.confirmCount();
-  assert.strictEqual(single.phase, "person");
+  single.select(0);
+  single.setProfile("woman");
+  single.confirmPerson();
+  assert.strictEqual(single.phase, "retouch");
   assert.strictEqual(single.person().mask, "GEN_VERIFIED");
 }
 
-// 3. Повний інтерактивний цикл панелі для 4 людей, RTMDet M ↔ X без змішування й без втрати правок,
+// 3. canRetouch: ретуш можливий, якщо обранна людина підтверджена з профілем
+//    (або на фото одна людина).
+{
+  const s = new WorkflowState(103);
+  s.setGeneral({ mask: "G", overlay: "GO", width: 10, height: 10, empty: false });
+  s.confirmGeneral();
+  s.addVariant("M", {
+    people: [{ mask: "P1", overlay: "O1", width: 10, height: 10, empty: false, head: { x: 0.1, y: 0.1, w: 0.2, h: 0.2 } },
+             { mask: "P2", overlay: "O2", width: 10, height: 10, empty: false, head: { x: 0.6, y: 0.1, w: 0.2, h: 0.2 } }],
+  });
+  assert.strictEqual(s.canRetouch(), false);
+  s.select(0);
+  assert.strictEqual(s.canRetouch(), false);
+  s.setProfile("woman");
+  assert.strictEqual(s.canRetouch(), false); // ще не підтверджено
+  s.confirmPerson();
+  assert.strictEqual(s.canRetouch(), true);
+}
+
+// 4. Повний інтерактивний цикл панелі для 4 людей, RTMDet M ↔ X без змішування й без втрати правок,
 //    ручні профілі з пресетами й ручною зміною повзунків, та перемикання видимості маски.
 (async () => {
   class FakeClassList {
@@ -96,7 +112,7 @@ const { createPeoplePanel, profilePreset } = require(path.join(ENGINE, "workflow
 
   const ids = [
     "peopleWorkflow", "workflowStatus", "stepsPill", "workflowResume", "workflowReset", "workflowCancelReset",
-    "workflowStart", "workflowEdit", "workflowNext", "workflowSecond", "workflowModels",
+    "workflowStart", "workflowEdit", "workflowConfirm", "workflowSecond", "workflowModels",
     "workflowChooseM", "workflowChooseX", "workflowPeople", "workflowAdd", "workflowRemove",
     "workflowMove", "workflowBack", "workflowOverlay", "workflowMarkers",
     "previewMaskButton", "showHide", "findFacesButton", "subjectGroup", "subjectSelect", "subjectInfo",
@@ -190,11 +206,12 @@ const { createPeoplePanel, profilePreset } = require(path.join(ENGINE, "workflow
 
   const tick = () => new Promise(r => setTimeout(r, 15));
 
-  // Крок А: BiRefNet + правка ласо.
-  els.workflowStart.trigger("click"); await tick();
+  // Крок А: Загальна маска BiRefNet + авто-пошук людей (RTMDet M) — одна ланка.
+  els.workflowStart.trigger("click"); await tick(); await tick();
   assert.strictEqual(els.workflowOverlay.src, "data:image/png;base64,OV_BIREF");
   assert.strictEqual(els.workflowOverlay.style.display, "block");
   assert.strictEqual(els.findFacesButton.disabled, true);
+  assert.strictEqual(els.workflowMarkers.children.length, 4);
 
   // Перевірка постійної видимості маски до повторного натискання кнопки.
   panel.toggleMask();
@@ -202,26 +219,19 @@ const { createPeoplePanel, profilePreset } = require(path.join(ENGINE, "workflow
   panel.toggleMask();
   assert.strictEqual(els.workflowOverlay.style.display, "block");
 
+  // Виправити загальну маску у ласо (фаза auto — з'являється кнопка «Виправити маску»).
   els.workflowEdit.trigger("click"); await tick();
   assert.strictEqual(els.workflowOverlay.src, "data:image/png;base64,OV_BIREF_FIXED");
 
-  // Якщо модель M тимчасово впала — загальна маска НЕ блокується і лишається доступною для редагування.
-  failNextInstances = true;
-  els.workflowNext.trigger("click"); await tick();
-  assert.strictEqual(els.workflowEdit.disabled, false);
-
-  // Успішний перехід до перевірки кількості (4 людини).
-  els.workflowNext.trigger("click"); await tick();
-  assert.strictEqual(els.workflowMarkers.children.length, 4);
+  // Клік по цифрі вибирає людину 1 (фаза select) — з'являється список людей.
+  els.workflowMarkers.children[0].trigger("click");
   assert.strictEqual(els.workflowPeople.children.length, 4);
-
-  // Підтверджуємо кількість → переходимо до людини 1, виправляємо чужі пальці у ласо.
-  els.workflowNext.trigger("click"); await tick();
+  // Виправляємо чужі пальці у ласо.
   els.workflowEdit.trigger("click"); await tick();
   assert.strictEqual(els.workflowOverlay.src, "data:image/png;base64,OV_PERSON_FIXED");
 
   // Без вибору профілю підтвердження людини не пропускає далі.
-  els.workflowNext.trigger("click"); await tick();
+  els.workflowConfirm.trigger("click"); await tick();
   assert(toasts.some(t => t.includes("профіль")));
 
   // Обираємо «Жінка» → пресет (smoothing 35, texture 90, moles 0), потім вручну міняємо redness на 22.
@@ -230,10 +240,10 @@ const { createPeoplePanel, profilePreset } = require(path.join(ENGINE, "workflow
   assert.strictEqual(sliderState.molesOut, 0);
   sliderState.rednessOut = 22;
   sliderInput.trigger("input");
-  els.workflowNext.trigger("click"); await tick();
+  els.workflowConfirm.trigger("click"); await tick();
   assert(els.workflowPeople.children[0].textContent.includes("✓"));
 
-  // Переходимо до людини 3 із 4 (не лише 2 людини!), обираємо «Дитина» (smoothing 15, texture 95).
+  // Переходимо до людини 3 із 4, обираємо «Дитина» (smoothing 15, texture 95).
   els.workflowMarkers.children[2].trigger("click");
   els.subjectSelect.trigger("change", { target: { value: "child" } });
   assert.strictEqual(sliderState.smoothingOut, 15);
@@ -245,7 +255,7 @@ const { createPeoplePanel, profilePreset } = require(path.join(ENGINE, "workflow
   assert.strictEqual(sliderState.rednessOut, 22);
 
   // Пробуємо другу модель RTMDet X — показується X, але правки M НЕ знищені й НЕ змішані!
-  els.workflowSecond.trigger("click"); await tick();
+  els.workflowSecond.trigger("click"); await tick(); await tick();
   assert.strictEqual(els.workflowOverlay.src, "data:image/png;base64,OV_X_1");
   assert(els.workflowChooseM.textContent.includes("є ручні правки"));
 
@@ -261,7 +271,12 @@ const { createPeoplePanel, profilePreset } = require(path.join(ENGINE, "workflow
   els.workflowCancelReset.trigger("click");
   assert.strictEqual(els.workflowOverlay.src, "data:image/png;base64,OV_PERSON_FIXED");
 
-  // 4. Перевірка CSS/HTML інваріантів UXP і блокування ретуші до реалізації етапу шкіри.
+  // 5. resetAll — чисте скидання (хрестик × і «Скасувати всі дії»).
+  panel.resetAll();
+  assert.strictEqual(panel.getState().general, null);
+  assert.strictEqual(panel.getState().people().length, 0);
+
+  // 6. Перевірка CSS/HTML інваріантів UXP і версій.
   const css = fs.readFileSync(path.join(ENGINE, "styles.css"), "utf8");
   const mainJs = fs.readFileSync(path.join(ENGINE, "main.js"), "utf8");
   const manifest = JSON.parse(fs.readFileSync(path.join(ENGINE, "manifest.json"), "utf8"));
@@ -270,6 +285,7 @@ const { createPeoplePanel, profilePreset } = require(path.join(ENGINE, "workflow
   assert.strictEqual(manifest.version, "2.0.2");
   assert(mainJs.includes('const BUILD_VERSION = "2.0.2";'));
   assert(mainJs.includes("РЕТУШ ЗУПИНЕНО"));
+  assert(mainJs.includes("Ctrl+-") || mainJs.includes("ctrlKey")); // зум Ctrl+-/Ctrl+.
 
   console.log("OK: усі перевірки стану 2.0.2, цифр, профілів, 1 та 4 людей і M/X пройшли");
 })().catch(err => {

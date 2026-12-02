@@ -191,6 +191,7 @@ def test_memory_app_adapter_restores_hooks_and_handles_blank_and_save(tmp_path, 
     fake_ttk = types.ModuleType("tkinter.ttk")
     fake_ttk.Frame = FakeWidget
     fake_ttk.Button = FakeWidget
+    fake_ttk.Label = FakeWidget
     fake_msg = types.ModuleType("tkinter.messagebox")
     fake_msg.askyesnocancel = lambda *a, **kw: True
     fake_tk.ttk = fake_ttk
