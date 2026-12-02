@@ -118,6 +118,9 @@ const { createPeoplePanel, profilePreset } = require(path.join(ENGINE, "workflow
 
   global.fetch = async (url, opts) => {
     const body = JSON.parse(opts.body);
+    if (url.endsWith("/workflow/photo_chunk")) {
+      return { ok: true, text: async () => JSON.stringify({ ok: true, complete: true }) };
+    }
     if (url.endsWith("/workflow/start")) {
       const id = "job_" + (nextJob++);
       if (body.op === "foreground") {
@@ -264,11 +267,11 @@ const { createPeoplePanel, profilePreset } = require(path.join(ENGINE, "workflow
   const manifest = JSON.parse(fs.readFileSync(path.join(ENGINE, "manifest.json"), "utf8"));
   const cssNoComments = css.replace(/\/\*[\s\S]*?\*\//g, "");
   assert(!cssNoComments.includes(":not("), "UXP не підтримує :not()");
-  assert.strictEqual(manifest.version, "2.0.1");
-  assert(mainJs.includes('const BUILD_VERSION = "2.0.1";'));
+  assert.strictEqual(manifest.version, "2.0.2");
+  assert(mainJs.includes('const BUILD_VERSION = "2.0.2";'));
   assert(mainJs.includes("РЕТУШ ЗУПИНЕНО"));
 
-  console.log("OK: усі перевірки стану 2.0.1, цифр, профілів, 1 та 4 людей і M/X пройшли");
+  console.log("OK: усі перевірки стану 2.0.2, цифр, профілів, 1 та 4 людей і M/X пройшли");
 })().catch(err => {
   console.error(err);
   process.exit(1);

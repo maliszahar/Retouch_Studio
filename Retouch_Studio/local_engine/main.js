@@ -23,11 +23,11 @@ let currentDocument = null;
 let previewImage = null;          // {width, height} джерела прев’ю
 /* НОМЕР ЗБІРКИ: виден у заголовку вікна і в чіпі рушія — щоб завжди було
    видно, яка збірка встановлена (легко перевірити перед відкатом на стару). */
-const BUILD_VERSION = "2.0.1";
+const BUILD_VERSION = "2.0.2";
 let peoplePanel = null;
 let previewDocId = null;
 // Новий протокол масок потребує відповідного рушія.
-const COMPATIBLE_ENGINE_BUILDS = ["2.0.1"];
+const COMPATIBLE_ENGINE_BUILDS = ["2.0.2"];
 let originalPreviewURI = null;    // dataURI/BlobURL оригіналу (ДО ретуші)
 let retouchedPreviewURI = null;   // dataURI композита з шарами ретуші (ПІСЛЯ)
 let previewIsRetouched = false;   // що зараз показано у вікні плагіна
@@ -524,14 +524,14 @@ function usePreset(name, opts) {
 }
 
 /* ---------- АВТО-ПРЕСЕТ під кадр (референс: «Авто: підбирати пресет») ----------
-   Рушій /auto_preset: темність фону + розмір найбільшого обличчя → план
-   (ближній/середній/дальній) і темний ключ. Викликається після успішного
-   прев'ю і після пошуку облич; тільки коли галочка «Авто» увімкнена. */
+   Рушій /auto_preset: темність фону + рамки обличчя (площа, висота, зміщення
+   по висоті кадру) → ближній/середній/дальній план і темний ключ.
+   2.0.2: «дальній план» = у кадрі є верх голови і пальці ніг (повна постать).
+   Викликається після успішного прев'ю і після пошуку облич; тільки коли
+   галочка «Авто» увімкнена. */
 let autoPresetBusy = false;
 let autoPresetPending = false;
 async function autoPickPreset(contextLabel) {
-  return; // 2.0.1: профільний пресет застосовується лише до вибраної людини.
-
   const toggle = $("autoPresetToggle");
   if (!toggle || !toggle.checked || retouchBusy) { diag("АВТО-ПРЕСЕТ: вимкнений або ретуш триває — пропуск"); return; }
   const photo = $("photoImage");
@@ -1871,10 +1871,22 @@ $("applyButton").addEventListener("click", () => {
 
 /* ---------- Бекап / Відновлення налаштувань повзунків (через рушій на диск) ---------- */
 async function ensureEngineReady() {
-  if (localEngineReady && engineUrl) return;
+  if (localEngineReady && engineUrl) {
+    // 2.0.2: перевіряємо не лише «є рушій», а й що це НОВИЙ рушій 2.0.2.
+    // Старий 1.7.5 на порту 8765 дає 404 на /workflow/start → UXP «Network
+    // request failed» без пояснення. Тому блокуємо виклик із зрозумілою
+    // повідомленням, якщо версія не супадає.
+    if (engineBuild && COMPATIBLE_ENGINE_BUILDS.indexOf(engineBuild) === -1) {
+      throw new Error(`Рушій на порту 8765 — версія ${engineBuild}, а потрібна ${COMPATIBLE_ENGINE_BUILDS[0]}. Запустіть новий рушій: кілька разів натисніть STOP_LOCAL_ENGINE.bat, потім START_LOCAL_ENGINE.bat з папки 2.0.2 (або вимкніть старий автостарт і перезапустіть START).`);
+    }
+    return;
+  }
   await checkLocalEngine();
   if (!localEngineReady) {
     throw new Error("рушій не запущений — один раз запустіть REGISTER_START_BUTTON.bat (автостарт при вході Windows), зараз можна й START_LOCAL_ENGINE.bat у папці рушія");
+  }
+  if (engineBuild && COMPATIBLE_ENGINE_BUILDS.indexOf(engineBuild) === -1) {
+    throw new Error(`Рушій на порту 8765 — версія ${engineBuild}, а потрібна ${COMPATIBLE_ENGINE_BUILDS[0]}. Запустіть новий рушій: кілька разів натисніть STOP_LOCAL_ENGINE.bat, потім START_LOCAL_ENGINE.bat з папки 2.0.2 (або вимкніть старий автостарт і перезапустіть START).`);
   }
 }
 function collectSettingsSnapshot() {
@@ -2154,7 +2166,7 @@ try {
 } catch (_) {}
 
 
-/* 2.0.1: окремий модуль процесу; старе ласо та пензель не замінюємо. */
+/* 2.0.2: окремий модуль процесу; старе ласо та пензель не замінюємо. */
 peoplePanel = require("./workflow_panel.js").createPeoplePanel({
   $, doc:getDocument, clear:hardClearChildren, notify:toast, log:diag,
   rect:() => lastPhotoRect, viewport:frameSize, positions:faceChipPositions,
@@ -2179,5 +2191,5 @@ peoplePanel = require("./workflow_panel.js").createPeoplePanel({
 $("findFacesButton").textContent = "1 · Загальна маска";
 $("autoPresetToggle").checked = false;
 $("autoPresetToggle").disabled = true;
-$("autoPresetToggle").title = "У 2.0.1 стартовий пресет задається профілем вибраної людини.";
+$("autoPresetToggle").title = "У 2.0.2 стартовий пресет задається профілем вибраної людини; авто-пресет працює під кадр (дальній план = верх голови і пальці ніг у кадрі).";
 peoplePanel.render();

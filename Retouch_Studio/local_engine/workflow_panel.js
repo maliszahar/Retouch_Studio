@@ -1,4 +1,4 @@
-/* 2.0.1 — панель перевірки масок. Ні запису пікселів, ні прямокутних зон. */
+/* 2.0.2 — панель перевірки масок. Ні запису пікселів, ні прямокутних зон. */
 const { WorkflowState, personMarkerPositions, markerHitsHead } = require("./workflow_state.js");
 
 const PROFILE_LABELS = {woman: "Жінка", man: "Чоловік", child: "Дитина"};
@@ -72,8 +72,25 @@ function createPeoplePanel(api) {
       await new Promise(resolve => setTimeout(resolve, 900));
     }
   }
+  /* 2.0.2: фото шлемо частинами (≤2 МБ баз64), а не одним великим POST —
+     UXP може «Network request failed» на великій тілі, особливо якщо на
+     порту 8765 старий рушій. photo_id прив'язує завдання до знімку в пам'яті
+     рушія; сам JPEG нікуди на диск не пишемо. */
+  async function uploadPhoto(s) {
+    if (!s.photoId) {
+      s.photoId = "p" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+    }
+    const jpeg = s.jpeg || "";
+    const total = Math.max(1, Math.ceil(jpeg.length / (2 * 1024 * 1024)));
+    for (let i = 0; i < total; i++) {
+      const chunk = jpeg.slice(i * 2 * 1024 * 1024, (i + 1) * 2 * 1024 * 1024);
+      const value = await post("/workflow/photo_chunk", {photo_id:s.photoId, index:i, total:total, chunk});
+      if (!value.ok) throw new Error("Завантаження фото: частина " + (i + 1) + " відхилена");
+    }
+  }
   async function job(op, s, extra, accept) {
-    const value = await post("/workflow/start", {op, jpeg:s.jpeg, ...extra});
+    await uploadPhoto(s);
+    const value = await post("/workflow/start", {op, photo_id:s.photoId, ...extra});
     pendingJob = {id:value.job_id, accept};
     await waitJob();
   }

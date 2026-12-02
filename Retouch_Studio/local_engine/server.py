@@ -819,7 +819,7 @@ def retouch_skin(pixels, width, height, faces_in, strength=35):
 # moles=0 ЗА ЗАМОВЧУВАННЯМ → родинки ЗАЛИШАЮТЬСЯ (користувач сам вмикає їх прибирання).
 
 ENGINE_VERSION = "1.0.0-beta"
-ENGINE_BUILD = "2.0.1"   # мітка збірки: панель звіряє її зі своєю (build-версія)
+ENGINE_BUILD = "2.0.2"   # мітка збірки: панель звіряє її зі своєю (build-версія)
 DEBUG_DUMP = os.environ.get("RS_DEBUG_DUMP", "") == "1"   # дамп фото на диск ТІЛЬКИ за явним дозволом
 PIPELINE_LOCK = threading.Lock()   # 1.6.7: ThreadingHTTPServer + спільні моделі → серіалізуємо важкі запити
 _MP_TASK_DET = None                # кеш mediapipe task-детектора (створюється один раз)
@@ -1398,18 +1398,34 @@ def retouch_pipeline(pixels, width, height, faces_in, params, skin_ref=None, per
 
 def auto_preset_reply(data):
     """АВТО-ПРЕСЕТ під кадр (як у референсі «Авто: підбирати пресет під кадр»):
-    темність фону (середня яскравість прев'ю) + розмір найбільшого обличчя
-    (нормалізовані w*h) → ближній/середній/дальній план і темний ключ."""
+    темність фону (середня яскравість прев'ю) + площі/висоти обличчя
+    (нормалізовані w*h, h, y) → ближній/середній/дальній план і темний ключ.
+
+    2.0.2: «дальній план» = у кадрі є верх голови і пальці ніг (повної
+    постать). Такий кадр майже завжди має маленьке обличчя, що стоїть
+    блиску до верху кадру і не сягає нижче середини — це саме та
+    ознака, яку розвідка робить з нормалізованих рамок обличчя."""
     import base64
     depth = "medium"
     try:
         area = 0.0
+        height = 0.0
+        top = 1.0
         for f in (data.get("faces") or []):
             w = float(f.get("w") or f.get("width") or 0)
             h = float(f.get("h") or f.get("height") or 0)
+            y = float(f.get("y") if f.get("y") is not None else (f.get("top") or 0))
             area = max(area, w * h)
-        if area >= 0.10:
+            height = max(height, h)
+            top = min(top, y)
+        if area >= 0.10 or height >= 0.35:
             depth = "close"
+        elif height >= 0.18:
+            depth = "medium"
+        elif top < 0.40 and top + height <= 0.60:
+            # Обличчя маленьке й ближче до верху кадру, а не перекриває
+            # середину — верх голови в кадрі, тіло й пальці ніг нижче.
+            depth = "far"
         elif area >= 0.035:
             depth = "medium"
         else:
@@ -1529,17 +1545,35 @@ class Handler(BaseHTTPRequestHandler):
 
     MAX_BODY = 64 * 1024 * 1024   # 1.6.7: ліміт тіла запиту (захист від сміттєвих запитів)
 
+    def _drain(self, length):
+        """Витягнути тело запиту повністю, навіть перед помилкою.
+
+        Без цього Windows/Winsock скидає з'єднання (RST), і UXP повертає
+        непідробно «Network request failed» замість нашого повідомлення."""
+        remaining = length
+        while remaining > 0:
+            part = self.rfile.read(min(remaining, 65536))
+            if not part:
+                break
+            remaining -= len(part)
+
     def do_POST(self):
         path = self.path.split("?")[0]
         if not self._security_check():
             return
+        length = 0
         try:
-            if int(self.headers.get("Content-Length") or 0) > self.MAX_BODY:
-                self._json(413, {"ok": False, "error": "запит надто великий (ліміт 64 МБ)"})
-                return
+            length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             pass
-        if path in ("/workflow/start", "/workflow/poll"):
+        try:
+            if length > self.MAX_BODY:
+                self._drain(length)
+                self._json(413, {"ok": False, "error": "запит надто великий (ліміт 64 МБ)"})
+                return
+        except Exception:
+            pass
+        if path in ("/workflow/photo_chunk", "/workflow/start", "/workflow/poll"):
             try:
                 from people_workflow import JOBS
                 length = int(self.headers.get("Content-Length") or 0)
@@ -1548,6 +1582,9 @@ class Handler(BaseHTTPRequestHandler):
                 data = json.loads(self.rfile.read(length).decode("utf-8"))
                 if not isinstance(data, dict):
                     raise ValueError("Очікується об'єкт JSON")
+                if path.endswith("/photo_chunk"):
+                    self._json(200, JOBS.upload_photo_chunk(data))
+                    return
                 result = JOBS.start(data) if path.endswith("/start") else JOBS.poll(data.get("job_id"))
                 self._json(200, result)
             except (ValueError, TypeError) as error:
@@ -1561,8 +1598,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/settings":
             try:
-                length = int(self.headers.get("Content-Length") or 0)
                 if length > 16384:
+                    self._drain(length)
                     self._json(413, {"ok": False, "error": "налаштування надто великі (ліміт 16 КБ)"})
                     return
                 raw = self.rfile.read(length) if length else b""
@@ -1573,7 +1610,6 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/auto_preset":
             try:
-                length = int(self.headers.get("Content-Length") or 0)
                 raw = self.rfile.read(length) if length else b"{}"
                 data = json.loads(raw.decode("utf-8", "replace"))
                 self._json(200, auto_preset_reply(data))
@@ -1582,10 +1618,10 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(500, {"ok": False, "error": str(error)})
             return
         if path != "/detect":
+            self._drain(length)
             self._json(404, {"ok": False, "error": f"Невідомий шлях {path}"})
             return
         try:
-            length = int(self.headers.get("Content-Length") or 0)
             raw = self.rfile.read(length)
             log(f"POST /detect · Content-Type={self.headers.get('Content-Type')} · {length} байт тіла")
             payload = json.loads(raw.decode("utf-8", "replace"))

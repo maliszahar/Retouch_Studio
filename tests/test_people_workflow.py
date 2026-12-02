@@ -256,9 +256,9 @@ def test_jobs_serialization_errors_expiry():
     release = threading.Event()
     now = [0]
     jobs = bridge.Jobs(lambda p:(release.wait(2), {"mask":"test"})[1], lambda:now[0])
-    key = jobs.start({"op":"edit"})["job_id"]
+    key = jobs.start({"op":"edit", "jpeg":"data"})["job_id"]
     with pytest.raises(ValueError, match="Попереднє"):
-        jobs.start({"op":"foreground"})
+        jobs.start({"op":"foreground", "jpeg":"data"})
     release.set()
     assert await_job(jobs, key)["result"] == {"mask":"test"}
     assert jobs.poll(key)["state"] == "done"
@@ -268,8 +268,29 @@ def test_jobs_serialization_errors_expiry():
     def fail(p):
         raise ValueError("synthetic failure")
     jobs.runner = fail
-    key = jobs.start({"op":"instances"})["job_id"]
+    key = jobs.start({"op":"instances", "jpeg":"data"})["job_id"]
     assert await_job(jobs, key)["state"] == "error"
+
+
+def test_photo_chunk_upload_and_start():
+    """2.0.2: фото шлеться частинами; /workflow/start використовує photo_id."""
+    jobs = bridge.Jobs(lambda p: {"people": [], "model": "M"}, lambda: 0)
+    photo_id = "test_photo"
+    # Частина 1
+    result = jobs.upload_photo_chunk({"photo_id": photo_id, "index": 0, "total": 2, "chunk": "aaa"})
+    assert result["ok"] and not result["complete"]
+    # Частина 2 — завершена
+    result = jobs.upload_photo_chunk({"photo_id": photo_id, "index": 1, "total": 2, "chunk": "bbb"})
+    assert result["ok"] and result["complete"]
+    # Запуск без jpeg, лише photo_id
+    key = jobs.start({"op": "instances", "photo_id": photo_id})["job_id"]
+    assert await_job(jobs, key)["result"] == {"people": [], "model": "M"}
+    # Невірний photo_id
+    with pytest.raises(ValueError):
+        jobs.upload_photo_chunk({"photo_id": "bad id!", "index": 0, "total": 1, "chunk": "x"})
+    # photo_id без завантажених частин
+    with pytest.raises(bridge.PhotoMissingError):
+        jobs.start({"op": "instances", "photo_id": "missing_photo"})
 
 
 def test_execute_uses_pipes_and_explicit_cpu_worker():
@@ -347,7 +368,11 @@ def test_http_security_and_workflow_routes():
             conn.close()
     try:
         with patch.object(bridge, "JOBS", jobs):
-            status, data, headers = request("/workflow/start", {"op":"instances"})
+            # 2.0.2: сначала завантажимо фото частинами, потім стартуємо завдання
+            status, chunk, _ = request("/workflow/photo_chunk",
+                {"photo_id":"t1", "index":0, "total":1, "chunk":"abc"})
+            assert status == 200 and chunk["complete"]
+            status, data, headers = request("/workflow/start", {"op":"instances", "photo_id":"t1"})
             assert status == 200
             assert "Access-Control-Allow-Origin" not in headers
             await_job(jobs, data["job_id"])
@@ -364,27 +389,55 @@ def test_http_security_and_workflow_routes():
         thread.join(2)
 
 
-def test_release_archives_201_structure_and_versions():
+def test_release_archives_202_structure_and_versions():
     import zipfile
-    ccx = ROOT / "Retouch_Studio" / "Retouch_Studio_2.0.1.ccx"
-    pkg = ROOT / "Retouch_Studio_2.0.1.zip"
+    ccx = ROOT / "Retouch_Studio" / "Retouch_Studio_2.0.2.ccx"
+    pkg = ROOT / "Retouch_Studio_2.0.2.zip"
     assert ccx.is_file() and pkg.is_file()
     assert not (ROOT / "Retouch_Studio" / "Retouch_Studio_1.7.1.ccx").exists()
     with zipfile.ZipFile(ccx) as zf:
         names = set(zf.namelist())
         assert {"index.html", "styles.css", "manifest.json", "main.js", "workflow_panel.js", "workflow_state.js"} <= names
-        assert json.loads(zf.read("manifest.json"))["version"] == "2.0.1"
+        assert json.loads(zf.read("manifest.json"))["version"] == "2.0.2"
     with zipfile.ZipFile(pkg) as zf:
         names = set(zf.namelist())
         expected = {
             "local_engine/server.py", "local_engine/people_workflow.py", "local_engine/people_worker.py",
             "local_engine/index.html", "local_engine/main.js", "local_engine/manifest.json",
             "local_engine/styles.css", "local_engine/workflow_panel.js", "local_engine/workflow_state.js",
-            "Retouch_Studio_2.0.1.ccx", "ПРОЧИТАЙТЕ_МЕНЕ.txt",
+            "local_engine/START_LOCAL_ENGINE.bat", "local_engine/STOP_LOCAL_ENGINE.bat",
+            "local_engine/REGISTER_START_BUTTON.bat",
+            "Retouch_Studio_2.0.2.ccx", "ПРОЧИТАЙТЕ_МЕНЕ.txt",
         }
         assert names == expected
         for entry in expected:
             if entry.startswith("local_engine/"):
                 rel = entry.split("/", 1)[1]
                 assert zf.read(entry) == (ENGINE / rel).read_bytes()
+
+
+def test_auto_preset_far_for_full_body():
+    """2.0.2: дальній план, якщо в кадрі верх голови і пальці ніг (повна постать)."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("rs_test_server2", ENGINE / "server.py")
+    server = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(server)
+    # Повної постать: обличчя маленьке, ближче до верху, не сягає середини кадру
+    result = server.auto_preset_reply({
+        "faces": [{"x": 0.4, "y": 0.08, "w": 0.10, "h": 0.12}],
+        "jpeg": "",
+    })
+    assert result["ok"] and result["preset"].endswith("far")
+    # Крупний план: обличчя велике
+    result = server.auto_preset_reply({
+        "faces": [{"x": 0.2, "y": 0.1, "w": 0.5, "h": 0.5}],
+        "jpeg": "",
+    })
+    assert result["ok"] and result["preset"].endswith("close")
+    # Середній план: обличчя середнього розміру
+    result = server.auto_preset_reply({
+        "faces": [{"x": 0.3, "y": 0.2, "w": 0.25, "h": 0.25}],
+        "jpeg": "",
+    })
+    assert result["ok"] and result["preset"].endswith("medium")
 

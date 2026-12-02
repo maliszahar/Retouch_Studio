@@ -1,20 +1,25 @@
-"""Retouch Studio 2.0.1 — асинхронний міст до наявних середовищ, без файлів фото.
+"""Retouch Studio 2.0.2 — асинхронний міст до наявних середовищ, без файлів фото.
 
 Один процес/завдання одночасно. Моделі лише читаються, середовища не змінюються.
-Результати живуть у пам'яті 10 хв після завершення; браузерний доступ блокує Handler.
+Фото завантажується частинами лише в оперативну пам'ять і не пишеться на диск.
 by malysh
 """
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import threading
 import time
 import uuid
 
-VERSION = "2.0.1"
+VERSION = "2.0.2"
 ROOT = Path(__file__).resolve().parent.parent
 WORKER = Path(__file__).with_name("people_worker.py")
+MAX_PHOTO_B64 = 48 * 1024 * 1024
+MAX_CHUNK_B64 = 4 * 1024 * 1024
+PHOTO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
 ENVS = {
     "model": [
         ("ПОРІВНЯННЯ_МОДЕЛЕЙ_1.8.0", ".comparison_env"),
@@ -29,6 +34,10 @@ IMPORTS = {
     "model": "import numpy,cv2,onnxruntime",
     "edit": "import numpy,cv2,PIL,tkinter; from skimage.graph import MCP_Geometric",
 }
+
+
+class PhotoMissingError(KeyError):
+    """Знімок у пам'яті рушія відсутній (наприклад після перезапуску server.py)."""
 
 
 def discover_python(kind, root=ROOT, run=subprocess.run):
@@ -90,24 +99,73 @@ class Jobs:
         self.runner, self.clock = runner, clock
         self.lock = threading.Lock()
         self.jobs = {}
+        self.photos = {}
 
     def _expire(self):
         now = self.clock()
         self.jobs = {k: v for k, v in self.jobs.items()
                      if v["state"] == "running" or now - v["finished"] < 600}
+        if not any(v["state"] == "running" for v in self.jobs.values()):
+            self.photos = {k: v for k, v in self.photos.items() if now - v["updated"] < 1800}
+
+    def upload_photo_chunk(self, payload):
+        photo_id = str(payload.get("photo_id") or "")
+        if not PHOTO_ID_RE.match(photo_id):
+            raise ValueError("Невірний ідентифікатор знімка")
+        index = int(payload.get("index", -1))
+        total = int(payload.get("total", 0))
+        chunk = payload.get("chunk")
+        if total < 1 or total > 64 or index < 0 or index >= total:
+            raise ValueError("Невірний номер частини знімка")
+        if not isinstance(chunk, str) or not chunk or len(chunk) > MAX_CHUNK_B64:
+            raise ValueError("Невірний розмір частини знімка")
+        with self.lock:
+            self._expire()
+            now = self.clock()
+            entry = self.photos.get(photo_id)
+            if index == 0 or entry is None or entry.get("total") != total:
+                # Тримаємо в пам'яті лише один активний знімок.
+                self.photos = {
+                    photo_id: {"total": total, "chunks": [None] * total, "size": 0, "updated": now}
+                }
+                entry = self.photos[photo_id]
+            if "jpeg" in entry:
+                entry["updated"] = now
+                return {"ok": True, "complete": True}
+            old = entry["chunks"][index]
+            new_size = entry["size"] - (len(old) if old else 0) + len(chunk)
+            if new_size > MAX_PHOTO_B64:
+                self.photos.pop(photo_id, None)
+                raise ValueError("Фото перевищує ліміт пам'яті локального обміну")
+            entry["chunks"][index] = chunk
+            entry["size"] = new_size
+            entry["updated"] = now
+            complete = all(part is not None for part in entry["chunks"])
+            if complete:
+                entry["jpeg"] = "".join(entry["chunks"])
+                del entry["chunks"]
+            return {"ok": True, "complete": complete}
 
     def start(self, payload):
         if payload.get("op") not in ("foreground", "instances", "edit"):
             raise ValueError("Невідома операція")
+        work = dict(payload)
         with self.lock:
             self._expire()
             if any(v["state"] == "running" for v in self.jobs.values()):
                 raise ValueError("Попереднє завдання ще працює. Закрийте ласо або дочекайтеся моделі.")
+            if not work.get("jpeg"):
+                photo_id = str(work.get("photo_id") or "")
+                entry = self.photos.get(photo_id)
+                if not entry or "jpeg" not in entry:
+                    raise PhotoMissingError(photo_id)
+                entry["updated"] = self.clock()
+                work["jpeg"] = entry["jpeg"]
             # Не накопичуємо великі маски завершених запитів.
             self.jobs.clear()
             key = uuid.uuid4().hex
             self.jobs[key] = {"state": "running"}
-        threading.Thread(target=self._run, args=(key, payload), daemon=True).start()
+        threading.Thread(target=self._run, args=(key, work), daemon=True).start()
         return {"ok": True, "job_id": key}
 
     def _run(self, key, payload):
