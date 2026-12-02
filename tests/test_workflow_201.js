@@ -231,7 +231,10 @@ const { createPeoplePanel, profilePreset } = require(path.join(ENGINE, "workflow
   els.workflowEdit.trigger("click"); await tick();
   assert.strictEqual(els.workflowOverlay.src, "data:image/png;base64,OV_BIREF_FIXED");
 
-  // Клік по цифрі вибирає людину 1 (фаза select) — з'являється список людей.
+  // Після розділення цифри залишаються видними (не зникають за 5 секунд).
+  assert.strictEqual(els.workflowMarkers.children.length, 4);
+
+  // Клик по цифрі вибирає людину 1 (фаза select) — з'являється список людей.
   els.workflowMarkers.children[0].trigger("click");
   assert.strictEqual(els.workflowPeople.children.length, 4);
   // Виправляємо чужі пальці у ласо.

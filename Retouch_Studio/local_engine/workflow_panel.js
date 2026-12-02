@@ -139,18 +139,21 @@ function createPeoplePanel(api) {
     });
   }
 
-  // Показати цифри тимчасово (по зміні масштабу). Зникають через 5 секунд.
-  function showMarkers() {
+  // Показати цифри. persistent=true — залишаються видними (після розділення).
+  // persistent=false — тимчасово, зникають через 5 секунд (по зміні масштабу).
+  function showMarkers(persistent = false) {
     const s = state();
     if (!s || !s.people().length) return;
     markersVisible = true;
     if (markerTimer) { clearTimeout(markerTimer); markerTimer = null; }
     renderMarkers();
-    markerTimer = setTimeout(() => {
-      markersVisible = false;
-      const area = $("workflowMarkers");
-      if (area) clear(area);
-    }, 5000);
+    if (!persistent) {
+      markerTimer = setTimeout(() => {
+        markersVisible = false;
+        const area = $("workflowMarkers");
+        if (area) clear(area);
+      }, 5000);
+    }
   }
 
   const STATUS = {
@@ -321,6 +324,7 @@ function createPeoplePanel(api) {
       s.confirmGeneral();
       s.addVariant("M", inst);
       render();
+      showMarkers(true);
       notify(inst.people.length
         ? `Разділено ${inst.people.length} людини. Оберіть цифру, щоб працювати з людиною.`
         : "Людей не знайдено. Оберіть «Загальна маска», щоб зробити маску вручну.");
@@ -339,6 +343,7 @@ function createPeoplePanel(api) {
       log("АВТО-ПОШУК: " + error.message);
       notify("Авто-пошук не спрацював — натисніть «Загальна маска», щоб зробити маску вручну.");
     }
+  }
 
   /* Кнопка «Разділити людей»: розділяє загальну маску на окремих людей (RTMDet M). */
   bind("workflowSeparate", async s => {
@@ -347,7 +352,6 @@ function createPeoplePanel(api) {
     if (s.variants.M) { notify("Людей вже розділено. Щоб почати з нуля — «Скасувати всі дії»."); return; }
     await runSeparate(s);
   });
-  }
 
   /* В/Г · Виправити маску · ласо 1.9.8 (відкриває власне меню ласо) */
   bind("workflowEdit", async s => {
