@@ -256,7 +256,7 @@ def test_missing_environment_does_not_install_or_remove(tmp_path):
 def test_jobs_serialization_errors_expiry():
     release = threading.Event()
     now = [0]
-    jobs = bridge.Jobs(lambda p:(release.wait(2), {"mask":"test"})[1], lambda:now[0])
+    jobs = bridge.Jobs(lambda p, progress=None:(release.wait(2), {"mask":"test"})[1], lambda:now[0])
     key = jobs.start({"op":"edit", "jpeg":"data"})["job_id"]
     with pytest.raises(ValueError, match="Попереднє"):
         jobs.start({"op":"foreground", "jpeg":"data"})
@@ -266,7 +266,7 @@ def test_jobs_serialization_errors_expiry():
     now[0] = 601
     with pytest.raises(ValueError):
         jobs.poll(key)
-    def fail(p):
+    def fail(p, progress=None):
         raise ValueError("synthetic failure")
     jobs.runner = fail
     key = jobs.start({"op":"instances", "jpeg":"data"})["job_id"]
@@ -274,8 +274,8 @@ def test_jobs_serialization_errors_expiry():
 
 
 def test_photo_chunk_upload_and_start():
-    """2.0.3: фото шлеться частинами; /workflow/start використовує photo_id."""
-    jobs = bridge.Jobs(lambda p: {"people": [], "model": "M"}, lambda: 0)
+    """2.0.4: фото шлеться частинами; /workflow/start використовує photo_id."""
+    jobs = bridge.Jobs(lambda p, progress=None: {"people": [], "model": "M"}, lambda: 0)
     photo_id = "test_photo"
     # Частина 1
     result = jobs.upload_photo_chunk({"photo_id": photo_id, "index": 0, "total": 2, "chunk": "aaa"})
@@ -295,13 +295,26 @@ def test_photo_chunk_upload_and_start():
 
 
 def test_execute_uses_pipes_and_explicit_cpu_worker():
-    result = Mock(returncode=0, stdout=b'noise\nRS_WORKFLOW_RESULT:{"cancelled":true}\n', stderr=b"")
-    with patch.object(bridge, "discover_python", return_value=Path("python")), patch.object(bridge.subprocess, "run", return_value=result) as run:
-        assert bridge.execute({"op":"edit", "jpeg":"secret"}) == {"cancelled":True}
-    kwargs = run.call_args.kwargs
-    assert b"secret" in kwargs["input"]
-    assert kwargs["capture_output"]
-    assert "stdout" not in kwargs and "shell" not in kwargs
+    # execute() працює через Popen з потоковим читанням stdout, щоб зчитувати
+    # маркери RS_WORKFLOW_PROGRESS: (прогресс) і RS_WORKFLOW_RESULT: (завершення).
+    lines = [b"noise\n", b"RS_WORKFLOW_PROGRESS:30\n", b"RS_WORKFLOW_PROGRESS:70\n",
+             b"RS_WORKFLOW_RESULT:{\"cancelled\":true}\n"]
+    lines_iter = iter(lines + [b""])
+    fake_stdout = Mock()
+    fake_stdout.readline = Mock(side_effect=lambda: next(lines_iter))
+    fake_process = Mock(returncode=0, stdout=fake_stdout, stderr=b"")
+    fake_process.wait = Mock(return_value=0)
+    with patch.object(bridge, "discover_python", return_value=Path("python")), \
+            patch.object(bridge.subprocess, "Popen", return_value=fake_process) as popen:
+        progress = []
+        result = bridge.execute({"op":"edit", "jpeg":"secret"}, progress=progress.append)
+    assert result == {"cancelled": True}
+    assert progress == [30, 70]
+    kwargs = popen.call_args.kwargs
+    assert b"secret" in fake_process.stdin.write.call_args.args[0]
+    assert kwargs["stdout"] is bridge.subprocess.PIPE
+    assert "shell" not in kwargs
+    assert "capture_output" not in kwargs
 
 
 def test_lasso_198_session_contours_toggle_pause_and_undo():
@@ -355,7 +368,7 @@ def test_http_security_and_workflow_routes():
     spec = importlib.util.spec_from_file_location("rs_test_server", ENGINE / "server.py")
     server = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(server)
-    jobs = bridge.Jobs(lambda p:{"people":[], "model":"M"})
+    jobs = bridge.Jobs(lambda p, progress=None:{"people":[], "model":"M"})
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
     thread = threading.Thread(target=httpd.serve_forever, daemon=True)
     thread.start()
@@ -369,7 +382,7 @@ def test_http_security_and_workflow_routes():
             conn.close()
     try:
         with patch.object(bridge, "JOBS", jobs):
-            # 2.0.3: сначала завантажимо фото частинами, потім стартуємо завдання
+            # 2.0.4: сначала завантажимо фото частинами, потім стартуємо завдання
             status, chunk, _ = request("/workflow/photo_chunk",
                 {"photo_id":"t1", "index":0, "total":1, "chunk":"abc"})
             assert status == 200 and chunk["complete"]
@@ -392,14 +405,14 @@ def test_http_security_and_workflow_routes():
 
 def test_release_archives_202_structure_and_versions():
     import zipfile
-    ccx = ROOT / "Retouch_Studio" / "Retouch_Studio_2.0.3.ccx"
-    pkg = ROOT / "Retouch_Studio_2.0.3.zip"
+    ccx = ROOT / "Retouch_Studio" / "Retouch_Studio_2.0.4.ccx"
+    pkg = ROOT / "Retouch_Studio_2.0.4.zip"
     assert ccx.is_file() and pkg.is_file()
     assert not (ROOT / "Retouch_Studio" / "Retouch_Studio_1.7.1.ccx").exists()
     with zipfile.ZipFile(ccx) as zf:
         names = set(zf.namelist())
         assert {"index.html", "styles.css", "manifest.json", "main.js", "workflow_panel.js", "workflow_state.js"} <= names
-        assert json.loads(zf.read("manifest.json"))["version"] == "2.0.3"
+        assert json.loads(zf.read("manifest.json"))["version"] == "2.0.4"
     with zipfile.ZipFile(pkg) as zf:
         names = set(zf.namelist())
         expected = {
@@ -408,7 +421,7 @@ def test_release_archives_202_structure_and_versions():
             "local_engine/styles.css", "local_engine/workflow_panel.js", "local_engine/workflow_state.js",
             "local_engine/START_LOCAL_ENGINE.bat", "local_engine/STOP_LOCAL_ENGINE.bat",
             "local_engine/REGISTER_START_BUTTON.bat",
-            "Retouch_Studio_2.0.3.ccx", "ПРОЧИТАЙТЕ_МЕНЕ.txt",
+            "Retouch_Studio_2.0.4.ccx", "ПРОЧИТАЙТЕ_МЕНЕ.txt",
         }
         assert names == expected
         for entry in expected:
@@ -418,7 +431,7 @@ def test_release_archives_202_structure_and_versions():
 
 
 def test_auto_preset_far_for_full_body():
-    """2.0.3: дальній план, якщо в кадрі верх голови і пальці ніг (повна постать)."""
+    """2.0.4: дальній план, якщо в кадрі верх голови і пальці ніг (повна постать)."""
     import importlib.util
     spec = importlib.util.spec_from_file_location("rs_test_server2", ENGINE / "server.py")
     server = importlib.util.module_from_spec(spec)

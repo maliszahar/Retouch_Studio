@@ -1,4 +1,4 @@
-/* 2.0.3 — контекстно-залежна панель перевірки масок.
+/* 2.0.4 — контекстно-залежна панель перевірки масок.
    Жодна «глуха» кнопка: кнопки з'являються/прибираються за станом.
    Ні запису пікселів, ні прямокутних зон. */
 const { WorkflowState, personMarkerPositions, markerHitsHead } = require("./workflow_state.js");
@@ -72,18 +72,45 @@ function createPeoplePanel(api) {
       if (!value.ok) throw new Error("Завантаження фото: частина " + (i + 1) + " відхилена");
     }
   }
+  /* ---------- Стрічка прогрессу (вгорі поруч із назвою фото) ---------- */
+  // З рушія отримуємо: progress — %, elapsed — секунди від початку завдання.
+  function updateProgress(progress, elapsed) {
+    const pct = Math.max(0, Math.min(100, Math.round(progress || 0)));
+    const secs = typeof elapsed === "number" && elapsed >= 0 ? Math.round(elapsed) : null;
+    const text = secs === null ? `${pct}%` : `${pct}% · ${secs} с`;
+    ["workspaceProgress", "docProgress"].forEach(id => {
+      const strip = $(id);
+      if (!strip) return;
+      strip.style.display = "flex";
+      if ($(id + "Bar")) $(id + "Bar").style.width = pct + "%";
+      if ($(id + "Text")) $(id + "Text").textContent = text;
+    });
+  }
+  function hideProgress() {
+    ["workspaceProgress", "docProgress"].forEach(id => {
+      const strip = $(id);
+      if (strip) strip.style.display = "none";
+    });
+  }
+
   async function waitJob() {
     // Після мережевої помилки ID зберігається: наступний клік продовжує опитування,
     // а НЕ запускає ще одне вікно ласо і НЕ перезаписує правки.
     while (pendingJob) {
       const value = await post("/workflow/poll", {job_id:pendingJob.id});
-      if (value.state === "error") { pendingJob = null; throw new Error(value.error); }
+      if (value.state === "error") {
+        pendingJob = null;
+        hideProgress();
+        throw new Error(value.error);
+      }
       if (value.state === "done") {
         const current = pendingJob;
         pendingJob = null;
+        hideProgress();
         current.accept(value.result);
         return;
       }
+      if (typeof value.progress === "number") updateProgress(value.progress, value.elapsed);
       await new Promise(resolve => setTimeout(resolve, 900));
     }
   }
@@ -91,6 +118,7 @@ function createPeoplePanel(api) {
     await uploadPhoto(s);
     const value = await post("/workflow/start", {op, photo_id:s.photoId, ...extra});
     pendingJob = {id:value.job_id, accept};
+    updateProgress(0, null);
     await waitJob();
   }
   async function action(fn) {
@@ -261,10 +289,6 @@ function createPeoplePanel(api) {
     // Кнопка «1 · Обличчя» (Загальна маска): недоступна, коли маску вже є.
     if ($("findFacesButton")) {
       $(`findFacesButton`).disabled = busy || !s || hasGeneral;
-    }
-    if ($("showHide")) {
-      $(`showHide`).disabled = !hasGeneral;
-      $(`showHide`).classList.toggle("active", hasGeneral && s.visible);
     }
 
     // Список людей (альтернатива цифрам, якщо цифри не вмітилися)
@@ -482,7 +506,8 @@ function createPeoplePanel(api) {
 
   // Запам'ятовуємо ручні налаштування одразу.
   document.querySelectorAll(".setting-slider").forEach(el => el.addEventListener("input", saveSettings));
-  $(`mixSlider`).addEventListener("input", saveSettings);
+  const mixEl = $(`mixSlider`);
+  if (mixEl) mixEl.addEventListener("input", saveSettings);
   $(`presetSelect`).addEventListener("change", saveSettings);
 
   return {
@@ -490,9 +515,10 @@ function createPeoplePanel(api) {
     getState: () => state(),
     hasSessionMask() { const s = state(); return !!(s && s.general); },
     resetAll() {
-      // 2.0.3: закриття × або «Скасувати всі дії» — чисте скидання сеансу.
+      // 2.0.4: закриття × або «Скасувати всі дії» — чисте скидання сеансу.
       sessions.forEach((s, id) => sessions.set(id, new WorkflowState(id)));
       resetFor = null; moving = false; pendingJob = null;
+      hideProgress();
       render();
     },
     toggleMask() { const s = state(); if (s && s.general) { s.visible = !s.visible; render(); } },

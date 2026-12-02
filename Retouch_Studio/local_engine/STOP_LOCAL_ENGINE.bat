@@ -4,7 +4,7 @@ title Retouch Studio - stop engine
 echo === Retouch Studio: stop the local engine ===
 echo.
 
-:: 2.0.3: kill BOTH the python.exe on port 8765 AND its parent cmd.exe
+:: 2.0.4: kill BOTH the python.exe on port 8765 AND its parent cmd.exe
 :: watchdog — otherwise a hidden RS_ENGINE_HIDDEN_START.vbs from another
 :: folder respawns the old engine 1.7.5 in 3 s. Also write stop.flag into
 :: the running engine's directory so a local watchdog sees it too.

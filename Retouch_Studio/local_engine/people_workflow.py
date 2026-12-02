@@ -1,4 +1,4 @@
-"""Retouch Studio 2.0.3 — асинхронний міст до наявних середовищ, без файлів фото.
+"""Retouch Studio 2.0.4 — асинхронний міст до наявних середовищ, без файлів фото.
 
 Один процес/завдання одночасно. Моделі лише читаються, середовища не змінюються.
 Фото завантажується частинами лише в оперативну пам'ять і не пишеться на диск.
@@ -13,7 +13,7 @@ import threading
 import time
 import uuid
 
-VERSION = "2.0.3"
+VERSION = "2.0.4"
 ROOT = Path(__file__).resolve().parent.parent
 WORKER = Path(__file__).with_name("people_worker.py")
 MAX_PHOTO_B64 = 48 * 1024 * 1024
@@ -75,23 +75,47 @@ def worker_env():
     return env
 
 
-def execute(payload):
+def execute(payload, progress=None):
     op = payload.get("op")
     if op not in ("foreground", "instances", "edit"):
         raise ValueError("Невідома операція")
     python = discover_python("edit" if op == "edit" else "model")
     # stdin/stdout — тільки пам'ять, без тимчасового JPEG і без журналу з фото.
-    result = subprocess.run([str(python), str(WORKER)],
-                            input=json.dumps(payload).encode("utf-8"), capture_output=True,
-                            timeout=3600 if op == "edit" else 300, env=worker_env(),
-                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    marker = b"RS_WORKFLOW_RESULT:"
-    lines = [line[len(marker):] for line in result.stdout.splitlines() if line.startswith(marker)]
-    if result.returncode != 0 or not lines:
+    process = subprocess.Popen([str(python), str(WORKER)],
+                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                               env=worker_env(),
+                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    try:
+        process.stdin.write(json.dumps(payload).encode("utf-8"))
+        process.stdin.close()
+    except (BrokenPipeError, OSError):
+        pass
+    deadline = time.monotonic() + (3600 if op == "edit" else 300)
+    result_lines = []
+    try:
+        for raw in iter(process.stdout.readline, b""):
+            if time.monotonic() > deadline:
+                process.kill()
+                raise TimeoutError("Завдання перевищило ліміт часу")
+            line = raw.strip()
+            if line.startswith(b"RS_WORKFLOW_RESULT:"):
+                result_lines.append(line[len(b"RS_WORKFLOW_RESULT:"):])
+            elif line.startswith(b"RS_WORKFLOW_PROGRESS:"):
+                try:
+                    value = int(line[len(b"RS_WORKFLOW_PROGRESS:"):].decode("utf-8", "replace"))
+                except ValueError:
+                    continue
+                if progress is not None:
+                    progress(max(0, min(100, value)))
+        returncode = process.wait(timeout=max(1.0, deadline - time.monotonic()))
+    except Exception:
+        process.kill()
+        raise
+    if returncode != 0 or not result_lines:
         # Не повертаємо stdout: стороння бібліотека може надрукувати вхідні дані.
         raise RuntimeError("Вікно/модель не завершили завдання. " +
-                           result.stderr.decode("utf-8", "replace")[-1500:])
-    return json.loads(lines[-1])
+                           process.stderr.read().decode("utf-8", "replace")[-1500:])
+    return json.loads(result_lines[-1])
 
 
 class Jobs:
@@ -164,13 +188,18 @@ class Jobs:
             # Не накопичуємо великі маски завершених запитів.
             self.jobs.clear()
             key = uuid.uuid4().hex
-            self.jobs[key] = {"state": "running"}
+            self.jobs[key] = {"state": "running", "progress": 0, "started": self.clock()}
         threading.Thread(target=self._run, args=(key, work), daemon=True).start()
         return {"ok": True, "job_id": key}
 
     def _run(self, key, payload):
+        def update_progress(value):
+            with self.lock:
+                job = self.jobs.get(key)
+                if job is not None:
+                    job["progress"] = value
         try:
-            result = self.runner(payload)
+            result = self.runner(payload, progress=update_progress)
             value = {"state": "done", "result": result}
         except Exception as error:
             value = {"state": "error", "error": str(error)}
@@ -184,7 +213,10 @@ class Jobs:
             value = self.jobs.get(key)
             if value is None:
                 raise ValueError("Завдання не знайдено або час зберігання результату минув")
-            return {"ok": True, **{k: v for k, v in value.items() if k != "finished"}}
+            result = {k: v for k, v in value.items() if k != "finished"}
+            if value.get("state") == "running":
+                result["elapsed"] = round(self.clock() - value.get("started", self.clock()), 1)
+            return {"ok": True, **result}
 
 
 JOBS = Jobs()

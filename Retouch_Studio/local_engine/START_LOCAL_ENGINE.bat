@@ -3,11 +3,11 @@ setlocal enabledelayedexpansion
 set PYTHONUNBUFFERED=1
 if exist "%~dp0server.py" (cd /d "%~dp0") else (cd /d "%~dp0local_engine")
 if not exist "server.py" (echo server.py not found & pause & exit /b 1)
-echo === Retouch Studio local engine 2.0.3 ===
+echo === Retouch Studio local engine 2.0.4 ===
 echo THIS WINDOW IS THE ENGINE. Minimize it, do NOT close it while retouching.
 echo Step 1/4: checking if the engine is already running...
 
-:: Check /health engine_build on port 8765. If an OLD engine (not 2.0.3) is
+:: Check /health engine_build on port 8765. If an OLD engine (not 2.0.4) is
 :: listening, STOP it (STOP_LOCAL_ENGINE logic) before we start.
 set "OLD_ENGINE=0"
 set "HEALTH_JSON="
@@ -17,9 +17,9 @@ powershell -NoProfile -Command "try{
   Write-Output (\$j.engine_build);
 } catch { }" 2>nul
 set "HEALTH_JSON=%HEALTH_JSON%"
-if not "%HEALTH_JSON%"=="" if not "%HEALTH_JSON%"=="2.0.3" (
+if not "%HEALTH_JSON%"=="" if not "%HEALTH_JSON%"=="2.0.4" (
   echo.
-  echo DETECTED OLD ENGINE on port 8765: build "%HEALTH_JSON%" (need 2.0.3).
+  echo DETECTED OLD ENGINE on port 8765: build "%HEALTH_JSON%" (need 2.0.4).
   echo Stopping the old engine now (STOP_LOCAL_ENGINE logic)...
   call :kill_old_engine
   set "OLD_ENGINE=1"
@@ -55,7 +55,7 @@ pause
 exit /b 1
 
 :start
-echo Step 3/4: starting the engine 2.0.3 (this window must stay OPEN while retouching).
+echo Step 3/4: starting the engine 2.0.4 (this window must stay OPEN while retouching).
 echo WATCHDOG ON: if the engine stops by itself, it restarts automatically in 3 s.
 echo To stop the engine for real: close this window or press Ctrl+C here.
 echo.

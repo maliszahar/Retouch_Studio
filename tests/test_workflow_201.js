@@ -1,4 +1,4 @@
-/* Синтетичні тести логіки панелі 2.0.3 без Photoshop UXP. */
+/* Синтетичні тести логіки панелі 2.0.4 без Photoshop UXP. */
 const assert = require("assert");
 const fs = require("fs");
 const path = require("path");
@@ -122,8 +122,8 @@ const { createPeoplePanel, profilePreset } = require(path.join(ENGINE, "workflow
     "workflowSeparate", "workflowEdit", "workflowConfirm", "workflowSecond", "workflowModels",
     "workflowChooseM", "workflowChooseX", "workflowPeople", "workflowAdd", "workflowRemove",
     "workflowMove", "workflowBack", "workflowOverlay", "workflowMarkers",
-    "previewMaskButton", "showHide", "findFacesButton", "subjectGroup", "subjectSelect", "subjectInfo",
-    "mixSlider", "presetSelect",
+    "previewMaskButton", "findFacesButton", "subjectGroup", "subjectSelect", "subjectInfo",
+    "presetSelect",
   ];
   const els = {};
   ids.forEach(id => { els[id] = new FakeEl(id); });
@@ -314,12 +314,12 @@ const { createPeoplePanel, profilePreset } = require(path.join(ENGINE, "workflow
   const manifest = JSON.parse(fs.readFileSync(path.join(ENGINE, "manifest.json"), "utf8"));
   const cssNoComments = css.replace(/\/\*[\s\S]*?\*\//g, "");
   assert(!cssNoComments.includes(":not("), "UXP не підтримує :not()");
-  assert.strictEqual(manifest.version, "2.0.3");
-  assert(mainJs.includes('const BUILD_VERSION = "2.0.3";'));
+  assert.strictEqual(manifest.version, "2.0.4");
+  assert(mainJs.includes('const BUILD_VERSION = "2.0.4";'));
   assert(mainJs.includes("РЕТУШ ЗУПИНЕНО"));
   assert(mainJs.includes("Ctrl+-") || mainJs.includes("ctrlKey")); // зум Ctrl+-/Ctrl+.
 
-  console.log("OK: усі перевірки стану 2.0.3, цифр, профілів, 1 та 4 людей і M/X пройшли");
+  console.log("OK: усі перевірки стану 2.0.4, цифр, профілів, 1 та 4 людей і M/X пройшли");
 })().catch(err => {
   console.error(err);
   process.exit(1);

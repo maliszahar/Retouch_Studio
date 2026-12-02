@@ -23,11 +23,11 @@ let currentDocument = null;
 let previewImage = null;          // {width, height} джерела прев’ю
 /* НОМЕР ЗБІРКИ: виден у заголовку вікна і в чіпі рушія — щоб завжди було
    видно, яка збірка встановлена (легко перевірити перед відкатом на стару). */
-const BUILD_VERSION = "2.0.3";
+const BUILD_VERSION = "2.0.4";
 let peoplePanel = null;
 let previewDocId = null;
 // Новий протокол масок потребує відповідного рушія.
-const COMPATIBLE_ENGINE_BUILDS = ["2.0.3"];
+const COMPATIBLE_ENGINE_BUILDS = ["2.0.4"];
 let originalPreviewURI = null;    // dataURI/BlobURL оригіналу (ДО ретуші)
 let retouchedPreviewURI = null;   // dataURI композита з шарами ретуші (ПІСЛЯ)
 let previewIsRetouched = false;   // що зараз показано у вікні плагіна
@@ -783,34 +783,8 @@ function photoFraction(point) {
   return { x: Math.min(1, Math.max(0, fx)), y: Math.min(1, Math.max(0, fy)) };
 }
 
-/* ---------- Маска прев’ю: пензель і стерка ---------- */
+/* ---------- Маска прев’ю: гарячі клавіші (кнопки пензля/стерки прибрано) ---------- */
 function maskLayerEl() { return $("maskLayer"); }
-function setBrushMode(mode) {
-  brushMode = (brushMode === mode) ? null : mode;
-  $("brushTool").classList.toggle("active", brushMode === "brush");
-  $("eraseTool").classList.toggle("active", brushMode === "erase");
-  $("moveTool").classList.toggle("active", brushMode === null);
-  $("brushChip").classList.toggle("show", brushMode !== null);
-  $("maskLayer").style.pointerEvents = "none";
-  if (brushMode === "brush") {
-    /* 1.6.8 (п.4.1): раніше при увімкненій «Уся шкіра» мазки МОВЧКИ
-       ігнорувались (конвеєр брав весь кадр). Тепер кнопка сама знімає
-       галочку — пензель одразу реально працює. */
-    const sa = $("skinAllOn");
-    if (sa && sa.checked) {
-      sa.checked = false;
-      toast("«Уся шкіра» вимкнено — пензель тепер ТОЧКОВИЙ (малюйте зони)");
-      diag("ПЕНЗЕЛЬ: «Уся шкіра» вимкнена автоматично (інакше мазки ігноруються конвеєром)");
-    }
-    $("canvasMessage").textContent = "Пензель ЗОН: намалюйте шкіру рук/ніг — ці зони підуть у «3 · Ретуш шкіри» · розмір ] і [";
-  }
-  else if (brushMode === "erase") $("canvasMessage").textContent = "Стирання зони: проведіть по намальованому · розмір — ] і [";
-  else $("canvasMessage").textContent = "Оригінал недоторканий · тільки огляд · намальовані зони впливають лише на ретуш";
-}
-function changeBrushSize(factor) {
-  brushSize = Math.min(200, Math.max(4, Math.round(brushSize * factor)));
-  $("brushSizeText").textContent = String(brushSize);
-}
 function addDot(fraction, diameter, stroke) {
   const el = document.createElement("div");
   el.className = "mask-dot";
@@ -1710,7 +1684,8 @@ $("presetSelect").addEventListener("change", event => { updatePresetTitle(); use
 $("autoPresetToggle").addEventListener("change", event => { if (event.target.checked) autoPickPreset("увімкнення Авто"); });
 updatePresetTitle();
 document.querySelectorAll(".setting-slider").forEach(input => input.addEventListener("input", () => onSliderLive(input)));
-$("mixSlider").addEventListener("input", event => {
+const mixSliderEl = $("mixSlider");
+if (mixSliderEl) mixSliderEl.addEventListener("input", event => {
   $("mixValue").textContent = `${event.target.value}%`;
   const doc = getDocument();
   if (doc && lastRetouchLayers.length) refreshAllOpacities(doc).then(() => scheduleRetouchPreviewRefresh()).catch(() => {});
@@ -1826,51 +1801,46 @@ window.addEventListener(UP_EVENT, () => {
   }
 });
 
-/* Інструменти ліворуч */
-$("moveTool").addEventListener("click", () => setBrushMode(null));
-$("brushTool").addEventListener("click", () => setBrushMode("brush"));
-$("eraseTool").addEventListener("click", () => setBrushMode("erase"));
-$("maskButton").addEventListener("click", () => setBrushMode("brush"));
-$("showHide").addEventListener("click", () => {
-  if (peoplePanel && peoplePanel.hasSessionMask()) {
-    peoplePanel.toggleMask();
-    return;
-  }
-  const mask = maskLayerEl();
-  const hidden = mask.style.display === "none";
-  mask.style.display = hidden ? "block" : "none";
-  $("showHide").classList.toggle("active", !hidden && false);
-  toast(hidden ? "Маску прев’ю показано." : "Маску прев’ю приховано (лишається в пам’яті).");
-});
-$("undoButton").addEventListener("click", () => {
-  const stroke = strokes.pop();
-  if (!stroke) { toast("Немає дій для скасування."); return; }
-  undoStroke(stroke);
-  redoStack.push(stroke);
-  toast(stroke.mode === "brush" ? "Штрих маски скасовано." : "Стирання скасовано.");
-});
-$("redoButton").addEventListener("click", () => {
-  const stroke = redoStack.pop();
-  if (!stroke) { toast("Немає дій для повернення."); return; }
-  redoStroke(stroke);
-  strokes.push(stroke);
-  toast("Дію повернуто.");
-});
-
-/* Розмір пензля: ] і [ плюс кнопки */
+/* Гарячі клавіші, як у Фотошоп (кнопки пензля/стерки/скаргування прибрано):
+   Ctrl+Z — скасуювати останню дію, Ctrl+Y або Ctrl+Shift+Z — повернути дію. */
 try {
   window.addEventListener("keydown", (event) => {
     const key = event.key || "";
     const code = event.code || "";
-    if (key === "]" || code === "BracketRight") changeBrushSize(1.15);
-    else if (key === "[" || code === "BracketLeft") changeBrushSize(1 / 1.15);
+    const ctrl = event.ctrlKey || event.metaKey;
+    if (!ctrl) return;
+    if (key === "z" || code === "KeyZ") {
+      if (event.shiftKey) {
+        /* Ctrl+Shift+Z — повернути дію (як у Фотошоп) */
+        event.preventDefault();
+        const stroke = redoStack.pop();
+        if (!stroke) { toast("Немає дій для повернення."); return; }
+        redoStroke(stroke);
+        strokes.push(stroke);
+        toast("Дію повернуто.");
+      } else {
+        /* Ctrl+Z — скасуювати останню дію */
+        event.preventDefault();
+        const stroke = strokes.pop();
+        if (!stroke) { toast("Немає дій для скасування."); return; }
+        undoStroke(stroke);
+        redoStack.push(stroke);
+        toast(stroke.mode === "brush" ? "Штрих маски скасовано." : "Стирання скасовано.");
+      }
+    } else if (key === "y" || code === "KeyY") {
+      /* Ctrl+Y — повернути дію (варіант Фотошоп) */
+      event.preventDefault();
+      const stroke = redoStack.pop();
+      if (!stroke) { toast("Немає дій для повернення."); return; }
+      redoStroke(stroke);
+      strokes.push(stroke);
+      toast("Дію повернуто.");
+    }
   });
-  diag("Гарячі клавіші ] і [ для розміру пензля підключено.");
+  diag("Гарячі клавіші Ctrl+Z (скаргування) і Ctrl+Y / Ctrl+Shift+Z (повернення) підключено.");
 } catch (error) {
-  diag(`Гарячі клавіші недоступні (${errorText(error)}) — користуйтеся кнопками розміру`);
+  diag(`Гарячі клавіші недоступні (${errorText(error)})`);
 }
-$("brushSmaller").addEventListener("click", () => changeBrushSize(1 / 1.15));
-$("brushBigger").addEventListener("click", () => changeBrushSize(1.15));
 
 /* Автозапуск рушія: кнопка в панелі прибрана. Після одноразового
    REGISTER_START_BUTTON.bat рушій стартує САМ при вході Windows (автозапуск
@@ -1926,7 +1896,7 @@ async function ensureEngineReady() {
     // request failed» без пояснення. Тому блокуємо виклик із зрозумілою
     // повідомленням, якщо версія не супадає.
     if (engineBuild && COMPATIBLE_ENGINE_BUILDS.indexOf(engineBuild) === -1) {
-      throw new Error(`Рушій на порту 8765 — версія ${engineBuild}, а потрібна ${COMPATIBLE_ENGINE_BUILDS[0]}. Запустіть новий рушій: кілька разів натисніть STOP_LOCAL_ENGINE.bat, потім START_LOCAL_ENGINE.bat з папки 2.0.3 (або вимкніть старий автостарт і перезапустіть START).`);
+      throw new Error(`Рушій на порту 8765 — версія ${engineBuild}, а потрібна ${COMPATIBLE_ENGINE_BUILDS[0]}. Запустіть новий рушій: кілька разів натисніть STOP_LOCAL_ENGINE.bat, потім START_LOCAL_ENGINE.bat з папки 2.0.4 (або вимкніть старий автостарт і перезапустіть START).`);
     }
     return;
   }
@@ -1935,7 +1905,7 @@ async function ensureEngineReady() {
     throw new Error("рушій не запущений — один раз запустіть REGISTER_START_BUTTON.bat (автостарт при вході Windows), зараз можна й START_LOCAL_ENGINE.bat у папці рушія");
   }
   if (engineBuild && COMPATIBLE_ENGINE_BUILDS.indexOf(engineBuild) === -1) {
-    throw new Error(`Рушій на порту 8765 — версія ${engineBuild}, а потрібна ${COMPATIBLE_ENGINE_BUILDS[0]}. Запустіть новий рушій: кілька разів натисніть STOP_LOCAL_ENGINE.bat, потім START_LOCAL_ENGINE.bat з папки 2.0.3 (або вимкніть старий автостарт і перезапустіть START).`);
+    throw new Error(`Рушій на порту 8765 — версія ${engineBuild}, а потрібна ${COMPATIBLE_ENGINE_BUILDS[0]}. Запустіть новий рушій: кілька разів натисніть STOP_LOCAL_ENGINE.bat, потім START_LOCAL_ENGINE.bat з папки 2.0.4 (або вимкніть старий автостарт і перезапустіть START).`);
   }
 }
 function collectSettingsSnapshot() {
@@ -2240,5 +2210,5 @@ peoplePanel = require("./workflow_panel.js").createPeoplePanel({
 $("findFacesButton").textContent = "1 · Загальна маска";
 $("autoPresetToggle").checked = false;
 $("autoPresetToggle").disabled = true;
-$("autoPresetToggle").title = "У 2.0.3 стартовий пресет задається профілем вибраної людини; авто-пресет працює під кадр (дальній план = верх голови і пальці ніг у кадрі).";
+$("autoPresetToggle").title = "У 2.0.4 стартовий пресет задається профілем вибраної людини; авто-пресет працює під кадр (дальній план = верх голови і пальці ніг у кадрі).";
 peoplePanel.render();

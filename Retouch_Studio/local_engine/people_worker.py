@@ -1,4 +1,4 @@
-"""2.0.3 — робочий процес лише трьох обраних моделей та незміненого ласо 1.9.8.
+"""2.0.4 — робочий процес лише трьох обраних моделей та незміненого ласо 1.9.8.
 
 Фото та маски передаються через канали процесу, не через файли. CPU явно.
 Алгоритми підготовки ONNX перенесено з onnx_200.py; це НЕ нове порівняння.
@@ -16,7 +16,7 @@ os.environ.setdefault("OPENCV_IO_MAX_IMAGE_PIXELS", str(MAX_PIXELS))
 import cv2
 import numpy as np
 
-VERSION = "2.0.3"
+VERSION = "2.0.4"
 MODEL_FILES = {"M": "rtmdet-ins_m_640x640.onnx", "X": "rtmdet-ins_x_640x640.onnx"}
 
 
@@ -119,7 +119,13 @@ def session(filename):
     return ort.InferenceSession(str(path), providers=["CPUExecutionProvider"])
 
 
+def report_progress(value):
+    """Показуємо рушію проценти роботи завдання (на панелі — полоска з секундами)."""
+    print("RS_WORKFLOW_PROGRESS:" + str(int(value)), flush=True)
+
+
 def foreground(rgb):
+    report_progress(5)
     sess = session("birefnet_portrait.onnx")
     height, width = rgb.shape[:2]
     image = cv2.resize(rgb, (1024, 1024)).astype(np.float32) / 255
@@ -127,10 +133,12 @@ def foreground(rgb):
     arr = np.asarray(sess.run(None, {sess.get_inputs()[0].name: np.ascontiguousarray(image.transpose(2, 0, 1)[None])})[0])
     if arr.shape != (1, 1, 1024, 1024) or not np.isfinite(arr).all():
         raise ValueError("Неочікуваний вихід BiRefNet")
+    report_progress(50)
     arr = arr[0, 0]
     if arr.min() < 0 or arr.max() > 1:
         arr = 1 / (1 + np.exp(-np.clip(arr, -80, 80)))
     mask = (cv2.resize(arr, (width, height)) >= .5).astype(np.uint8) * 255
+    report_progress(85)
     return {**mask_reply(mask), "model": "BiRefNet", "device": "CPU",
             "note": "Передній план, не гарантовано лише люди. Внутрішній розмір 1024×1024."}
 
@@ -138,6 +146,7 @@ def foreground(rgb):
 def instances(rgb, general, model):
     if model not in MODEL_FILES:
         raise ValueError("Виберіть M або X")
+    report_progress(10)
     sess = session(MODEL_FILES[model])
     height, width = rgb.shape[:2]
     scale = min(640 / width, 640 / height)
@@ -151,8 +160,10 @@ def instances(rgb, general, model):
         masks = masks[0]
     if dets.ndim != 2 or dets.shape[1] < 5 or labels.ndim != 1 or masks.ndim != 3 or not (len(dets) == len(labels) == len(masks)):
         raise ValueError("Неочікувані виходи RTMDet")
+    report_progress(40)
+    total = len(dets) or 1
     found = []
-    for det, label, mask in zip(dets, labels, masks):
+    for index, (det, label, mask) in enumerate(zip(dets, labels, masks)):
         if int(label) != 0 or not np.isfinite(det).all() or float(det[4]) < .30:
             continue
         if mask.shape != (640, 640) or not np.isfinite(mask).all():
@@ -165,6 +176,7 @@ def instances(rgb, general, model):
         found.append({**mask_reply(binary), "score": float(det[4]), "confirmed": False})
         if len(found) > 20:
             raise ValueError("Понад 20 людей: потрібна окрема підтримка великих груп")
+        report_progress(40 + int(45 * (index + 1) / total))
     found.sort(key=lambda p: p["head"]["x"])
     return {"people": found, "model": model, "device": "CPU",
             "note": "640×640 усередині моделі; цифри приблизні, кількість і маски перевірте вручну."}
@@ -180,6 +192,7 @@ def find_lasso_dir(root=None):
 
 def edit(rgb, mask, blank=False):
     """Той самий App 1.9.8 і те саме ядро без змін у Retouch_Lasso."""
+    report_progress(10)
     lasso_dir = find_lasso_dir()
     if str(lasso_dir) not in sys.path:
         sys.path.insert(0, str(lasso_dir))
@@ -203,6 +216,7 @@ def edit(rgb, mask, blank=False):
                 return
             answer.clear()
             answer.update(mask_reply(self.doc.cur))
+            report_progress(100)
             answer["cancelled"] = False
             self.doc.saved_version = self.doc.version
             self.root.quit()
@@ -210,7 +224,7 @@ def edit(rgb, mask, blank=False):
         def quit(self):
             if self.doc.dirty or self.sess.state != self.sess.IDLE:
                 choice = messagebox.askyesnocancel(
-                    "Retouch Studio 2.0.3",
+                    "Retouch Studio 2.0.4",
                     "Маску змінено. Застосувати ці правки у плагіні перед закриттям?\n\n"
                     "Так — передати маску у плагін\n"
                     "Ні — повернутися без цих правок\n"
@@ -237,7 +251,7 @@ def edit(rgb, mask, blank=False):
         mask_lasso.read_mask_size, mask_lasso.load_photo, mask_lasso.load_mask = orig_size, orig_photo, orig_mask
 
     root._lasso_app = app
-    root.title("Retouch Studio 2.0.3 · ласо 1.9.8 · by malysh · редагую")
+    root.title("Retouch Studio 2.0.4 · ласо 1.9.8 · by malysh · редагую")
     if blank:
         app.settings.mode = MODE_ADD
         app.mode_var.set(MODE_ADD)
@@ -276,10 +290,10 @@ def run(payload):
     rgb = decode(payload["jpeg"], "RGB")
     op = payload["op"]
     if op == "foreground":
-        return foreground(rgb)
-    if op == "instances":
-        return instances(rgb, input_mask(payload, rgb.shape[:2]), payload["model"])
-    if op == "edit":
+        result = foreground(rgb)
+    elif op == "instances":
+        result = instances(rgb, input_mask(payload, rgb.shape[:2]), payload["model"])
+    elif op == "edit":
         result = edit(rgb, input_mask(payload, rgb.shape[:2]), blank=bool(payload.get("blank")))
         if not result.get("cancelled") and payload.get("limit"):
             # Додавання до людини не виходить за підтверджену загальну маску.
@@ -290,8 +304,10 @@ def run(payload):
             clipped = np.minimum(current, limit)
             result = {**mask_reply(clipped), "cancelled": False,
                       "clipped": bool(np.any(clipped != current))}
-        return result
-    raise ValueError("Невідома операція")
+    else:
+        raise ValueError("Невідома операція")
+    report_progress(100)
+    return result
 
 
 if __name__ == "__main__":
