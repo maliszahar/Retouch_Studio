@@ -4,3 +4,6 @@ Retouch_Studio/local_engine/last_detect_preview.bmp
 *.bmp
 **/settings.json
 **/*.vbs
+.venv/
+.pytest_cache/
+artifacts/

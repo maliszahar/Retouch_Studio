@@ -1,0 +1,275 @@
+/* Синтетичні тести логіки панелі 2.0.1 без Photoshop UXP. */
+const assert = require("assert");
+const fs = require("fs");
+const path = require("path");
+
+const ENGINE = path.join(__dirname, "../Retouch_Studio/local_engine");
+const { WorkflowState, personMarkerPositions, markerHitsHead } = require(path.join(ENGINE, "workflow_state.js"));
+const { createPeoplePanel, profilePreset } = require(path.join(ENGINE, "workflow_panel.js"));
+
+// 1. Позиції цифр: над головою або збоку, ніколи на голові/обличчі.
+{
+  const photo = { left: 20, top: 20, width: 400, height: 500 };
+  const vp = { w: 440, h: 540 };
+  const people = [
+    { head: { x: 0.15, y: 0.18, w: 0.16, h: 0.16 } },
+    { head: { x: 0.45, y: 0.0, w: 0.35, h: 0.22 } }, // голова біля самого верху і широка
+    { head: { x: 0.82, y: 0.20, w: 0.12, h: 0.14 } },
+  ];
+  const pos = personMarkerPositions(people, photo, vp, 26);
+  assert.strictEqual(pos.length, 3);
+  people.forEach((p, idx) => {
+    const r = pos[idx];
+    assert(r, `Маркер ${idx + 1} має знайти місце`);
+    // Жоден маркер не перетинає жодну голову.
+    for (const other of people) {
+      const b = {
+        x: other.head.x * photo.width,
+        y: other.head.y * photo.height,
+        w: other.head.w * photo.width,
+        h: other.head.h * photo.height,
+      };
+      const hit = r.x < b.x + b.w && r.x + r.w > b.x && r.y < b.y + b.h && r.y + r.h > b.y;
+      assert(!hit, `Цифра ${idx + 1} не повинна лежати на голові`);
+    }
+  });
+  // Перевірка блокування кліку по голові при ручному переставлянні цифри.
+  assert.strictEqual(markerHitsHead({ x: 20 + 0.20 * 400, y: 20 + 0.22 * 500 }, people, photo, 26), true);
+  assert.strictEqual(markerHitsHead({ x: 20 + 0.20 * 400, y: 20 + 0.05 * 500 }, people, photo, 26), false);
+}
+
+// 2. Етап В (одна людина) та випадок, коли автоматична кількість помилилася (додано 2-гу людину).
+{
+  const s = new WorkflowState(101);
+  s.setGeneral({ mask: "GEN_FULL", overlay: "GEN_OV", width: 100, height: 100, empty: false });
+  s.confirmGeneral();
+  s.addVariant("M", {
+    people: [{ mask: "M1_COARSE", overlay: "M1_OV", width: 100, height: 100, empty: false, head: { x: 0.3, y: 0.2, w: 0.2, h: 0.2 } }],
+  });
+  // Поки людина одна — показується перевірена загальна маска, без примусового розділення.
+  assert.strictEqual(s.displayMask().mask, "GEN_FULL");
+  // Якщо користувач бачить, що другу людину пропущено, і додає її ласо — перша повертається до своєї маски M1_COARSE!
+  s.addPerson({ mask: "MANUAL_P2", overlay: "P2_OV", width: 100, height: 100, empty: false, head: { x: 0.7, y: 0.3, w: 0.15, h: 0.15 } });
+  assert.strictEqual(s.people().length, 2);
+  assert.strictEqual(s.people()[0].mask, "M1_COARSE");
+  assert.deepStrictEqual(s.people()[1].head, { x: 0.7, y: 0.3, w: 0.15, h: 0.15 });
+
+  // А якщо людина справді одна і кількість підтверджено — зберігається загальна маска BiRefNet+ласо.
+  const single = new WorkflowState(102);
+  single.setGeneral({ mask: "GEN_VERIFIED", overlay: "GEN_OV", width: 100, height: 100, empty: false });
+  single.confirmGeneral();
+  single.addVariant("M", {
+    people: [{ mask: "M_ONLY", overlay: "M_OV", width: 100, height: 100, empty: false, head: { x: 0.4, y: 0.2, w: 0.2, h: 0.2 } }],
+  });
+  single.confirmCount();
+  assert.strictEqual(single.phase, "person");
+  assert.strictEqual(single.person().mask, "GEN_VERIFIED");
+}
+
+// 3. Повний інтерактивний цикл панелі для 4 людей, RTMDet M ↔ X без змішування й без втрати правок,
+//    ручні профілі з пресетами й ручною зміною повзунків, та перемикання видимості маски.
+(async () => {
+  class FakeClassList {
+    constructor() { this.set = new Set(); }
+    toggle(c, on) { if (on === undefined) on = !this.set.has(c); if (on) this.set.add(c); else this.set.delete(c); }
+    contains(c) { return this.set.has(c); }
+  }
+  class FakeEl {
+    constructor(id) {
+      this.id = id;
+      this.style = { display: "block" };
+      this.children = [];
+      this.events = {};
+      this.textContent = "";
+      this.value = "unknown";
+      this.disabled = false;
+      this.attrs = {};
+      this.classList = new FakeClassList();
+    }
+    addEventListener(type, fn) { (this.events[type] = this.events[type] || []).push(fn); }
+    trigger(type, ev = {}) { for (const fn of (this.events[type] || [])) fn(ev); }
+    appendChild(child) { this.children.push(child); return child; }
+    getAttribute(k) { return this.attrs[k] || null; }
+    set src(v) { this.attrs.src = v; }
+    get src() { return this.attrs.src; }
+  }
+
+  const ids = [
+    "peopleWorkflow", "workflowStatus", "stepsPill", "workflowResume", "workflowReset", "workflowCancelReset",
+    "workflowStart", "workflowEdit", "workflowNext", "workflowSecond", "workflowModels",
+    "workflowChooseM", "workflowChooseX", "workflowPeople", "workflowAdd", "workflowRemove",
+    "workflowMove", "workflowBack", "workflowOverlay", "workflowMarkers",
+    "previewMaskButton", "showHide", "findFacesButton", "subjectGroup", "subjectSelect", "subjectInfo",
+    "mixSlider", "presetSelect",
+  ];
+  const els = {};
+  ids.forEach(id => { els[id] = new FakeEl(id); });
+  const sliderState = { smoothingOut: 35, textureOut: 90, molesOut: 0, rednessOut: 0 };
+  const sliderInput = new FakeEl("smoothingSlider");
+
+  global.document = {
+    createElement: tag => new FakeEl(tag),
+    querySelectorAll: sel => sel === ".setting-slider" ? [sliderInput] : [],
+  };
+
+  let nextJob = 1;
+  const jobs = new Map();
+  let failNextInstances = false;
+
+  global.fetch = async (url, opts) => {
+    const body = JSON.parse(opts.body);
+    if (url.endsWith("/workflow/start")) {
+      const id = "job_" + (nextJob++);
+      if (body.op === "foreground") {
+        jobs.set(id, { state: "done", result: { mask: "BIREF", overlay: "OV_BIREF", width: 400, height: 500, empty: false } });
+      } else if (body.op === "instances" && failNextInstances) {
+        failNextInstances = false;
+        jobs.set(id, { state: "error", error: "Модель тимчасово недоступна" });
+      } else if (body.op === "instances" && body.model === "M") {
+        jobs.set(id, {
+          state: "done",
+          result: {
+            model: "M",
+            people: [0.1, 0.3, 0.55, 0.8].map((x, idx) => ({
+              mask: `M_P${idx + 1}`, overlay: `OV_M_${idx + 1}`, width: 400, height: 500, empty: false,
+              head: { x, y: 0.15, w: 0.12, h: 0.14 },
+            })),
+          },
+        });
+      } else if (body.op === "instances" && body.model === "X") {
+        jobs.set(id, {
+          state: "done",
+          result: {
+            model: "X",
+            people: [0.12, 0.32, 0.56, 0.81].map((x, idx) => ({
+              mask: `X_P${idx + 1}`, overlay: `OV_X_${idx + 1}`, width: 400, height: 500, empty: false,
+              head: { x, y: 0.15, w: 0.12, h: 0.14 },
+            })),
+          },
+        });
+      } else if (body.op === "edit") {
+        jobs.set(id, {
+          state: "done",
+          result: {
+            cancelled: false,
+            mask: body.limit ? "PERSON_FIXED" : "BIREF_FIXED",
+            overlay: body.limit ? "OV_PERSON_FIXED" : "OV_BIREF_FIXED",
+            width: 400, height: 500, empty: false,
+            head: { x: 0.1, y: 0.15, w: 0.12, h: 0.14 },
+          },
+        });
+      }
+      return { ok: true, text: async () => JSON.stringify({ ok: true, job_id: id }) };
+    }
+    if (url.endsWith("/workflow/poll")) {
+      return { ok: true, text: async () => JSON.stringify({ ok: true, ...jobs.get(body.job_id) }) };
+    }
+    throw new Error("Unexpected URL " + url);
+  };
+
+  const toasts = [];
+  const currentDoc = { id: 7 };
+  const panel = createPeoplePanel({
+    $: id => els[id],
+    doc: () => currentDoc,
+    clear: el => { el.children = []; },
+    notify: msg => toasts.push(msg),
+    log: () => {},
+    rect: () => ({ left: 10, top: 10, width: 400, height: 500 }),
+    viewport: () => ({ w: 420, h: 520 }),
+    capture: async () => ({ jpeg: "FAKE_JPEG", width: 400, height: 500 }),
+    ready: async () => {},
+    endpoint: () => "http://127.0.0.1:8765",
+    snapshot: () => ({ sliders: { ...sliderState }, mix: 100, zones: {} }),
+    restore: snap => { Object.assign(sliderState, snap.sliders); },
+    timeout: p => p,
+  });
+
+  const tick = () => new Promise(r => setTimeout(r, 15));
+
+  // Крок А: BiRefNet + правка ласо.
+  els.workflowStart.trigger("click"); await tick();
+  assert.strictEqual(els.workflowOverlay.src, "data:image/png;base64,OV_BIREF");
+  assert.strictEqual(els.workflowOverlay.style.display, "block");
+  assert.strictEqual(els.findFacesButton.disabled, true);
+
+  // Перевірка постійної видимості маски до повторного натискання кнопки.
+  panel.toggleMask();
+  assert.strictEqual(els.workflowOverlay.style.display, "none");
+  panel.toggleMask();
+  assert.strictEqual(els.workflowOverlay.style.display, "block");
+
+  els.workflowEdit.trigger("click"); await tick();
+  assert.strictEqual(els.workflowOverlay.src, "data:image/png;base64,OV_BIREF_FIXED");
+
+  // Якщо модель M тимчасово впала — загальна маска НЕ блокується і лишається доступною для редагування.
+  failNextInstances = true;
+  els.workflowNext.trigger("click"); await tick();
+  assert.strictEqual(els.workflowEdit.disabled, false);
+
+  // Успішний перехід до перевірки кількості (4 людини).
+  els.workflowNext.trigger("click"); await tick();
+  assert.strictEqual(els.workflowMarkers.children.length, 4);
+  assert.strictEqual(els.workflowPeople.children.length, 4);
+
+  // Підтверджуємо кількість → переходимо до людини 1, виправляємо чужі пальці у ласо.
+  els.workflowNext.trigger("click"); await tick();
+  els.workflowEdit.trigger("click"); await tick();
+  assert.strictEqual(els.workflowOverlay.src, "data:image/png;base64,OV_PERSON_FIXED");
+
+  // Без вибору профілю підтвердження людини не пропускає далі.
+  els.workflowNext.trigger("click"); await tick();
+  assert(toasts.some(t => t.includes("профіль")));
+
+  // Обираємо «Жінка» → пресет (smoothing 35, texture 90, moles 0), потім вручну міняємо redness на 22.
+  els.subjectSelect.trigger("change", { target: { value: "woman" } });
+  assert.strictEqual(sliderState.smoothingOut, 35);
+  assert.strictEqual(sliderState.molesOut, 0);
+  sliderState.rednessOut = 22;
+  sliderInput.trigger("input");
+  els.workflowNext.trigger("click"); await tick();
+  assert(els.workflowPeople.children[0].textContent.includes("✓"));
+
+  // Переходимо до людини 3 із 4 (не лише 2 людини!), обираємо «Дитина» (smoothing 15, texture 95).
+  els.workflowMarkers.children[2].trigger("click");
+  els.subjectSelect.trigger("change", { target: { value: "child" } });
+  assert.strictEqual(sliderState.smoothingOut, 15);
+  assert.strictEqual(sliderState.textureOut, 95);
+  assert.strictEqual(sliderState.rednessOut, 0);
+
+  // Повертаємося до людини 1 — її ручна правка redness=22 збережена!
+  els.workflowMarkers.children[0].trigger("click");
+  assert.strictEqual(sliderState.rednessOut, 22);
+
+  // Пробуємо другу модель RTMDet X — показується X, але правки M НЕ знищені й НЕ змішані!
+  els.workflowSecond.trigger("click"); await tick();
+  assert.strictEqual(els.workflowOverlay.src, "data:image/png;base64,OV_X_1");
+  assert(els.workflowChooseM.textContent.includes("є ручні правки"));
+
+  // Перемикаємося назад на RTMDet M — виправлена маска OV_PERSON_FIXED, ✓ та redness=22 на місці!
+  els.workflowChooseM.trigger("click"); await tick();
+  assert.strictEqual(els.workflowOverlay.src, "data:image/png;base64,OV_PERSON_FIXED");
+  assert.strictEqual(sliderState.rednessOut, 22);
+  assert(els.workflowPeople.children[0].textContent.includes("✓"));
+
+  // Скидання сеансу вимагає повторного підтвердження, не стирає з першого кліку.
+  els.workflowReset.trigger("click"); await tick();
+  assert.strictEqual(els.workflowCancelReset.style.display, "block");
+  els.workflowCancelReset.trigger("click");
+  assert.strictEqual(els.workflowOverlay.src, "data:image/png;base64,OV_PERSON_FIXED");
+
+  // 4. Перевірка CSS/HTML інваріантів UXP і блокування ретуші до реалізації етапу шкіри.
+  const css = fs.readFileSync(path.join(ENGINE, "styles.css"), "utf8");
+  const mainJs = fs.readFileSync(path.join(ENGINE, "main.js"), "utf8");
+  const manifest = JSON.parse(fs.readFileSync(path.join(ENGINE, "manifest.json"), "utf8"));
+  const cssNoComments = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  assert(!cssNoComments.includes(":not("), "UXP не підтримує :not()");
+  assert.strictEqual(manifest.version, "2.0.1");
+  assert(mainJs.includes('const BUILD_VERSION = "2.0.1";'));
+  assert(mainJs.includes("РЕТУШ ЗУПИНЕНО"));
+
+  console.log("OK: усі перевірки стану 2.0.1, цифр, профілів, 1 та 4 людей і M/X пройшли");
+})().catch(err => {
+  console.error(err);
+  process.exit(1);
+});
