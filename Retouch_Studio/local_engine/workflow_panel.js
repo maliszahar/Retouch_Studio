@@ -176,6 +176,8 @@ function createPeoplePanel(api) {
     $(`stepsPill`).textContent = busy ? "Очікування моделі / ласо" : (s ? STATUS[phase] : STATUS.auto);
 
     /* --- Верхні кнопки роботи з масками: з'являються за станом --- */
+    // Разділити людей — кнопка з'являється, якщо є загальна маска, але людей ще не розділено
+    show("workflowSeparate", hasGeneral && !hasVariant && phase === "auto");
     // Виправити маску (ласо) — доступна, якщо є загальна маска (auto) або обранна людина (select)
     show("workflowEdit", hasGeneral && phase !== "retouch");
     // Вибрати (хто на фото — профіль) — обов'язково під час select/retouch
@@ -296,9 +298,9 @@ function createPeoplePanel(api) {
   function bind(id, fn) { $(id).addEventListener("click", () => action(fn)); }
 
   /* ---------- Дії ---------- */
-  /* А · Загальна маска BiRefNet (авто-пошук або ручний повтор).
-     Одна ланка: загальна маска → виявлення людей (RTMDet M). */
-  async function runDetection(s) {
+  /* Крок А · Загальна маска BiRefNet: створює маску переднього плану (зелена на всіх).
+     Без розділення людей — лише маску, без цифр. */
+  async function runForeground(s) {
     if (!s.jpeg) {
       const captured = await capture(s.docId);
       Object.assign(s, captured);
@@ -307,31 +309,44 @@ function createPeoplePanel(api) {
       if (result.empty) { s.markDetectFailed(); notify("Загальна маска порожня — зробіть її вручну у ласо."); return; }
       s.setGeneral(result);
       render();
-      notify("Загальна маска готова — знайдені люди, зелена маска на всіх.");
+      notify("Загальна маска готова — зелена маска на всіх. Натисніть «Разділити людей».");
     });
-    if (!s.general) return;
-    // Після загальної маски — автоматично виявляємо людей (RTMDet M).
+  }
+
+  /* Крок Б · Разділити людей: RTMDet M знаходить окремих людей в загальній масці.
+     Після розділення з'являються цифри, які працюють (вибір людини). */
+  async function runSeparate(s) {
+    if (!s.general) { notify("Спершу створюйте загальну маску."); return; }
     await job("instances", s, {mask:s.general.mask, model:"M"}, inst => {
       s.confirmGeneral();
       s.addVariant("M", inst);
       render();
       notify(inst.people.length
-        ? `Знайдено ${inst.people.length} людини. Оберіть цифру, щоб працювати з людиною.`
+        ? `Разділено ${inst.people.length} людини. Оберіть цифру, щоб працювати з людиною.`
         : "Людей не знайдено. Оберіть «Загальна маска», щоб зробити маску вручну.");
     });
   }
 
-  /* Авто-пошук: після відкриття фото самостійно шукає людей. */
+  /* Авто-пошук: після відкриття фото самостійно створює загальну маску.
+     Розділення людей — окремо, кнопкою «Разділити людей». */
   async function autoDetect() {
     const s = state();
     if (!s || s.general || busy) return;
     try {
-      await runDetection(s);
+      await runForeground(s);
     } catch (error) {
       s.markDetectFailed();
       log("АВТО-ПОШУК: " + error.message);
       notify("Авто-пошук не спрацював — натисніть «Загальна маска», щоб зробити маску вручну.");
     }
+
+  /* Кнопка «Разділити людей»: розділяє загальну маску на окремих людей (RTMDet M). */
+  bind("workflowSeparate", async s => {
+    if (!s) throw new Error("Відкрийте фото.");
+    if (!s.general) { notify("Спершу створюйте загальну маску."); return; }
+    if (s.variants.M) { notify("Людей вже розділено. Щоб почати з нуля — «Скасувати всі дії»."); return; }
+    await runSeparate(s);
+  });
   }
 
   /* В/Г · Виправити маску · ласо 1.9.8 (відкриває власне меню ласо) */
