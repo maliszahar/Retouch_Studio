@@ -1,4 +1,4 @@
-"""Retouch Studio 2.0.2 — асинхронний міст до наявних середовищ, без файлів фото.
+"""Retouch Studio 2.0.3 — асинхронний міст до наявних середовищ, без файлів фото.
 
 Один процес/завдання одночасно. Моделі лише читаються, середовища не змінюються.
 Фото завантажується частинами лише в оперативну пам'ять і не пишеться на диск.
@@ -13,7 +13,7 @@ import threading
 import time
 import uuid
 
-VERSION = "2.0.2"
+VERSION = "2.0.3"
 ROOT = Path(__file__).resolve().parent.parent
 WORKER = Path(__file__).with_name("people_worker.py")
 MAX_PHOTO_B64 = 48 * 1024 * 1024

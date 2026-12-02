@@ -23,11 +23,11 @@ let currentDocument = null;
 let previewImage = null;          // {width, height} джерела прев’ю
 /* НОМЕР ЗБІРКИ: виден у заголовку вікна і в чіпі рушія — щоб завжди було
    видно, яка збірка встановлена (легко перевірити перед відкатом на стару). */
-const BUILD_VERSION = "2.0.2";
+const BUILD_VERSION = "2.0.3";
 let peoplePanel = null;
 let previewDocId = null;
 // Новий протокол масок потребує відповідного рушія.
-const COMPATIBLE_ENGINE_BUILDS = ["2.0.2"];
+const COMPATIBLE_ENGINE_BUILDS = ["2.0.3"];
 let originalPreviewURI = null;    // dataURI/BlobURL оригіналу (ДО ретуші)
 let retouchedPreviewURI = null;   // dataURI композита з шарами ретуші (ПІСЛЯ)
 let previewIsRetouched = false;   // що зараз показано у вікні плагіна
@@ -343,7 +343,7 @@ function updateEngineUi() {
     : "Кнопка завжди тут; зараз рушій не підключено. Причину дивіться в Журналі → Перевірити рушій.";
   const apply = $("applyButton");
   if (apply) {
-    /* 2.0.2: кнопка «Применить» НИКОГДА не «глуха» — завжди клікабельна.
+    /* 2.0.3: кнопка «Применить» НИКОГДА не «глуха» — завжди клікабельна.
        Якщо ретуш ще не готова (немає підтвердженої людини), клік посилає
        користувача на те, що потрібно зробити; якщо рушій недоступний —
        перевіряє/відновлює рушій. Жодного вигляду «недоступна без дії». */
@@ -532,7 +532,7 @@ function usePreset(name, opts) {
 /* ---------- АВТО-ПРЕСЕТ під кадр (референс: «Авто: підбирати пресет») ----------
    Рушій /auto_preset: темність фону + рамки обличчя (площа, висота, зміщення
    по висоті кадру) → ближній/середній/дальній план і темний ключ.
-   2.0.2: «дальній план» = у кадрі є верх голови і пальці ніг (повна постать).
+   2.0.3: «дальній план» = у кадрі є верх голови і пальці ніг (повна постать).
    Викликається після успішного прев'ю і після пошуку облич; тільки коли
    галочка «Авто» увімкнена. */
 let autoPresetBusy = false;
@@ -1650,7 +1650,7 @@ async function openWorkspace() {
    Стан збережено лише як «чистий» — жодних масок/правок не залишається. */
 function closeWorkspacePanel() {
   lastWorkspaceCloseAt = Date.now();   // пауза 20 с, потім вікно повернеться саме
-  // 2.0.2: закриття × = скасування всіх дій сеансу (чисто, з нуля).
+  // 2.0.3: закриття × = скасування всіх дій сеансу (чисто, з нуля).
   if (peoplePanel && peoplePanel.resetAll) peoplePanel.resetAll();
   dialog.style.display = "none";
   dialog.classList.remove("open");
@@ -1696,7 +1696,7 @@ window.addEventListener("resize", syncWorkspaceSize);
 const closeWindowBtn = $("closeWindow");
 if (closeWindowBtn) closeWindowBtn.addEventListener("click", closeWorkspacePanel);   /* хрестик прибрано: закриття — рідний × Photoshop на панелі */
 $("cancelButton").addEventListener("click", () => {
-  /* 2.0.2: «Скасувати всі дії» — чисте скидання сеансу, вікно залишається.
+  /* 2.0.3: «Скасувати всі дії» — чисте скидання сеансу, вікно залишається.
      Закриття вікна — лише через хрестик × у шапці (він теж скидає). */
   if (peoplePanel && peoplePanel.resetAll) peoplePanel.resetAll();
   toast("Все скасовено — можна почати з нуля.");
@@ -1879,7 +1879,7 @@ $("brushBigger").addEventListener("click", () => changeBrushSize(1.15));
 
 $("compareButton").addEventListener("click", toggleCompare);
 $("findFacesButton").addEventListener("click", () => {
-  // 2.0.2: «1 · Обличчя» = загальна маска BiRefNet. Якщо вже є — кажемо, що треба скасувати й почати з нуля.
+  // 2.0.3: «1 · Обличчя» = загальна маска BiRefNet. Якщо вже є — кажемо, що треба скасувати й почати з нуля.
   if (peoplePanel && peoplePanel.hasSessionMask()) {
     toast("Загальна маска вже створенна. Щоб почати з нуля — «Скасувати всі дії».");
     return;
@@ -1902,7 +1902,7 @@ $("applyButton").addEventListener("click", () => {
   }
   retouchSkinTest();
 });
-/* 2.0.2: збільшення/зменшення з ярукою, як у Photoshop — Ctrl+- і Ctrl+. (Ctrl+=). */
+/* 2.0.3: збільшення/зменшення з ярукою, як у Photoshop — Ctrl+- і Ctrl+. (Ctrl+=). */
 document.addEventListener("keydown", (event) => {
   try {
     const mod = event.ctrlKey || event.metaKey;
@@ -1921,12 +1921,12 @@ document.addEventListener("keydown", (event) => {
 /* ---------- Бекап / Відновлення налаштувань повзунків (через рушій на диск) ---------- */
 async function ensureEngineReady() {
   if (localEngineReady && engineUrl) {
-    // 2.0.2: перевіряємо не лише «є рушій», а й що це НОВИЙ рушій 2.0.2.
+    // 2.0.3: перевіряємо не лише «є рушій», а й що це НОВИЙ рушій 2.0.3.
     // Старий 1.7.5 на порту 8765 дає 404 на /workflow/start → UXP «Network
     // request failed» без пояснення. Тому блокуємо виклик із зрозумілою
     // повідомленням, якщо версія не супадає.
     if (engineBuild && COMPATIBLE_ENGINE_BUILDS.indexOf(engineBuild) === -1) {
-      throw new Error(`Рушій на порту 8765 — версія ${engineBuild}, а потрібна ${COMPATIBLE_ENGINE_BUILDS[0]}. Запустіть новий рушій: кілька разів натисніть STOP_LOCAL_ENGINE.bat, потім START_LOCAL_ENGINE.bat з папки 2.0.2 (або вимкніть старий автостарт і перезапустіть START).`);
+      throw new Error(`Рушій на порту 8765 — версія ${engineBuild}, а потрібна ${COMPATIBLE_ENGINE_BUILDS[0]}. Запустіть новий рушій: кілька разів натисніть STOP_LOCAL_ENGINE.bat, потім START_LOCAL_ENGINE.bat з папки 2.0.3 (або вимкніть старий автостарт і перезапустіть START).`);
     }
     return;
   }
@@ -1935,7 +1935,7 @@ async function ensureEngineReady() {
     throw new Error("рушій не запущений — один раз запустіть REGISTER_START_BUTTON.bat (автостарт при вході Windows), зараз можна й START_LOCAL_ENGINE.bat у папці рушія");
   }
   if (engineBuild && COMPATIBLE_ENGINE_BUILDS.indexOf(engineBuild) === -1) {
-    throw new Error(`Рушій на порту 8765 — версія ${engineBuild}, а потрібна ${COMPATIBLE_ENGINE_BUILDS[0]}. Запустіть новий рушій: кілька разів натисніть STOP_LOCAL_ENGINE.bat, потім START_LOCAL_ENGINE.bat з папки 2.0.2 (або вимкніть старий автостарт і перезапустіть START).`);
+    throw new Error(`Рушій на порту 8765 — версія ${engineBuild}, а потрібна ${COMPATIBLE_ENGINE_BUILDS[0]}. Запустіть новий рушій: кілька разів натисніть STOP_LOCAL_ENGINE.bat, потім START_LOCAL_ENGINE.bat з папки 2.0.3 (або вимкніть старий автостарт і перезапустіть START).`);
   }
 }
 function collectSettingsSnapshot() {
@@ -2215,7 +2215,7 @@ try {
 } catch (_) {}
 
 
-/* 2.0.2: окремий модуль процесу; старе ласо та пензель не замінюємо. */
+/* 2.0.3: окремий модуль процесу; старе ласо та пензель не замінюємо. */
 peoplePanel = require("./workflow_panel.js").createPeoplePanel({
   $, doc:getDocument, clear:hardClearChildren, notify:toast, log:diag,
   rect:() => lastPhotoRect, viewport:frameSize, positions:faceChipPositions,
@@ -2240,5 +2240,5 @@ peoplePanel = require("./workflow_panel.js").createPeoplePanel({
 $("findFacesButton").textContent = "1 · Загальна маска";
 $("autoPresetToggle").checked = false;
 $("autoPresetToggle").disabled = true;
-$("autoPresetToggle").title = "У 2.0.2 стартовий пресет задається профілем вибраної людини; авто-пресет працює під кадр (дальній план = верх голови і пальці ніг у кадрі).";
+$("autoPresetToggle").title = "У 2.0.3 стартовий пресет задається профілем вибраної людини; авто-пресет працює під кадр (дальній план = верх голови і пальці ніг у кадрі).";
 peoplePanel.render();

@@ -1,4 +1,4 @@
-/* Синтетичні тести логіки панелі 2.0.2 без Photoshop UXP. */
+/* Синтетичні тести логіки панелі 2.0.3 без Photoshop UXP. */
 const assert = require("assert");
 const fs = require("fs");
 const path = require("path");
@@ -44,7 +44,7 @@ const { createPeoplePanel, profilePreset } = require(path.join(ENGINE, "workflow
   s.addVariant("M", {
     people: [{ mask: "M1_COARSE", overlay: "M1_OV", width: 100, height: 100, empty: false, head: { x: 0.3, y: 0.2, w: 0.2, h: 0.2 } }],
   });
-  assert.strictEqual(s.displayMask().mask, "GEN_FULL");
+  assert.strictEqual(s.displayMask().mask, "M1_COARSE");
   s.addPerson({ mask: "MANUAL_P2", overlay: "P2_OV", width: 100, height: 100, empty: false, head: { x: 0.7, y: 0.3, w: 0.15, h: 0.15 } });
   assert.strictEqual(s.people().length, 2);
   assert.strictEqual(s.people()[0].mask, "M1_COARSE");
@@ -228,8 +228,9 @@ const { createPeoplePanel, profilePreset } = require(path.join(ENGINE, "workflow
   assert.strictEqual(els.workflowOverlay.style.display, "block");
 
   // Виправити загальну маску у ласо (фаза auto — з'являється кнопка «Виправити маску»).
+  // Після розділення displayMask повертає маску людини, а не загальну — перевіряємо overlay людини.
   els.workflowEdit.trigger("click"); await tick();
-  assert.strictEqual(els.workflowOverlay.src, "data:image/png;base64,OV_BIREF_FIXED");
+  assert.strictEqual(els.workflowOverlay.src, "data:image/png;base64,OV_M_1");
 
   // Після розділення цифри залишаються видними (не зникають за 5 секунд).
   assert.strictEqual(els.workflowMarkers.children.length, 4);
@@ -293,12 +294,12 @@ const { createPeoplePanel, profilePreset } = require(path.join(ENGINE, "workflow
   const manifest = JSON.parse(fs.readFileSync(path.join(ENGINE, "manifest.json"), "utf8"));
   const cssNoComments = css.replace(/\/\*[\s\S]*?\*\//g, "");
   assert(!cssNoComments.includes(":not("), "UXP не підтримує :not()");
-  assert.strictEqual(manifest.version, "2.0.2");
-  assert(mainJs.includes('const BUILD_VERSION = "2.0.2";'));
+  assert.strictEqual(manifest.version, "2.0.3");
+  assert(mainJs.includes('const BUILD_VERSION = "2.0.3";'));
   assert(mainJs.includes("РЕТУШ ЗУПИНЕНО"));
   assert(mainJs.includes("Ctrl+-") || mainJs.includes("ctrlKey")); // зум Ctrl+-/Ctrl+.
 
-  console.log("OK: усі перевірки стану 2.0.2, цифр, профілів, 1 та 4 людей і M/X пройшли");
+  console.log("OK: усі перевірки стану 2.0.3, цифр, профілів, 1 та 4 людей і M/X пройшли");
 })().catch(err => {
   console.error(err);
   process.exit(1);

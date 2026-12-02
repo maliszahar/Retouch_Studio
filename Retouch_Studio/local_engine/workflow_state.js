@@ -1,4 +1,4 @@
-/* 2.0.2 — незалежний від DOM стан. Контекстно-залежний сценарій:
+/* 2.0.3 — незалежний від DOM стан. Контекстно-залежний сценарій:
    auto → виявлені люди з загальною масок (зеленою) + цифри → select
    (обранна людина) → retouch (рetouch можливий). Маски M/X і правки
    зберігаються окремо. Жодна «глуха» кнопка: кнопки з'являються за станом. */
@@ -94,9 +94,14 @@ class WorkflowState {
   isSingle() { return this.people().length === 1; }
   displayMask() {
     if (!this.general) return null;
-    if (this.phase === "auto") return this.general;
-    if (this.isSingle() && !this.person().edited) return this.general;
-    return this.person();
+    // Після розділення людей (є variant з people) — показуємо маску вибраної людини,
+    // а не загальну маску на всіх. Загальна маска видна лише до розділення.
+    const people = this.people();
+    if (people.length && this.person()) {
+      return this.person();
+    }
+    // До розділення або якщо людей не знайдено — загальна маска (зелена на всіх).
+    return this.general;
   }
   hasEdits(model) {
     const v = this.variants[model];

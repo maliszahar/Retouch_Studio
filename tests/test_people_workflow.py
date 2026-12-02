@@ -274,7 +274,7 @@ def test_jobs_serialization_errors_expiry():
 
 
 def test_photo_chunk_upload_and_start():
-    """2.0.2: фото шлеться частинами; /workflow/start використовує photo_id."""
+    """2.0.3: фото шлеться частинами; /workflow/start використовує photo_id."""
     jobs = bridge.Jobs(lambda p: {"people": [], "model": "M"}, lambda: 0)
     photo_id = "test_photo"
     # Частина 1
@@ -369,7 +369,7 @@ def test_http_security_and_workflow_routes():
             conn.close()
     try:
         with patch.object(bridge, "JOBS", jobs):
-            # 2.0.2: сначала завантажимо фото частинами, потім стартуємо завдання
+            # 2.0.3: сначала завантажимо фото частинами, потім стартуємо завдання
             status, chunk, _ = request("/workflow/photo_chunk",
                 {"photo_id":"t1", "index":0, "total":1, "chunk":"abc"})
             assert status == 200 and chunk["complete"]
@@ -392,14 +392,14 @@ def test_http_security_and_workflow_routes():
 
 def test_release_archives_202_structure_and_versions():
     import zipfile
-    ccx = ROOT / "Retouch_Studio" / "Retouch_Studio_2.0.2.ccx"
-    pkg = ROOT / "Retouch_Studio_2.0.2.zip"
+    ccx = ROOT / "Retouch_Studio" / "Retouch_Studio_2.0.3.ccx"
+    pkg = ROOT / "Retouch_Studio_2.0.3.zip"
     assert ccx.is_file() and pkg.is_file()
     assert not (ROOT / "Retouch_Studio" / "Retouch_Studio_1.7.1.ccx").exists()
     with zipfile.ZipFile(ccx) as zf:
         names = set(zf.namelist())
         assert {"index.html", "styles.css", "manifest.json", "main.js", "workflow_panel.js", "workflow_state.js"} <= names
-        assert json.loads(zf.read("manifest.json"))["version"] == "2.0.2"
+        assert json.loads(zf.read("manifest.json"))["version"] == "2.0.3"
     with zipfile.ZipFile(pkg) as zf:
         names = set(zf.namelist())
         expected = {
@@ -408,7 +408,7 @@ def test_release_archives_202_structure_and_versions():
             "local_engine/styles.css", "local_engine/workflow_panel.js", "local_engine/workflow_state.js",
             "local_engine/START_LOCAL_ENGINE.bat", "local_engine/STOP_LOCAL_ENGINE.bat",
             "local_engine/REGISTER_START_BUTTON.bat",
-            "Retouch_Studio_2.0.2.ccx", "ПРОЧИТАЙТЕ_МЕНЕ.txt",
+            "Retouch_Studio_2.0.3.ccx", "ПРОЧИТАЙТЕ_МЕНЕ.txt",
         }
         assert names == expected
         for entry in expected:
@@ -418,7 +418,7 @@ def test_release_archives_202_structure_and_versions():
 
 
 def test_auto_preset_far_for_full_body():
-    """2.0.2: дальній план, якщо в кадрі верх голови і пальці ніг (повна постать)."""
+    """2.0.3: дальній план, якщо в кадрі верх голови і пальці ніг (повна постать)."""
     import importlib.util
     spec = importlib.util.spec_from_file_location("rs_test_server2", ENGINE / "server.py")
     server = importlib.util.module_from_spec(spec)
