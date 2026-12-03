@@ -1,4 +1,4 @@
-"""Retouch Studio 2.0.16 — асинхронний міст до наявних середовищ, без файлів фото.
+"""Retouch Studio 2.0.17 — асинхронний міст до наявних середовищ, без файлів фото.
 
 Один процес/завдання одночасно. Моделі лише читаються, середовища не змінюються.
 Фото завантажується частинами лише в оперативну пам'ять і не пишеться на диск.
@@ -17,9 +17,10 @@ import threading
 import time
 import uuid
 
-VERSION = "2.0.16"
+VERSION = "2.0.17"
 ROOT = Path(__file__).resolve().parent.parent
 WORKER = Path(__file__).with_name("people_worker.py")
+SAM31_WORKER = Path(__file__).with_name("sam31_worker.py")
 MAX_PHOTO_B64 = 48 * 1024 * 1024
 MAX_CHUNK_B64 = 4 * 1024 * 1024
 PHOTO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -109,10 +110,10 @@ def worker_env():
 def execute(payload, progress=None, cancel_event=None, timeout_seconds=None, timing=None):
     """Bounded pipes with a deadline independent of stdout and a cancellable worker."""
     op = payload.get("op")
-    if op not in ("foreground", "instances", "edit"):
+    if op not in ("foreground", "instances", "sam31", "edit"):
         raise ValueError("Невідома операція")
     cancel_event = cancel_event or threading.Event()
-    deadline = time.monotonic() + (timeout_seconds if timeout_seconds is not None else (3600 if op == "edit" else 300))
+    deadline = time.monotonic() + (timeout_seconds if timeout_seconds is not None else (3600 if op == "edit" else 900 if op == "sam31" else 300))
     def check():
         check_cancel(cancel_event, deadline)
     check()
@@ -129,13 +130,27 @@ def execute(payload, progress=None, cancel_event=None, timeout_seconds=None, tim
             if timing is not None:
                 timing({"stage": stage, "ms": (time.perf_counter()-started)*1000, "failed": failed})
     with timed("bridge.environment_discovery_and_probe"):
-        python = discover_python("edit" if op == "edit" else "model",
-                                 cancel_event=cancel_event, deadline=deadline)
+        env = worker_env()
+        worker = WORKER
+        if op == "sam31":
+            from sam31_runtime import resolve_runtime
+            selected = resolve_runtime()
+            python = selected["python"]
+            worker = SAM31_WORKER
+            # The chosen executable/site-packages define SAM's environment.
+            # Do not inherit a global Python override from the engine launcher.
+            env.pop("PYTHONHOME", None)
+            env.pop("PYTHONPATH", None)
+            env.update(RS_SAM31_RUNTIME=str(selected["runtime"]),
+                       RS_SAM31_CHECKPOINT=str(selected["checkpoint"]))
+        else:
+            python = discover_python("edit" if op == "edit" else "model",
+                                     cancel_event=cancel_event, deadline=deadline)
     check()
     with timed("bridge.process_spawn"):
-        process = subprocess.Popen([str(python), str(WORKER)],
+        process = subprocess.Popen([str(python), str(worker)],
                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                   env=worker_env(),
+                                   env=env,
                                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     lines = queue.Queue(maxsize=2)
     stopped = threading.Event()
@@ -298,7 +313,7 @@ class Jobs:
             return {"ok": True, "complete": complete}
 
     def start(self, payload):
-        if payload.get("op") not in ("foreground", "instances", "edit"):
+        if payload.get("op") not in ("foreground", "instances", "sam31", "edit"):
             raise ValueError("Невідома операція")
         work = dict(payload)
         with self.lock:

@@ -1,7 +1,7 @@
-/* 2.0.16 — незалежний від DOM стан. Контекстно-залежний сценарій:
+/* 2.0.17 — незалежний від DOM стан. Контекстно-залежний сценарій:
    auto → виявлені люди з загальною масок (зеленою) + цифри → select
-   (обранна людина) → retouch (рetouch можливий). Маски M/X і правки
-   зберігаються окремо. Жодна «глуха» кнопка: кнопки з'являються за станом. */
+   (обрана людина) → retouch (стан підтвердження; саму ретуш не підключено).
+   Маски SAM31 і правки зберігаються окремо. Жодна «глуха» кнопка: кнопки з'являються за станом. */
 
 function intersects(a, b, pad = 0) {
   return a.x < b.x + b.w + pad && a.x + a.w + pad > b.x &&
@@ -93,8 +93,8 @@ class WorkflowState {
     this.phase = "auto";
     this.general = null;          // загальна маска BiRefNet (зелена на всіх)
     this.generalConfirmed = false;
-    this.variants = {};           // {M: {...}, X: {...}}
-    this.model = "M";
+    this.variants = {};           // {SAM31: {...}}; legacy keys still readable by state tests
+    this.model = "SAM31";
     this.selected = 0;
     this.visible = true;          // тоггл зеленої маски
     this.nextId = 1;
@@ -139,7 +139,7 @@ class WorkflowState {
   /* Явна виправка підтвердженої маски (користувач натиснув «Виправити маску»):
      підтвердження не блокує, але маску можна змінити. */
   updateGeneral(result) {
-    if (Object.keys(this.variants).length) throw new Error("Загальна маска вже має похідні M/X. Скиньте сеанс перед її заміною.");
+    if (Object.keys(this.variants).length) throw new Error("Загальна маска вже має похідні маски людей. Скиньте сеанс перед її заміною.");
     this.general = result;
     this.detectFailed = false;
     this.phase = "auto";
@@ -152,7 +152,9 @@ class WorkflowState {
   addVariant(model, result) {
     if (!this.generalConfirmed) throw new Error("Спершу підтвердіть загальну маску.");
     if (this.variants[model]) throw new Error("Результат цієї моделі вже збережено; повторний запуск не замінює правки.");
+    if (!Object.keys(this.variants).length) this.model = model;
     this.variants[model] = {
+      review: result.review || null,
       people: result.people.map(p => ({
         ...p,
         rawMask: {mask: p.mask, overlay: p.overlay, width: p.width, height: p.height, empty: p.empty, maskCoverage:p.maskCoverage},
@@ -182,9 +184,10 @@ class WorkflowState {
   addPerson(result) {
     if (!this.generalConfirmed) throw new Error("Спершу підтвердіть загальну маску.");
     if (result.empty) throw new Error("Маска нової людини порожня.");
-    if (this.isSingle() && this.person() && this.person().rawMask) {
+    if (this.model !== "SAM31" && this.isSingle() && this.person() && !this.person().edited && this.person().rawMask) {
       Object.assign(this.person(), this.person().rawMask);
     }
+    this.variant().review = null; // Changed membership: do not show stale coverage counts.
     this.variant().countEdited = true;
     this.people().push({
       ...result,
@@ -200,6 +203,7 @@ class WorkflowState {
   }
   removePerson() {
     if (!this.people().length) throw new Error("Список виявлень уже порожній.");
+    this.variant().review = null; // Changed membership: do not show stale coverage counts.
     this.variant().countEdited = true;
     this.people().splice(this.selected, 1);
     this.selected = Math.max(0, Math.min(this.selected, this.people().length - 1));
@@ -209,6 +213,7 @@ class WorkflowState {
     const person = this.person();
     if (!person) throw new Error("Виберіть людину.");
     const keepHead = person.head;
+    this.variant().review = result.review || null;
     Object.assign(person, result, {head: result.head || keepHead, confirmed: false, edited: true});
     this.phase = "select";
   }
@@ -216,9 +221,9 @@ class WorkflowState {
     const person = this.person();
     if (!person || person.empty) throw new Error("Перевірте непорожню маску людини.");
     if (!["woman", "man", "child"].includes(person.profile)) throw new Error("Виберіть профіль людини вручну.");
-    /* Етап В: для однієї людини маску взяти з перевіреної загальної маски
-       (BiRefNet + правки ласо), якщо людину ще не витискано вручну. */
-    if (this.isSingle() && !person.edited && this.general) {
+    /* Legacy ONNX compatibility only. SAM31: one detection may omit someone,
+       so confirmation MUST NOT replace that mask with the whole general mask. */
+    if (this.model !== "SAM31" && this.isSingle() && !person.edited && !person.manual && this.general) {
       const g = this.general;
       Object.assign(person, {mask: g.mask, overlay: g.overlay, width: g.width, height: g.height, empty: g.empty, maskCoverage:g.maskCoverage});
     }
@@ -239,7 +244,7 @@ class WorkflowState {
     this.general = null;
     this.generalConfirmed = false;
     this.variants = {};
-    this.model = "M";
+    this.model = "SAM31";
     this.selected = 0;
     this.visible = true;
     this.detectFailed = false;

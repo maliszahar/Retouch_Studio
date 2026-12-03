@@ -2,7 +2,7 @@
 <html lang="uk">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Retouch Studio 2.0.16</title><link rel="stylesheet" href="styles.css">
+<title>Retouch Studio 2.0.17</title><link rel="stylesheet" href="styles.css">
 </head>
 <body>
   <main class="launcher launcher-mini">
@@ -29,7 +29,7 @@
       <div class="topbar">
         <button id="compareButton" class="tool" title="До / Після: показати або приховати шар результату ретуші"><span class="glyph">◐</span><span class="btn-word">До/Після</span></button>
         <button id="previewMaskButton" class="tool" disabled title="Зелена заливка поточної маски. Видима до повторного натискання. Це ще не маска шкіри."><span class="glyph">⌖</span><span class="btn-word">Маска</span><span class="rs-strip"><i class="g"></i><i class="r"></i></span></button>
-        <button id="findFacesButton" class="tool detect-button" style="background-color:transparent;border-width:0;box-shadow:none" disabled title="Крок 1: знайти обличчя на фото">1 · Обличчя</button>
+        <button id="findFacesButton" class="tool detect-button" style="background-color:transparent;border-width:0;box-shadow:none" disabled title="Загальна маска людей · BiRefNet">BiRefNet · загальна маска</button>
         <span class="spacer"></span>
         <span class="preset"><select id="presetSelect" title="Пресет ретуші">
           <option value="medium" selected>Середній план</option><option value="close">Ближній план</option><option value="far">Дальній план</option>
@@ -46,17 +46,13 @@
         <aside class="settings">
           <div id="engineDownBar" class="engine-down-bar" style="display:none"><span id="engineDownText" aria-live="polite"></span></div>
           <section id="peopleWorkflow" class="group">
-            <h2>Люди · новий процес 2.0.16</h2>
+            <h2>Люди · новий процес 2.0.17</h2>
             <p id="workflowStatus">Завантажую фото…</p>
             <button id="workflowResume" class="tool" style="display:none">Продовжити очікування завдання</button>
-            <button id="workflowSeparate" class="tool" style="display:none">Разділити людей</button>
+            <button id="workflowSeparate" class="tool" style="display:none">SAM 3.1 · розділити людей (до 4)</button>
             <button id="workflowEdit" class="tool" style="display:none">Виправити маску · ласо 1.9.8</button>
-            <button id="workflowConfirm" class="tool" style="display:none">Підтвердити людину → ретуш</button>
-            <button id="workflowSecond" class="tool" style="display:none">Спробувати другу модель · RTMDet X</button>
-            <div id="workflowModels" style="display:none">
-              <button id="workflowChooseM" class="tool">Вибрати RTMDet M</button>
-              <button id="workflowChooseX" class="tool">Вибрати RTMDet X</button>
-            </div>
+            <button id="workflowConfirm" class="tool" style="display:none">Підтвердити маску людини</button>
+            <p id="workflowCoverage" class="hint"></p>
             <section id="workflowAdvanced" class="group workflow-advanced">
               <button type="button" class="collapse-toggle" data-collapse-target="collapseBody1" aria-expanded="false" aria-controls="collapseBody1">Додатково · якщо є збій <span class="collapse-sign">+</span></button><div id="collapseBody1" class="collapse-body" style="display:none">
               <p class="advanced-note">Запасний вибір людини, якщо цифри на фото не реагують.</p>
@@ -70,7 +66,7 @@
             <button id="workflowBack" class="tool" style="display:none">Повернутися до перевірки кількості</button>
             <button id="workflowReset" class="tool">Скасувати всі дії</button>
             <button id="workflowCancelReset" class="tool" style="display:none">Скасувати скидання</button>
-            <p class="hint">Кнопки з'являються за станом — жодна не «глуха». Клік по цифрі над головою вибирає людину. Підтвердивши людину, з'являться повзунки ретуші і кнопка «Применити». Маски M/X і правки зберігаються окремо в пам'яті до закриття панелі.</p>
+            <p class="hint">Кнопки з'являються за станом — жодна не «глуха». Клік по цифрі над головою вибирає людину. Для людини можна зберегти профіль і налаштування. Маски SAM 3.1 і ручні правки зберігаються в пам’яті до закриття панелі. Ретуш ще не підключено; доступний шар із прозорим фоном.</p>
           </section>
           <section class="group" id="subjectGroup" style="display:none"><h2>Хто на фото</h2><label class="preset preset-panel"><select id="subjectSelect" title="Оберіть профіль цієї людини вручну">
             <option value="unknown">Тип людини — оберіть вручну</option>

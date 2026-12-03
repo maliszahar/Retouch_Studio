@@ -51,7 +51,7 @@ function harness(overrides={}){
  nodes[1].click();h.panel.render();
  assert.strictEqual(h.$('workflowMarkers').children[1],nodes[1],'Redraw must retain hit target');
  h.$('cutoutLayerButton').click();await settle();assert.strictEqual(h.cutouts[1][1].mask,'PERSON2');
- assert.throws(()=>s.updateGeneral(mask),/M\/X/);
+ assert.throws(()=>s.updateGeneral(mask),/похідні маски/);
 
  // Empty foreground still exposes correction, but cannot create a cutout.
  h=harness();h.panel.getState().setGeneral({...mask,empty:true});h.panel.render();

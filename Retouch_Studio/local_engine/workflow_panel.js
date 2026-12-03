@@ -1,4 +1,4 @@
-/* 2.0.16 — контекстно-залежна панель перевірки масок.
+/* 2.0.17 — контекстно-залежна панель перевірки масок.
    Жодна «глуха» кнопка: кнопки з'являються/прибираються за станом.
    Ні запису пікселів, ні прямокутних зон. */
 const { WorkflowState, personMarkerPositions, markerHitsHead, markerTouchesMasks } = require("./workflow_state.js");
@@ -156,6 +156,12 @@ function createPeoplePanel(api) {
       const seen = current.timingCount || 0;
       if (trace) events.slice(seen).forEach(event => trace.record(event.stage, event.ms, event));
       current.timingCount = events.length;
+      const samPhases = {"sam31.phase_verify":"SAM 3.1 · перевірка моделі / CUDA…",
+        "sam31.phase_loading":"SAM 3.1 · завантаження моделі…",
+        "sam31.phase_inference":"SAM 3.1 · розділення людей на CUDA…",
+        "sam31.phase_export":"SAM 3.1 · обмеження масок і повернення у плагін…"};
+      const phaseEvent = events.filter(event => samPhases[event.stage]).pop();
+      if (phaseEvent) { current.label = samPhases[phaseEvent.stage]; activity(current.label); }
       if (value.state === "error") {
         pendingJob = null;
         hideProgress();
@@ -177,13 +183,13 @@ function createPeoplePanel(api) {
     const gen = generation;
     assertSession(s, gen);
     const labels = {foreground:"Пошук загальної маски · BiRefNet…",
-      instances:`Розділення людей · RTMDet ${extra.model || "M"}…`, edit:"Редагування маски · ласо…"};
+      sam31:"Розділення людей · SAM 3.1 (перевірка / завантаження / CUDA)…", edit:"Редагування маски · ласо…"};
     activity(labels[op] || "Обробка…");
     updateProgress(0, null);
     if (activeTrace) {
       activeTrace.record("op."+op, 0, {width:s.width, height:s.height});
       if (op === "foreground") activeTrace.record("model.BiRefNet", 0, {cpu:true});
-      if (op === "instances") activeTrace.record(extra.model === "X" ? "model.RTMDet_X" : "model.RTMDet_M", 0, {cpu:true});
+      if (op === "sam31") activeTrace.record("model.SAM31", 0, {cpu:false});
     }
     if (activeTrace) await activeTrace.measure("upload_photo_total", () => uploadPhoto(s, gen));
     else await uploadPhoto(s, gen);
@@ -378,7 +384,6 @@ function createPeoplePanel(api) {
     const people = s ? s.people() : [];
     const hasGeneral = !!(s && s.general);
     const hasVariant = !!(s && s.variant());
-    const hasBoth = !!(s && s.variants.M && s.variants.X);
     const single = !!(s && people.length === 1);
     const canRetouch = !!(s && s.canRetouch());
 
@@ -413,16 +418,10 @@ function createPeoplePanel(api) {
     show("workflowRemove", hasVariant && people.length > 1 && phase === "select");
     show("workflowMove", hasVariant && !!p && phase === "select");
 
-    // Перехід до другої моделі
-    show("workflowSecond", hasGeneral && !hasBoth && phase !== "retouch");
-    if ($("workflowModels")) $(`workflowModels`).style.display = hasBoth ? "block" : "none";
-    show("workflowChooseM", hasBoth, false);
-    show("workflowChooseX", hasBoth, false);
-    // Вказувати, що у вибраній моделі є ручні правки (щоб не перегублювати працю)
-    if (hasBoth) {
-      if ($("workflowChooseM")) $(`workflowChooseM`).textContent = "Вибрати RTMDet M" + (s.hasEdits("M") ? " · є ручні правки" : "");
-      if ($("workflowChooseX")) $(`workflowChooseX`).textContent = "Вибрати RTMDet X" + (s.hasEdits("X") ? " · є ручні правки" : "");
-    }
+    const review = hasVariant && s.variant().review;
+    if ($("workflowCoverage")) $("workflowCoverage").textContent = hasVariant
+      ? (review ? `Перевірка покриття: нерозподілено ${review.unassigned_pixels} пікс.; перетин ${review.overlap_pixels} пікс. Перевірте руки й межі у ласо — ці числа не доводять правильність розділення.`
+        : "Після ручної зміни кількості перевірте маски кожної людини. Автоперерозподілу немає.") : "";
 
     // Повернення до перевірки кількості
     show("workflowBack", hasVariant && phase !== "auto");
@@ -434,7 +433,7 @@ function createPeoplePanel(api) {
 
     // Приховати все етапне меню, якщо маску немає
     const menuVisible = !!s && hasGeneral;
-    ["workflowEdit", "workflowConfirm", "workflowSecond", "workflowModels",
+    ["workflowEdit", "workflowConfirm",
      "workflowAdd", "workflowRemove", "workflowMove", "workflowBack", "workflowPeople"].forEach(id => {
     });
 
@@ -540,17 +539,17 @@ function createPeoplePanel(api) {
     });
   }
 
-  /* Крок Б · Разділити людей: RTMDet M знаходить окремих людей в загальній масці.
+  /* Крок Б · Разділити людей: SAM 3.1 знаходить окремих людей в загальній масці.
      Після розділення з'являються цифри, які працюють (вибір людини). */
   async function runSeparate(s) {
     if (!s.general) { notify("Спершу створюйте загальну маску."); return; }
-    await job("instances", s, {mask:s.general.mask, model:"M"}, inst => {
+    await job("sam31", s, {mask:s.general.mask}, inst => {
       s.confirmGeneral();
-      s.addVariant("M", inst);
+      s.addVariant("SAM31", inst);
       render();
       showMarkers(true);
       notify(inst.people.length
-        ? `Разділено ${inst.people.length} людини. Оберіть цифру, щоб працювати з людиною.`
+        ? `SAM 3.1: знайдено ${inst.people.length}. Ліміт — 4. Перевірте кількість і руки; оберіть цифру. Якщо когось пропущено — додайте у ласо.`
         : "Людей не знайдено. Натисніть «Додати людину вручну» для ласо.");
     });
   }
@@ -586,11 +585,11 @@ function createPeoplePanel(api) {
     }
   }
 
-  /* Кнопка «Разділити людей»: розділяє загальну маску на окремих людей (RTMDet M). */
+  /* Кнопка «Разділити людей»: розділяє загальну маску на окремих людей (SAM 3.1). */
   bind("workflowSeparate", async s => {
     if (!s) throw new Error("Відкрийте фото.");
     if (!s.general) { notify("Спершу створюйте загальну маску."); return; }
-    if (s.variants.M) { notify("Людей вже розділено. Щоб почати з нуля — «Скасувати всі дії»."); return; }
+    if (s.variants.SAM31) { notify("Людей вже розділено. Щоб почати з нуля — «Скасувати всі дії»."); return; }
     await runSeparate(s);
   });
 
@@ -607,9 +606,10 @@ function createPeoplePanel(api) {
     const general = !s.people().length;
     const target = general ? s.general : s.person();
     if (general && s.variant()) {
-      throw new Error("Для зміни загальної маски після розділення скиньте поточний сеанс; збережені M/X не замінено.");
+      throw new Error("Для зміни загальної маски після розділення скиньте поточний сеанс; збережені маски людей не замінено.");
     }
-    await job("edit", s, {mask:target.mask, limit:general ? null : s.general.mask}, result => {
+    await job("edit", s, {mask:target.mask, limit:general ? null : s.general.mask,
+      ...(general ? {} : {other_masks:s.people().filter(p => p !== target).map(p => p.mask)})}, result => {
       if (result.cancelled) return;
       // Редагування маски — явна дія користувача: навіть підтверджену маску
       // можна виправити (підтвердження не блокує явне виправлення).
@@ -650,25 +650,6 @@ function createPeoplePanel(api) {
     }
   });
 
-  /* Спробувати другу модель RTMDet X */
-  bind("workflowSecond", async s => {
-    saveSettings();
-    const hadEditsM = s.hasEdits("M");
-    await job("instances", s, {mask:s.general.mask, model:"X"}, result => {
-      s.addVariant("X", result);
-      s.choose("X");
-    });
-    syncSlidersForPerson(s.person());
-    notify(hadEditsM
-      ? "Показано RTMDet X окремо. Ваші ручні правки в RTMDet M збережено — перемикайте моделі кнопками без втрат."
-      : "Показано RTMDet X. Порівняйте з RTMDet M кнопками вибору моделі та залиште кращий варіант.");
-  });
-  ["M", "X"].forEach(model => bind("workflowChoose" + model, s => {
-    saveSettings();
-    s.choose(model);
-    syncSlidersForPerson(s.person());
-    notify("Вибрана модель RTMDet " + model);
-  }));
   bind("workflowAdd", async s => {
     await job("edit", s, {blank:true, limit:s.general.mask}, result => {
       if (!result.cancelled) {

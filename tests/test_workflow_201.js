@@ -159,27 +159,16 @@ const { createPeoplePanel, profilePreset } = require(path.join(ENGINE, "workflow
       const id = "job_" + (nextJob++);
       if (body.op === "foreground") {
         jobs.set(id, { state: "done", result: { mask: "BIREF", maskCoverage:{cols:1,rows:1,width:400,height:500,cells:["0"]}, overlay: "OV_BIREF", width: 400, height: 500, empty: false } });
-      } else if (body.op === "instances" && failNextInstances) {
+      } else if (body.op === "sam31" && failNextInstances) {
         failNextInstances = false;
         jobs.set(id, { state: "error", error: "Модель тимчасово недоступна" });
-      } else if (body.op === "instances" && body.model === "M") {
+      } else if (body.op === "sam31") {
         jobs.set(id, {
           state: "done",
           result: {
             model: "M",
             people: [0.1, 0.3, 0.55, 0.8].map((x, idx) => ({
               mask: `M_P${idx + 1}`, overlay: `OV_M_${idx + 1}`, width: 400, height: 500, empty: false,
-              maskCoverage:{cols:1,rows:1,width:400,height:500,cells:["0"]}, head: { x, y: 0.15, w: 0.12, h: 0.14 },
-            })),
-          },
-        });
-      } else if (body.op === "instances" && body.model === "X") {
-        jobs.set(id, {
-          state: "done",
-          result: {
-            model: "X",
-            people: [0.12, 0.32, 0.56, 0.81].map((x, idx) => ({
-              mask: `X_P${idx + 1}`, overlay: `OV_X_${idx + 1}`, width: 400, height: 500, empty: false,
               maskCoverage:{cols:1,rows:1,width:400,height:500,cells:["0"]}, head: { x, y: 0.15, w: 0.12, h: 0.14 },
             })),
           },
@@ -291,13 +280,11 @@ const { createPeoplePanel, profilePreset } = require(path.join(ENGINE, "workflow
   els.workflowMarkers.children[0].trigger("click");
   assert.strictEqual(sliderState.rednessOut, 22);
 
-  // Пробуємо другу модель RTMDet X — показується X, але правки M НЕ знищені й НЕ змішані!
-  els.workflowSecond.trigger("click"); await tick(); await tick();
-  assert.strictEqual(overlayEl().src, "data:image/png;base64,OV_X_1");
-  assert(els.workflowChooseM.textContent.includes("є ручні правки"));
-
-  // Перемикаємося назад на RTMDet M — виправлена маска OV_PERSON_FIXED, ✓ та redness=22 на місці!
-  els.workflowChooseM.trigger("click"); await tick();
+  // Removed model switches cannot launch RTMDet or destroy SAM edits/settings.
+  assert.strictEqual((els.workflowSecond.events.click || []).length, 0);
+  assert.strictEqual((els.workflowChooseM.events.click || []).length, 0);
+  assert.strictEqual((els.workflowChooseX.events.click || []).length, 0);
+  assert.strictEqual(panel.getState().model, "SAM31");
   assert.strictEqual(overlayEl().src, "data:image/png;base64,OV_PERSON_FIXED");
   assert.strictEqual(sliderState.rednessOut, 22);
   assert(els.workflowPeople.children[0].textContent.includes("✓"));
@@ -330,7 +317,7 @@ const { createPeoplePanel, profilePreset } = require(path.join(ENGINE, "workflow
   assert(mainJs.includes("РЕТУШ ЗУПИНЕНО"));
   assert(mainJs.includes("Ctrl+-") || mainJs.includes("ctrlKey")); // зум Ctrl+-/Ctrl+.
 
-  console.log("OK: усі перевірки стану 2.0.4, цифр, профілів, 1 та 4 людей і M/X пройшли");
+  console.log("OK: SAM31 panel route, four markers, lasso, profiles, settings, reset and removed RTMDet switches");
 })().catch(err => {
   console.error(err);
   process.exit(1);

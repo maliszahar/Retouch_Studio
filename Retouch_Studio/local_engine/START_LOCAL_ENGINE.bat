@@ -3,8 +3,8 @@ setlocal
 set PYTHONUNBUFFERED=1
 if exist "%~dp0server.py" (cd /d "%~dp0") else (cd /d "%~dp0local_engine")
 if not exist "server.py" (echo server.py not found & pause & exit /b 1)
-echo === Retouch Studio local engine 2.0.16 ===
-powershell -NoProfile -ExecutionPolicy Bypass -File "%CD%\engine_control.ps1" -Action Prepare -Version 2.0.16
+echo === Retouch Studio local engine 2.0.17 ===
+powershell -NoProfile -ExecutionPolicy Bypass -File "%CD%\engine_control.ps1" -Action Prepare -Version 2.0.17
 set "CONTROL_RC=%errorlevel%"
 if "%CONTROL_RC%"=="0" exit /b 0
 if not "%CONTROL_RC%"=="10" (pause & exit /b 1)
@@ -21,7 +21,7 @@ pause
 exit /b 1
 :serve
 if exist "stop.flag" exit /b 0
-echo Starting Retouch Studio 2.0.16. Keep this window open.
+echo Starting Retouch Studio 2.0.17. Keep this window open.
 %PYEXE% server.py
 set "RC=%errorlevel%"
 if exist "stop.flag" exit /b 0

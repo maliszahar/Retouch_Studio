@@ -1,4 +1,4 @@
-"""2.0.16 — робочий процес лише трьох обраних моделей та незміненого ласо 1.9.8.
+"""2.0.17 — BiRefNet, сумісність старих ONNX-запитів та незмінене ласо 1.9.8.
 
 Фото та маски передаються через канали процесу, не через файли. CPU явно.
 Алгоритми підготовки ONNX перенесено з onnx_200.py; це НЕ нове порівняння.
@@ -21,7 +21,7 @@ import cv2
 import numpy as np
 emit("worker.imports", (time.perf_counter() - _WORKER_BOOT) * 1000)
 
-VERSION = "2.0.16"
+VERSION = "2.0.17"
 MODEL_FILES = {"M": "rtmdet-ins_m_640x640.onnx", "X": "rtmdet-ins_x_640x640.onnx"}
 
 
@@ -126,6 +126,24 @@ def _mask_reply(mask):
 def mask_reply(mask):
     with span("worker.mask_png_overlay_geometry", width=int(mask.shape[1]), height=int(mask.shape[0])):
         return _mask_reply(mask)
+
+
+def coverage_reply(general, masks):
+    """Never assign unknown pixels or resolve ownership conflicts silently."""
+    with span("worker.coverage_review"):
+        if len(masks) > 20:
+            raise ValueError("Понад 20 масок у перевірці покриття.")
+        union = np.zeros(general.shape, bool)
+        conflict = np.zeros(general.shape, bool)
+        for mask in masks:
+            if mask.shape != general.shape:
+                raise ValueError("Розміри масок перевірки не збігаються.")
+            current = (mask > 0) & (general > 0)
+            conflict |= union & current
+            union |= current
+        missing = (general > 0) & ~union
+        review = {"unassigned_pixels":int(missing.sum()), "overlap_pixels":int(conflict.sum())}
+        return review
 
 
 def input_mask(payload, shape):
@@ -259,7 +277,7 @@ def edit(rgb, mask, blank=False):
         def quit(self):
             if self.doc.dirty or self.sess.state != self.sess.IDLE:
                 choice = messagebox.askyesnocancel(
-                    "Retouch Studio 2.0.16",
+                    "Retouch Studio 2.0.17",
                     "Маску змінено. Застосувати ці правки у плагіні перед закриттям?\n\n"
                     "Так — передати маску у плагін\n"
                     "Ні — повернутися без цих правок\n"
@@ -286,7 +304,7 @@ def edit(rgb, mask, blank=False):
         mask_lasso.read_mask_size, mask_lasso.load_photo, mask_lasso.load_mask = orig_size, orig_photo, orig_mask
 
     root._lasso_app = app
-    root.title("Retouch Studio 2.0.16 · ласо 1.9.8 · by malysh · редагую")
+    root.title("Retouch Studio 2.0.17 · ласо 1.9.8 · by malysh · редагую")
     if blank:
         app.settings.mode = MODE_ADD
         app.mode_var.set(MODE_ADD)
@@ -343,6 +361,14 @@ def run(payload):
                       "clipped": bool(np.any(clipped != current))}
     else:
         raise ValueError("Невідома операція")
+    if op == "edit" and not result.get("cancelled") and "other_masks" in payload:
+        others=payload["other_masks"]
+        if not isinstance(others,list) or len(others)>19 or not payload.get("limit"):
+            raise ValueError("Невірні маски для перевірки покриття.")
+        with span("worker.other_masks_decode"):
+            masks=[decode(value,"L") for value in others]+[decode(result["mask"],"L")]
+            general=decode(payload["limit"],"L")
+        result["review"]=coverage_reply(general,masks)
     report_progress(100)
     return result
 
