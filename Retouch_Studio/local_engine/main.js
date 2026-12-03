@@ -23,16 +23,26 @@ let currentDocument = null;
 let previewImage = null;          // {width, height} джерела прев’ю
 /* НОМЕР ЗБІРКИ: виден у заголовку вікна і в чіпі рушія — щоб завжди було
    видно, яка збірка встановлена (легко перевірити перед відкатом на стару). */
-const BUILD_VERSION = "2.0.7";
+const BUILD_VERSION = "2.0.8";
 let peoplePanel = null;
 let previewDocId = null;
 // Новий протокол масок потребує відповідного рушія.
-const COMPATIBLE_ENGINE_BUILDS = ["2.0.7"];
+const COMPATIBLE_ENGINE_BUILDS = ["2.0.8"];
 let originalPreviewURI = null;    // dataURI/BlobURL оригіналу (ДО ретуші)
 let retouchedPreviewURI = null;   // dataURI композита з шарами ретуші (ПІСЛЯ)
 let previewIsRetouched = false;   // що зараз показано у вікні плагіна
 let localEngineReady = false;
 let healthCheckInFlight = null;
+let engineStartupText = "Запуск…";
+let engineHttpReachable = false;
+let engineStartupError = null;
+const workspaceActivities = new Map([["engine", "Запуск рушія…"]]);
+// Опитування сервера не повинно стирати назву поточної операції з маскою.
+function setWorkspaceActivity(source, text) {
+  if (text) workspaceActivities.set(source, text); else workspaceActivities.delete(source);
+  const label = $("workspaceActivityText");
+  if (label) label.textContent = workspaceActivities.get("workflow") || workspaceActivities.get("preview") || workspaceActivities.get("engine") || "";
+}
 let detectedFaces = [];
 let detectedDocId = null;         // у якому документі знайдено обличчя
 let subjectOverrides = {};       // ручний профіль незалежно для кожної людини
@@ -329,7 +339,7 @@ async function tryEngineUrl(base, milliseconds) {
     const text = await response.text();
     let data = {};
     try { data = JSON.parse(text); } catch (_) { data = {}; }
-    return { base, ok: response.ok && data.ok === true, status: response.status, ms: Date.now() - started, body: text.slice(0, 100), device: data.device || null, engineBuild: data.engine_build || null };
+    return { base, ok: response.ok && data.ok === true, status: response.status, ms: Date.now() - started, body: text.slice(0, 100), device: data.device || null, engineBuild: data.engine_build || null, ready: data.ready === true, startupError: data.startup_error || null };
   } catch (error) {
     return { base, ok: false, ms: Date.now() - started, error: `${error && error.name ? error.name : "?"}: ${error && error.message ? error.message : String(error)}` };
   } finally {
@@ -343,12 +353,11 @@ function updateEngineUi() {
     ? `Рушій доступний через ${engineUrl}`
     : "Кнопка завжди тут; зараз рушій не підключено. Причину дивіться в Журналі → Перевірити рушій.";
   const apply = $("applyButton");
-  if (apply) {
+  if (apply && !retouchBusy) {
     /* 2.0.3: кнопка «Применить» НИКОГДА не «глуха» — завжди клікабельна.
        Якщо ретуш ще не готова (немає підтвердженої людини), клік посилає
        користувача на те, що потрібно зробити; якщо рушій недоступний —
        перевіряє/відновлює рушій. Жодного вигляду «недоступна без дії». */
-    if (retouchBusy) return; // опитування рушія не повинно вмикати кнопку під час ретуші
     apply.disabled = false;
     const s = peoplePanel && peoplePanel.getState ? peoplePanel.getState() : null;
     const ready = localEngineReady && !!s && s.canRetouch();
@@ -373,10 +382,11 @@ function updateEngineUi() {
     if (engineDevice && engineDevice.type === "gpu" && engineDevice.name) {
       deviceText = String(engineDevice.name).replace(/\bNVIDIA\b/gi, " ").replace(/\bGeForce\b/gi, " ").replace(/\s+/g, " ").trim() || engineDevice.name;
     }
-    $("engineChipText").textContent = localEngineReady ? deviceText : "Чекаю на сервер…";
+    $("engineChipText").textContent = localEngineReady ? deviceText : engineStartupText;
+    setWorkspaceActivity("engine", localEngineReady ? null : (engineStartupText === "Запуск…" ? "Запуск рушія…" : engineStartupText));
     chip.title = localEngineReady
-      ? `Рушій працює через ${engineUrl} · рушій ${engineBuild || "невідома"} · панель ${BUILD_VERSION}`
-      : "Чекаю, поки запуститься рушій. Якщо довго — один раз запустіть REGISTER_START_BUTTON.bat (робить автостарт при вході Windows).";
+      ? `Рушій працює через ${engineUrl} · рушій ${engineBuild || "невідома"} · панель ${BUILD_VERSION} · карта визначена; моделі масок цієї збірки працюють на CPU`
+      : (engineStartupError || "Запуск рушія або визначення пристрою ще триває. Якщо сервер не відповідає довго — запустіть START_LOCAL_ENGINE.bat.");
   }
   const status = $("engineStatusLine");
   if (status) {
@@ -384,26 +394,23 @@ function updateEngineUi() {
       status.textContent = `Локальний рушій: підключено через ${engineUrl}`;
       status.classList.add("ok"); status.classList.remove("bad");
     } else {
-      status.textContent = "Локальний рушій: не підключено · натисніть «Перевірити рушій» для подробиць";
+      status.textContent = engineStartupError || (engineHttpReachable ? `Локальний рушій: ${engineStartupText}` : "Запуск рушія… Очікую відповідь сервера.");
       status.classList.add("bad"); status.classList.remove("ok");
     }
   }
   /* Червона плашка-нагадування: показуємо не миттю (перша перевірка може
      просто не встигнути за автостартом), а після двох поспіль невдалих. */
   const downBar = $("engineDownBar");
-  if (downBar) downBar.style.display = (!localEngineReady && engineFailStreak >= 2) ? "block" : "none";
+  if (downBar) downBar.style.display = (!engineHttpReachable && engineFailStreak >= 2) ? "block" : "none";
 }
 let engineDevice = null;   // {type:"gpu"/"cpu", name:"RTX 5060 Ti"} з /health
 let engineBuild = null;        // мітка збірки рушія (engine_build з /health)
 let buildMismatchToasted = false;   // тост «версії різні» — один раз за сесію
 async function probeEngine(verbose) {
-  if (healthCheckInFlight) return;   // 1.6.7: попередня перевірка ще летить — не накладаємось
-  healthCheckInFlight = true;
-  try {
-    await probeEngineInner(verbose);
-  } finally {
-    healthCheckInFlight = null;
-  }
+  if (healthCheckInFlight) return healthCheckInFlight;
+  healthCheckInFlight = probeEngineInner(verbose);
+  try { return await healthCheckInFlight; }
+  finally { healthCheckInFlight = null; }
 }
 async function probeEngineInner(verbose) {
   const results = [];
@@ -428,7 +435,12 @@ async function probeEngineInner(verbose) {
       break;
     }
   }
-  localEngineReady = results.some(r => r.ok);
+  const reachable = results.find(r => r.ok);
+  engineHttpReachable = !!reachable;
+  engineStartupError = reachable ? reachable.startupError : null;
+  const compatible = reachable && COMPATIBLE_ENGINE_BUILDS.indexOf(reachable.engineBuild) !== -1;
+  localEngineReady = !!(reachable && reachable.ready && compatible);
+  engineStartupText = !reachable ? "Запуск…" : !compatible ? "Оновіть рушій" : reachable.startupError ? "Помилка запуску" : "Запуск…";
   engineFailStreak = localEngineReady ? 0 : engineFailStreak + 1;
   updateEngineUi();
   const changed = lastEngineState !== null && lastEngineState !== localEngineReady;
@@ -749,7 +761,7 @@ function setZoom(newZoom, anchor) {
   }
   showZoomValue();
   scheduleHiRes();
-  // Цифри людей з'являються по зміні масштабу, зникають через 5 секунд.
+  // Цифри людей після розділення залишаються видимими; таймер лише у відсотка зуму.
   if (peoplePanel && peoplePanel.showMarkers) peoplePanel.showMarkers();
 }
 /* ---------- HI-RES зум: шкіра і волосся лишаються різкими ---------- */
@@ -869,6 +881,7 @@ async function drawDocumentPreview(doc) {
   const retry = $("retryPreview");
   const photo = $("photoImage");
   retry.style.display = "none";
+  setWorkspaceActivity("preview", "Читання фото…");
   loading.style.display = "block";
   photo.style.display = "none";
   $("maskLayer").style.display = "none";
@@ -936,6 +949,7 @@ async function drawDocumentPreview(doc) {
     // Новий процес починається явно з BiRefNet, без паралельного авто-пошуку облич.
     if (peoplePanel) peoplePanel.render();
   } finally {
+    setWorkspaceActivity("preview", null);
     if (objectUrl) URL.revokeObjectURL(objectUrl);
     if (image) image.dispose();
   }
@@ -1280,6 +1294,100 @@ async function createPixelLayer(doc, name) {
   }
   diag(`createPixelLayer: новий шар ПІДТВЕРДЖЕНИЙ id=${layer.id} (не існував до створення)`);
   return layer;
+}
+
+/* Вирізана людина: оригінальні пікселі Photoshop + alpha перевіреної маски.
+   Зелене preview-overlay ніколи не використовується як джерело кольору.
+   Запис лише у доведено новий шар; дрібні тайли обмежують споживання пам’яті. */
+async function createSelectedPersonLayer(session, person, number) {
+  if (retouchBusy) throw new Error("Дочекайтеся завершення ретуші перед створенням шару.");
+  const docId = session.docId;
+  const assertDocument = () => {
+    const doc = getDocument();
+    if (!doc || doc.id !== docId) throw new Error("Документ змінився. Поверніться до фото з вибраною людиною.");
+    if ((session.documentWidth && Number(doc.width) !== session.documentWidth) ||
+        (session.documentHeight && Number(doc.height) !== session.documentHeight)) {
+      throw new Error("Розмір документа змінився після пошуку маски. Створіть маску заново.");
+    }
+    return doc;
+  };
+  assertDocument();
+  const width = person.width, height = person.height;
+  if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1 ||
+      width * height > 40000000 || width !== session.width || height !== session.height) {
+    throw new Error("Розмір маски не відповідає повнорозмірному фото. Повторіть пошук маски.");
+  }
+  const response = await withTimeout(fetch(`${engineUrl}/workflow/mask_pixels`, {
+    method:"POST", headers:{"Content-Type":"text/plain"},
+    body:JSON.stringify({mask:person.mask, width, height})
+  }), 30000, "Рушій не передав маску для шару");
+  if (!response.ok) {
+    const message = await response.text();
+    throw new Error("Не вдалося прочитати маску: " + message.slice(0, 250));
+  }
+  const buffer = await withTimeout(response.arrayBuffer(), 30000, "Не отримано пікселі маски");
+  if (buffer.byteLength !== 8 + width * height) throw new Error("Обрізана відповідь із маскою");
+  const header = new DataView(buffer);
+  if (header.getUint32(0, true) !== width || header.getUint32(4, true) !== height) {
+    throw new Error("Рушій повернув інший розмір маски");
+  }
+  const alpha = new Uint8Array(buffer, 8);
+  const origin = session.sourceBounds || {left:0, top:0};
+  const left = Math.round(origin.left || 0), top = Math.round(origin.top || 0);
+  await ensureModal(async () => {
+    const doc = assertDocument();
+    const layer = await createPixelLayer(doc, `Людина ${number} · без фону`);
+    try {
+      const tileSize = 1024;
+      for (let y = 0; y < height; y += tileSize) {
+        const h = Math.min(tileSize, height - y);
+        for (let x = 0; x < width; x += tileSize) {
+          const w = Math.min(tileSize, width - x);
+          let hasAlpha = false;
+          for (let row = 0; row < h && !hasAlpha; row++) {
+            const offset = (y + row) * width + x;
+            for (let col = 0; col < w; col++) if (alpha[offset + col]) { hasAlpha = true; break; }
+          }
+          if (!hasAlpha) continue;
+          let source = null, output = null;
+          try {
+            assertDocument();
+            const tile = await imaging.getPixels({documentID:docId,
+              sourceBounds:{left:left+x, top:top+y, right:left+x+w, bottom:top+y+h},
+              colorSpace:"RGB", componentSize:8, applyAlpha:false});
+            source = tile.imageData;
+            if (source.width !== w || source.height !== h || ![3,4].includes(source.components) ||
+                (tile.sourceBounds && (tile.sourceBounds.left !== left+x || tile.sourceBounds.top !== top+y))) {
+              throw new Error("Photoshop повернув іншу геометрію тайла — шар скасовано, щоб не змістити людину.");
+            }
+            const pixels = await source.getData({chunky:true});
+            const rgba = new Uint8Array(w * h * 4), components = source.components;
+            for (let row = 0; row < h; row++) for (let col = 0; col < w; col++) {
+              const i = row*w+col, input = i*components, dest = i*4;
+              rgba[dest] = pixels[input]; rgba[dest+1] = pixels[input+1]; rgba[dest+2] = pixels[input+2];
+              const maskAlpha = alpha[(y+row)*width+x+col];
+              rgba[dest+3] = components === 4 ? Math.round(maskAlpha * pixels[input+3] / 255) : maskAlpha;
+            }
+            const options = {width:w, height:h, components:4, colorSpace:"RGB"};
+            if (source.colorProfile) options.colorProfile = source.colorProfile;
+            output = await imaging.createImageDataFromBuffer(rgba, options);
+            await imaging.putPixels({documentID:docId, layerID:layer.id, imageData:output,
+              targetBounds:{left:left+x, top:top+y}, replace:false});
+          } finally {
+            if (output) output.dispose();
+            if (source) source.dispose();
+          }
+        }
+        setWorkspaceActivity("workflow", `Створення шару людини… ${Math.round((y+h)/height*100)}%`);
+      }
+      diag(`ШАР ВИДІЛЕНОГО: людина ${number}, новий шар id=${layer.id}, оригінальні шари не змінено.`);
+    } catch (error) {
+      // Видаляємо тільки створений цією операцією шар, ніколи не вихідні шари.
+      try { await layer.delete(); }
+      catch (_) { diag(`Не вдалося прибрати неповний шар id=${layer.id}; його можна видалити вручну.`); }
+      throw error;
+    }
+  }, "Retouch Studio · шар виділеної людини");
 }
 
 /* ---------- Тестова копія документа (duplicate за ID; активність не важлива) ---------- */
@@ -1890,6 +1998,7 @@ $("findFacesButton").addEventListener("click", () => {
   if (peoplePanel && peoplePanel.autoDetect) peoplePanel.autoDetect();
 });
 $("applyButton").addEventListener("click", () => {
+  if (peoplePanel && peoplePanel.isBusy()) { toast("Дочекайтеся завершення поточної операції."); return; }
   if (!localEngineReady) { recoverEngine(); return; }   // «Перевірити рушій» = перевірка/відновлення рушія
   const s = peoplePanel && peoplePanel.getState ? peoplePanel.getState() : null;
   if (!s || !s.canRetouch()) {
@@ -1928,7 +2037,7 @@ async function ensureEngineReady() {
     // request failed» без пояснення. Тому блокуємо виклик із зрозумілою
     // повідомленням, якщо версія не супадає.
     if (engineBuild && COMPATIBLE_ENGINE_BUILDS.indexOf(engineBuild) === -1) {
-      throw new Error(`Рушій на порту 8765 — версія ${engineBuild}, а потрібна ${COMPATIBLE_ENGINE_BUILDS[0]}. Запустіть новий рушій: кілька разів натисніть STOP_LOCAL_ENGINE.bat, потім START_LOCAL_ENGINE.bat з папки 2.0.7 (або вимкніть старий автостарт і перезапустіть START).`);
+      throw new Error(`Рушій на порту 8765 — версія ${engineBuild}, а потрібна ${COMPATIBLE_ENGINE_BUILDS[0]}. Запустіть новий рушій: кілька разів натисніть STOP_LOCAL_ENGINE.bat, потім START_LOCAL_ENGINE.bat з папки 2.0.8 (або вимкніть старий автостарт і перезапустіть START).`);
     }
     return;
   }
@@ -1937,7 +2046,7 @@ async function ensureEngineReady() {
     throw new Error("рушій не запущений — один раз запустіть REGISTER_START_BUTTON.bat (автостарт при вході Windows), зараз можна й START_LOCAL_ENGINE.bat у папці рушія");
   }
   if (engineBuild && COMPATIBLE_ENGINE_BUILDS.indexOf(engineBuild) === -1) {
-    throw new Error(`Рушій на порту 8765 — версія ${engineBuild}, а потрібна ${COMPATIBLE_ENGINE_BUILDS[0]}. Запустіть новий рушій: кілька разів натисніть STOP_LOCAL_ENGINE.bat, потім START_LOCAL_ENGINE.bat з папки 2.0.7 (або вимкніть старий автостарт і перезапустіть START).`);
+    throw new Error(`Рушій на порту 8765 — версія ${engineBuild}, а потрібна ${COMPATIBLE_ENGINE_BUILDS[0]}. Запустіть новий рушій: кілька разів натисніть STOP_LOCAL_ENGINE.bat, потім START_LOCAL_ENGINE.bat з папки 2.0.8 (або вимкніть старий автостарт і перезапустіть START).`);
   }
 }
 function collectSettingsSnapshot() {
@@ -2223,6 +2332,9 @@ peoplePanel = require("./workflow_panel.js").createPeoplePanel({
   rect:() => lastPhotoRect, viewport:frameSize, positions:faceChipPositions,
   ready:ensureEngineReady, endpoint:() => engineUrl, snapshot:collectSettingsSnapshot,
   restore:applySettingsSnapshot, timeout:withTimeout,
+  engineReady:() => localEngineReady,
+  activity:text => setWorkspaceActivity("workflow", text),
+  cutout:createSelectedPersonLayer,
   capture:async (docId) => {
     let image = null;
     try {
@@ -2234,7 +2346,10 @@ peoplePanel = require("./workflow_panel.js").createPeoplePanel({
         if (image.width * image.height > 40000000) throw new Error("Ліміт цієї збірки — 40 Мп.");
         const jpeg = await imaging.encodeImageData({imageData:image, base64:true});
         if (jpeg.length > 45 * 1024 * 1024) throw new Error("Фото завелике для локального обміну цієї збірки.");
-        return {jpeg, width:image.width, height:image.height};
+        return {jpeg, width:image.width, height:image.height,
+          sourceBounds:result.sourceBounds ? {left:result.sourceBounds.left, top:result.sourceBounds.top,
+            right:result.sourceBounds.right, bottom:result.sourceBounds.bottom} : {left:0, top:0},
+          documentWidth:Number(getDocument().width), documentHeight:Number(getDocument().height)};
       }, "Retouch Studio · читання фото для маски");
     } finally { if (image) image.dispose(); }
   }
@@ -2242,5 +2357,5 @@ peoplePanel = require("./workflow_panel.js").createPeoplePanel({
 $("findFacesButton").textContent = "1 · Загальна маска";
 $("autoPresetToggle").checked = false;
 $("autoPresetToggle").disabled = true;
-$("autoPresetToggle").title = "У 2.0.7 стартовий пресет задається профілем вибраної людини; авто-пресет працює під кадр (дальній план = верх голови і пальці ніг у кадрі).";
+$("autoPresetToggle").title = "У 2.0.8 стартовий пресет задається профілем вибраної людини; авто-пресет працює під кадр (дальній план = верх голови і пальці ніг у кадрі).";
 peoplePanel.render();

@@ -2,7 +2,7 @@
 <html lang="uk">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Retouch Studio 2.0.7</title><link rel="stylesheet" href="styles.css">
+<title>Retouch Studio 2.0.8</title><link rel="stylesheet" href="styles.css">
 </head>
 <body>
   <main class="launcher launcher-mini">
@@ -23,7 +23,7 @@
 
   <div id="workspace">
     <div class="workspace">
-      <div class="titlebar"><div class="title-left"><img class="brand-mark" src="icons/panel-dark@2x.png" alt=""><b>Retouch Studio <span id="titlebarBuild"></span></b><span class="filename" id="workspaceDocName"></span><div id="workspaceProgress" class="progress-strip" style="display:none"><div class="progress-track"><div id="workspaceProgressBar" class="progress-fill"></div></div><span id="workspaceProgressText" class="progress-text"></span></div></div><div class="window-controls"><span id="engineChip" class="engine-chip off" title="Стан локального рушія. Після одноразової реєстрації (REGISTER_START_BUTTON.bat) рушій стартує САМ при вході Windows — чекати в папці не треба."><span class="dot"></span><span id="engineChipText">Чекаю на сервер…</span></span><button id="closeWindow" class="window-control close" title="Закрити робочий простір (стан збережено — можна відкрити знов)">×</button></div></div>
+      <div class="titlebar"><div class="title-left"><img class="brand-mark" src="icons/panel-dark@2x.png" alt=""><b>Retouch Studio <span id="titlebarBuild"></span></b><span class="filename" id="workspaceDocName"></span></div><div id="workspaceActivity" aria-live="polite"><span id="workspaceActivityText">Запуск рушія…</span><div id="workspaceProgress" class="progress-strip" style="display:none"><div class="progress-track"><div id="workspaceProgressBar" class="progress-fill"></div></div><span id="workspaceProgressText" class="progress-text"></span></div></div><div class="window-controls"><span id="engineChip" class="engine-chip off" title="Стан локального рушія. Після одноразової реєстрації (REGISTER_START_BUTTON.bat) рушій стартує САМ при вході Windows — чекати в папці не треба."><span class="dot"></span><span id="engineChipText">Запуск…</span></span><button id="closeWindow" class="window-control close" title="Закрити робочий простір (стан збережено — можна відкрити знов)">×</button></div></div>
       <div id="engineDownBar" class="engine-down-bar" style="display:none">⚠ Рушій не запущений — подвійний клік START_LOCAL_ENGINE.bat у папці рушія (чорне вікно «RS Engine») → чіп позеленіє сам за ~5 с.</div>
       <div class="topbar">
         <button id="compareButton" class="tool" title="До / Після: показати або приховати шар результату ретуші"><span class="glyph">◐</span><span class="btn-word">До/Після</span></button>
@@ -44,7 +44,7 @@
         </section>
         <aside class="settings">
           <section id="peopleWorkflow" class="group">
-            <h2>Люди · новий процес 2.0.7</h2>
+            <h2>Люди · новий процес 2.0.8</h2>
             <p id="workflowStatus">Завантажую фото…</p>
             <button id="workflowResume" class="tool" style="display:none">Продовжити очікування завдання</button>
             <button id="workflowSeparate" class="tool" style="display:none">Разділити людей</button>
@@ -80,7 +80,7 @@
           <div class="layer-note">Ретуш створює окремі шари. Перевіряйте результат і межі у Photoshop.</div>
         </aside>
       </div>
-      <div class="bottom-bar"><span id="canvasMessage" class="canvas-message">Оберіть людину на фото</span><span id="resolutionInfo">Фото не змінено</span><span class="spacer"></span><button id="cancelButton" class="tool" title="Скинути маску й ручні правки поточного сеансу, повернутися до початку">Скасувати всі дії</button><button id="applyButton" class="apply" style="background-color:transparent;border-width:0;box-shadow:none" title="Застосувати ретуш обранної людини">Применить ретуш</button></div>
+      <div class="bottom-bar"><span id="canvasMessage" class="canvas-message">Оберіть людину на фото</span><span id="resolutionInfo">Фото не змінено</span><span class="spacer"></span><button id="cutoutLayerButton" class="tool" disabled title="Створити окремий шар із пікселями вибраної людини та прозорим фоном">Шар виділеного</button><button id="cancelButton" class="tool" title="Скинути маску й ручні правки поточного сеансу, повернутися до початку">Скасувати всі дії</button><button id="applyButton" class="apply" style="background-color:transparent;border-width:0;box-shadow:none" title="Застосувати ретуш обранної людини">Применить ретуш</button></div>
       <div id="settingsDrawer" class="log-drawer">
         <div class="log-drawer-head"><span>Налаштування</span><span class="spacer"></span><button id="closeSettingsButton" class="tool">Закрити</button></div>
         <div class="settings-drawer-body">

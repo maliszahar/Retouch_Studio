@@ -85,12 +85,13 @@ MODEL_IDLE_UNLOAD_SEC = 120   # модель вигружається з пам'
 
 # Пристрій для чіпа в панелі: GPU (назва картки через nvidia-smi) або CPU.
 DEVICE_INFO = {"type": "cpu", "name": "CPU"}
+DEVICE_READY = False
 
 
 def detect_device():
     """Одноразова детекція відеокарти (nvidia-smi є на кожній машині з
     драйвером NVIDIA). Без GPU лишається CPU. Назва йде у /health → чіп."""
-    global DEVICE_INFO
+    global DEVICE_INFO, DEVICE_READY
     try:
         import subprocess
         out = subprocess.run(
@@ -108,6 +109,8 @@ def detect_device():
         log("Пристрій: CPU (nvidia-smi відсутній)")
     except Exception as e:
         log("Детекція пристрою не вдалась:", repr(e))
+    finally:
+        DEVICE_READY = True
 
 
 LOG_PATH = os.path.join(ENGINE_DIR, "engine_log.txt")
@@ -819,7 +822,7 @@ def retouch_skin(pixels, width, height, faces_in, strength=35):
 # moles=0 ЗА ЗАМОВЧУВАННЯМ → родинки ЗАЛИШАЮТЬСЯ (користувач сам вмикає їх прибирання).
 
 ENGINE_VERSION = "1.0.0-beta"
-ENGINE_BUILD = "2.0.7"   # мітка збірки: панель звіряє її зі своєю (build-версія)
+ENGINE_BUILD = "2.0.8"   # мітка збірки: панель звіряє її зі своєю (build-версія)
 DEBUG_DUMP = os.environ.get("RS_DEBUG_DUMP", "") == "1"   # дамп фото на диск ТІЛЬКИ за явним дозволом
 PIPELINE_LOCK = threading.Lock()   # 1.6.7: ThreadingHTTPServer + спільні моделі → серіалізуємо важкі запити
 _MP_TASK_DET = None                # кеш mediapipe task-детектора (створюється один раз)
@@ -1401,7 +1404,7 @@ def auto_preset_reply(data):
     темність фону (середня яскравість прев'ю) + площі/висоти обличчя
     (нормалізовані w*h, h, y) → ближній/середній/дальній план і темний ключ.
 
-    2.0.7: «дальній план» = у кадрі є верх голови і пальці ніг (повної
+    2.0.8: «дальній план» = у кадрі є верх голови і пальці ніг (повної
     постать). Такий кадр майже завжди має маленьке обличчя, що стоїть
     блиску до верху кадру і не сягає нижче середини — це саме та
     ознака, яку розвідка робить з нормалізованих рамок обличчя."""
@@ -1463,6 +1466,28 @@ def auto_preset_reply(data):
     return {"ok": True, "preset": preset, "label": labels[depth], "reason": reason}
 
 
+def mask_pixels_reply(payload):
+    """Лише alpha з PNG маски: [u32 width][u32 height][width*height bytes].
+
+    Колірне зелене overlay не читаємо. Фото не передається і не пишеться на диск:
+    плагін бере справжні пікселі документа через Photoshop Imaging API.
+    """
+    if np is None or cv2 is None:
+        raise ValueError("Для читання маски потрібні numpy та OpenCV у середовищі рушія")
+    width, height = int(payload["width"]), int(payload["height"])
+    if width < 1 or height < 1 or width * height > 40_000_000:
+        raise ValueError("Маска перевищує ліміт 40 Мп")
+    raw = base64.b64decode(payload["mask"], validate=True)
+    if len(raw) < 33 or raw[:8] != b"\x89PNG\r\n\x1a\n" or raw[12:16] != b"IHDR":
+        raise ValueError("Очікується PNG маски")
+    if struct.unpack(">II", raw[16:24]) != (width, height):
+        raise ValueError("Розмір PNG не відповідає масці вибраної людини")
+    mask = cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_GRAYSCALE)
+    if mask is None or mask.shape != (height, width) or not mask.any():
+        raise ValueError("Маска порожня або пошкоджена")
+    return struct.pack("<II", width, height) + mask.tobytes()
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "RetouchStudioLocalEngine/1.0.0-beta"
     # HTTP/1.1 із keep-alive: без цього другий запит підряд від UXP fetch
@@ -1516,6 +1541,12 @@ class Handler(BaseHTTPRequestHandler):
                 "service": "retouch-studio-local-engine",
                 "version": ENGINE_VERSION,
                 "engine_build": ENGINE_BUILD,
+                # Живий HTTP-порт ще не означає завершення запуску/визначення пристрою.
+                "ready": DEVICE_READY and np is not None and cv2 is not None,
+                "startup_state": "ready" if DEVICE_READY and np is not None and cv2 is not None else "starting",
+                "workflow_device": "CPU",  # поточний people_worker явно використовує CPUExecutionProvider
+                "startup_error": None if np is not None and cv2 is not None else "Відсутні numpy / OpenCV у середовищі рушія",
+
                 "device": DEVICE_INFO,
                 "model": model_info(),
                 "extras": {
@@ -1573,6 +1604,24 @@ class Handler(BaseHTTPRequestHandler):
                 return
         except Exception:
             pass
+        if path == "/workflow/mask_pixels":
+            try:
+                if length <= 0 or length > self.MAX_BODY:
+                    raise ValueError("Невірний розмір маски")
+                payload = json.loads(self.rfile.read(length).decode("utf-8"))
+                body = mask_pixels_reply(payload)
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Content-Length", str(len(body)))
+                self._cors()
+                self.end_headers()
+                self.wfile.write(body)
+            except (ValueError, TypeError, KeyError) as error:
+                self._json(400, {"ok": False, "error": str(error)})
+            except Exception as error:
+                log("ПОМИЛКА читання маски:", type(error).__name__)
+                self._json(500, {"ok": False, "error": "Не вдалося прочитати маску для шару"})
+            return
         if path in ("/workflow/photo_chunk", "/workflow/start", "/workflow/poll"):
             try:
                 from people_workflow import JOBS

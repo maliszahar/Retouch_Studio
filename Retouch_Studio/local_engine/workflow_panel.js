@@ -1,13 +1,9 @@
-/* 2.0.7 — контекстно-залежна панель перевірки масок.
+/* 2.0.8 — контекстно-залежна панель перевірки масок.
    Жодна «глуха» кнопка: кнопки з'являються/прибираються за станом.
    Ні запису пікселів, ні прямокутних зон. */
 const { WorkflowState, personMarkerPositions, markerHitsHead } = require("./workflow_state.js");
 
 const PROFILE_LABELS = {woman: "Жінка", man: "Чоловік", child: "Дитина"};
-
-// Цифри на фото: з'являються лише по зміні масштабу, зникають через 5 секунд.
-let markerTimer = null;
-let markersVisible = false;
 
 function profilePreset(profile) {
   // Обережні стартові значення, а не обіцянка якості; усі ефекти окрім smoothing = 0, родинки = 0.
@@ -22,6 +18,7 @@ function profilePreset(profile) {
 function createPeoplePanel(api) {
   const {$, doc, clear, notify, log, rect, viewport, capture, ready, endpoint,
     snapshot, restore, timeout} = api;
+  const activity = api.activity || (() => {});
   const sessions = new Map();
   let busy = false, moving = false, shownDoc = null, resetFor = null;
   let pendingJob = null;
@@ -87,6 +84,7 @@ function createPeoplePanel(api) {
     });
   }
   function hideProgress() {
+    activity(null);
     ["workspaceProgress", "docProgress"].forEach(id => {
       const strip = $(id);
       if (strip) strip.style.display = "none";
@@ -97,6 +95,7 @@ function createPeoplePanel(api) {
     // Після мережевої помилки ID зберігається: наступний клік продовжує опитування,
     // а НЕ запускає ще одне вікно ласо і НЕ перезаписує правки.
     while (pendingJob) {
+      activity(pendingJob.label);
       const value = await post("/workflow/poll", {job_id:pendingJob.id});
       if (value.state === "error") {
         pendingJob = null;
@@ -115,9 +114,13 @@ function createPeoplePanel(api) {
     }
   }
   async function job(op, s, extra, accept) {
+    const labels = {foreground:"Пошук загальної маски · BiRefNet…",
+      instances:`Розділення людей · RTMDet ${extra.model || "M"}…`, edit:"Редагування маски · ласо…"};
+    activity(labels[op] || "Обробка…");
+    updateProgress(0, null);
     await uploadPhoto(s);
     const value = await post("/workflow/start", {op, photo_id:s.photoId, ...extra});
-    pendingJob = {id:value.job_id, accept};
+    pendingJob = {id:value.job_id, accept, label:labels[op]};
     updateProgress(0, null);
     await waitJob();
   }
@@ -133,26 +136,26 @@ function createPeoplePanel(api) {
     } catch (error) {
       log("ЛЮДИ: " + error.message);
       notify(error.message + (pendingJob ? " Наступний клік продовжить очікування цього ж завдання." : ""));
-    } finally { busy = false; render(); }
+    } finally { busy = false; if (!pendingJob) hideProgress(); render(); }
   }
 
   /* ---------- Рендерінг ---------- */
   function renderMarkers() {
     const s = state(), area = $("workflowMarkers"), r = rect();
-    if (!s || !r) return;
-    // Цифри не завжди видні: з'являються лише по зміні масштабу (зовні виклик showMarkers)
-    // або якщо явно активована тимчасова сеанс-змінна.
-    if (!markersVisible) { clear(area); return; }
     clear(area);
+    if (!s || !r) return;
     if (s.phase === "auto" && !s.people().length) return;
     if (!s.people().length) return;
     const points = personMarkerPositions(s.people(), r, viewport(), 28);
     s.people().forEach((p, i) => {
       const pos = points[i];
       if (!pos) return; // якщо немає місця поза головою — цифра доступна у списку
-      const b = document.createElement("button");
-      b.type = "button";
-      b.className = "face-chip" + (s.selected === i ? " selected" : "");
+      // Не native button: UXP може малювати сіру системну заливку кнопки.
+      const b = document.createElement("div");
+      b.setAttribute("role", "button");
+      b.setAttribute("aria-label", `Людина ${i + 1}`);
+      b.tabIndex = busy ? -1 : 0;
+      b.className = "person-marker" + (s.selected === i ? " selected" : "");
       b.textContent = String(i + 1);
       b.title = `Людина ${i + 1}${PROFILE_LABELS[p.profile] ? " · " + PROFILE_LABELS[p.profile] : ""}`;
       b.style.left = `${Math.round(r.left + pos.x)}px`;
@@ -166,27 +169,15 @@ function createPeoplePanel(api) {
       b.style.boxShadow = "none";
       ["pointerdown", "mousedown"].forEach(e => b.addEventListener(e, event => event.stopPropagation()));
       b.addEventListener("click", () => select(i));
-      b.disabled = busy;
+      b.addEventListener("keydown", event => {
+        if (event.key === "Enter" || event.key === " ") { event.preventDefault(); select(i); }
+      });
       area.appendChild(b);
     });
   }
 
-  // Показати цифри. persistent=true — залишаються видними (після розділення).
-  // persistent=false — тимчасово, зникають через 5 секунд (по зміні масштабу).
-  function showMarkers(persistent = false) {
-    const s = state();
-    if (!s || !s.people().length) return;
-    markersVisible = true;
-    if (markerTimer) { clearTimeout(markerTimer); markerTimer = null; }
-    renderMarkers();
-    if (!persistent) {
-      markerTimer = setTimeout(() => {
-        markersVisible = false;
-        const area = $("workflowMarkers");
-        if (area) clear(area);
-      }, 5000);
-    }
-  }
+  // Після розділення цифри постійні, незалежно від зуму та трисекундного відсотка.
+  function showMarkers() { renderMarkers(); }
 
   const STATUS = {
     auto: "А · Авто-пошук: знайдені люди, зелена маска на всіх. Оберіть цифру, щоб працювати з людиною.",
@@ -238,6 +229,8 @@ function createPeoplePanel(api) {
     const hasBoth = !!(s && s.variants.M && s.variants.X);
     const single = !!(s && people.length === 1);
     const canRetouch = !!(s && s.canRetouch());
+
+    if ($("cutoutLayerButton")) $("cutoutLayerButton").disabled = busy || !p || !p.mask || p.empty;
 
     // Текст стану
     $(`workflowStatus`).textContent = busy
@@ -392,14 +385,18 @@ function createPeoplePanel(api) {
      Розділення людей — окремо, кнопкою «Разділити людей». */
   async function autoDetect() {
     const s = state();
-    if (!s || s.general || busy) return;
+    if (!s || s.general || busy || (api.engineReady && !api.engineReady())) return;
+    busy = true;
+    render();
     try {
+      await ready();
+      activity("Читання фото для маски…");
       await runForeground(s);
     } catch (error) {
       s.markDetectFailed();
       log("АВТО-ПОШУК: " + error.message);
       notify("Авто-пошук не спрацював — натисніть «Загальна маска», щоб зробити маску вручну.");
-    }
+    } finally { busy = false; if (!pendingJob) hideProgress(); render(); }
   }
 
   /* Кнопка «Разділити людей»: розділяє загальну маску на окремих людей (RTMDet M). */
@@ -408,6 +405,14 @@ function createPeoplePanel(api) {
     if (!s.general) { notify("Спершу створюйте загальну маску."); return; }
     if (s.variants.M) { notify("Людей вже розділено. Щоб почати з нуля — «Скасувати всі дії»."); return; }
     await runSeparate(s);
+  });
+
+  bind("cutoutLayerButton", async s => {
+    const person = s && s.person();
+    if (!person || !person.mask || person.empty) throw new Error("Оберіть людину з непорожньою маскою.");
+    activity("Створення шару виділеної людини…");
+    await api.cutout(s, person, s.selected + 1);
+    notify("Створено окремий шар людини з прозорим фоном. Зелена маска у шар не потрапляє.");
   });
 
   /* В/Г · Виправити маску · ласо 1.9.8 (відкриває власне меню ласо) */
@@ -493,7 +498,7 @@ function createPeoplePanel(api) {
     if (busy) return;
     moving = !moving;
     render();
-    if (moving) notify("Клацніть над головою або збоку (не на голові чи обличчі), щоб поставити цифру.");
+    if (moving) notify("Клацніть над головою, щоб поставити цифру.");
   });
   bind("workflowResume", async () => {});
   bind("workflowReset", s => {
@@ -517,9 +522,10 @@ function createPeoplePanel(api) {
   return {
     render, layout, showProfile, autoDetect, showMarkers,
     getState: () => state(),
+    isBusy: () => busy || !!pendingJob,
     hasSessionMask() { const s = state(); return !!(s && s.general); },
     resetAll() {
-      // 2.0.7: закриття × або «Скасувати всі дії» — чисте скидання сеансу.
+      // 2.0.8: закриття × або «Скасувати всі дії» — чисте скидання сеансу.
       sessions.forEach((s, id) => sessions.set(id, new WorkflowState(id)));
       resetFor = null; moving = false; pendingJob = null;
       hideProgress();
