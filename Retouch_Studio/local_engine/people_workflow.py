@@ -1,9 +1,11 @@
-"""Retouch Studio 2.0.15 — асинхронний міст до наявних середовищ, без файлів фото.
+"""Retouch Studio 2.0.16 — асинхронний міст до наявних середовищ, без файлів фото.
 
 Один процес/завдання одночасно. Моделі лише читаються, середовища не змінюються.
 Фото завантажується частинами лише в оперативну пам'ять і не пишеться на диск.
 by malysh
 """
+from contextlib import contextmanager
+from perf_trace import clean_event
 import json
 import inspect
 import queue
@@ -15,7 +17,7 @@ import threading
 import time
 import uuid
 
-VERSION = "2.0.15"
+VERSION = "2.0.16"
 ROOT = Path(__file__).resolve().parent.parent
 WORKER = Path(__file__).with_name("people_worker.py")
 MAX_PHOTO_B64 = 48 * 1024 * 1024
@@ -104,7 +106,7 @@ def worker_env():
     return env
 
 
-def execute(payload, progress=None, cancel_event=None, timeout_seconds=None):
+def execute(payload, progress=None, cancel_event=None, timeout_seconds=None, timing=None):
     """Bounded pipes with a deadline independent of stdout and a cancellable worker."""
     op = payload.get("op")
     if op not in ("foreground", "instances", "edit"):
@@ -114,13 +116,27 @@ def execute(payload, progress=None, cancel_event=None, timeout_seconds=None):
     def check():
         check_cancel(cancel_event, deadline)
     check()
-    python = discover_python("edit" if op == "edit" else "model",
-                             cancel_event=cancel_event, deadline=deadline)
+    @contextmanager
+    def timed(stage):
+        started = time.perf_counter()
+        failed = False
+        try:
+            yield
+        except BaseException:
+            failed = True
+            raise
+        finally:
+            if timing is not None:
+                timing({"stage": stage, "ms": (time.perf_counter()-started)*1000, "failed": failed})
+    with timed("bridge.environment_discovery_and_probe"):
+        python = discover_python("edit" if op == "edit" else "model",
+                                 cancel_event=cancel_event, deadline=deadline)
     check()
-    process = subprocess.Popen([str(python), str(WORKER)],
-                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                               env=worker_env(),
-                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    with timed("bridge.process_spawn"):
+        process = subprocess.Popen([str(python), str(WORKER)],
+                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                   env=worker_env(),
+                                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     lines = queue.Queue(maxsize=2)
     stopped = threading.Event()
     errors = bytearray()
@@ -163,7 +179,11 @@ def execute(payload, progress=None, cancel_event=None, timeout_seconds=None):
             process.stderr.close()
     def write_stdin():
         try:
-            process.stdin.write(json.dumps(payload).encode("utf-8"))
+            with timed("bridge.payload_json"):
+                encoded = json.dumps(payload).encode("utf-8")
+            with timed("bridge.stdin_write"):
+                process.stdin.write(encoded)
+                process.stdin.flush()
         except (BrokenPipeError, OSError, ValueError):
             pass
         finally:
@@ -186,6 +206,13 @@ def execute(payload, progress=None, cancel_event=None, timeout_seconds=None):
             line = raw.strip()
             if line.startswith(b"RS_WORKFLOW_RESULT:"):
                 result = line[len(b"RS_WORKFLOW_RESULT:"):]
+            elif line.startswith(b"RS_WORKFLOW_TIMING:"):
+                try:
+                    event = clean_event(json.loads(line[len(b"RS_WORKFLOW_TIMING:"):]))
+                    if event is not None and timing is not None:
+                        timing(event)
+                except (ValueError, TypeError):
+                    pass
             elif line.startswith(b"RS_WORKFLOW_PROGRESS:"):
                 try:
                     value = int(line[len(b"RS_WORKFLOW_PROGRESS:"):])
@@ -201,7 +228,8 @@ def execute(payload, progress=None, cancel_event=None, timeout_seconds=None):
         returncode = process.returncode
         if returncode != 0 or result is None:
             raise RuntimeError("Вікно/модель не завершили завдання. " + errors.decode("utf-8", "replace")[-1500:])
-        return json.loads(result)
+        with timed("bridge.result_json_parse"):
+            return json.loads(result)
     finally:
         stopped.set()
         if process.poll() is None:
@@ -288,11 +316,19 @@ class Jobs:
             self.jobs.clear()
             key = uuid.uuid4().hex
             self.jobs[key] = {"state": "running", "progress": 0, "started": self.clock(),
-                              "cancel": threading.Event(), "done": threading.Event(), "photo_id": work.get("photo_id")}
+                              "cancel": threading.Event(), "done": threading.Event(), "photo_id": work.get("photo_id"), "timings": []}
         threading.Thread(target=self._run, args=(key, work), daemon=True).start()
         return {"ok": True, "job_id": key}
 
     def _run(self, key, payload):
+        began = time.perf_counter()
+        events = []
+        def update_timing(event):
+            safe = clean_event(event)
+            if safe is not None:
+                with self.lock:
+                    if len(events) < 256:
+                        events.append(safe)
         def update_progress(value):
             with self.lock:
                 job = self.jobs.get(key)
@@ -301,13 +337,19 @@ class Jobs:
         try:
             with self.lock:
                 cancel = self.jobs[key]["cancel"]
+            with self.lock:
+                self.jobs[key]["timings"] = events
             kwargs = {"progress": update_progress}
+            if "timing" in inspect.signature(self.runner).parameters:
+                kwargs["timing"] = update_timing
             if "cancel_event" in inspect.signature(self.runner).parameters:
                 kwargs["cancel_event"] = cancel
             result = self.runner(payload, **kwargs)
             value = {"state": "done", "result": result}
         except Exception as error:
             value = {"state": "error", "error": str(error)}
+        update_timing({"stage": "bridge.job_total", "ms": (time.perf_counter()-began)*1000})
+        value["timings"] = events
         with self.lock:
             old = self.jobs.get(key)
             if old: old["done"].set()
@@ -354,6 +396,8 @@ class Jobs:
             if value is None:
                 raise ValueError("Завдання не знайдено або час зберігання результату минув")
             result = {k: v for k, v in value.items() if k not in ("finished", "cancel", "done", "photo_id")}
+            if "timings" in result:
+                result["timings"] = list(result["timings"])
             if value.get("state") == "running":
                 result["elapsed"] = round(self.clock() - value.get("started", self.clock()), 1)
             return {"ok": True, **result}

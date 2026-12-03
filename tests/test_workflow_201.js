@@ -199,12 +199,13 @@ const { createPeoplePanel, profilePreset } = require(path.join(ENGINE, "workflow
       return { ok: true, text: async () => JSON.stringify({ ok: true, job_id: id }) };
     }
     if (url.endsWith("/workflow/poll")) {
-      return { ok: true, text: async () => JSON.stringify({ ok: true, ...jobs.get(body.job_id) }) };
+      return { ok: true, text: async () => JSON.stringify({ ok: true, timings:[{stage:"worker.synthetic",ms:5,jpeg:"PRIVATE_PAYLOAD"}], ...jobs.get(body.job_id) }) };
     }
     throw new Error("Unexpected URL " + url);
   };
 
   const toasts = [];
+  const timingJournal = [];
   const currentDoc = { id: 7 };
   const panel = createPeoplePanel({
     // Динамічне виглядання за id, як document.getElementById: після replaceChild
@@ -217,7 +218,7 @@ const { createPeoplePanel, profilePreset } = require(path.join(ENGINE, "workflow
     doc: () => currentDoc,
     clear: el => { el.children = []; },
     notify: msg => toasts.push(msg),
-    log: () => {},
+    log: line => timingJournal.push(line),
     rect: () => ({ left: 10, top: 10, width: 400, height: 500 }),
     viewport: () => ({ w: 420, h: 520 }),
     capture: async () => ({ jpeg: "FAKE_JPEG", width: 400, height: 500 }),
@@ -311,6 +312,12 @@ const { createPeoplePanel, profilePreset } = require(path.join(ENGINE, "workflow
   panel.resetAll();
   assert.strictEqual(panel.getState().general, null);
   assert.strictEqual(panel.getState().people().length, 0);
+
+  const perfRows = timingJournal.filter(line => line.startsWith("[RS_PERF] ")).map(line => JSON.parse(line.slice(10)));
+  ["capture_total", "upload_photo_total", "worker.synthetic", "ui_apply_result_dom", "operation_total", "http.poll.response_parse"].forEach(stage => {
+    assert(perfRows.some(row => row.stage === stage), "Missing timing " + stage);
+  });
+  assert(!timingJournal.filter(line => line.startsWith("[RS_PERF]")).join("\n").includes("PRIVATE_PAYLOAD"));
 
   // 6. Перевірка CSS/HTML інваріантів UXP і версій.
   const css = fs.readFileSync(path.join(ENGINE, "styles.css"), "utf8");

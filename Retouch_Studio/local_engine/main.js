@@ -1,4 +1,5 @@
 const { app, core, imaging } = require("photoshop");
+const {clock:perfClock, createTrace:makePerfTrace} = require("./perf_trace.js");
 const $ = (id) => document.getElementById(id);
 const dialog = $("workspace");
 const frameEl = document.querySelector(".image-frame");
@@ -24,11 +25,11 @@ let currentDocument = null;
 let previewImage = null;          // {width, height} джерела прев’ю
 /* НОМЕР ЗБІРКИ: виден у заголовку вікна і в чіпі рушія — щоб завжди було
    видно, яка збірка встановлена (легко перевірити перед відкатом на стару). */
-const BUILD_VERSION = "2.0.15";
+const BUILD_VERSION = "2.0.16";
 let peoplePanel = null;
 let previewDocId = null;
 // Новий протокол масок потребує відповідного рушія.
-const COMPATIBLE_ENGINE_BUILDS = ["2.0.15"];
+const COMPATIBLE_ENGINE_BUILDS = ["2.0.16"];
 let originalPreviewURI = null;    // dataURI/BlobURL оригіналу (ДО ретуші)
 let retouchedPreviewURI = null;   // dataURI композита з шарами ретуші (ПІСЛЯ)
 let previewIsRetouched = false;   // що зараз показано у вікні плагіна
@@ -924,6 +925,8 @@ async function drawDocumentPreview(doc) {
   photo.style.display = "none";
   $("maskLayer").style.display = "none";
   resetDiag();
+  const trace = makePerfTrace(diag, "preview");
+  let previewFailed = true;
   let image = null;
   let objectUrl = null;
   try {
@@ -933,14 +936,16 @@ async function drawDocumentPreview(doc) {
     loadingText.textContent = "Читаю прев’ю з Photoshop…";
     /* getPixels/encodeImageData вимагають модальну область (UXP) */
     let jpegBase64 = null;
+    const modalBegan = perfClock();
     await ensureModal(async () => {
-    const result = await withTimeout(imaging.getPixels({
+    trace.record("preview.modal_wait", perfClock()-modalBegan);
+    const result = await trace.measure("preview.getPixels", () => withTimeout(imaging.getPixels({
       documentID: doc.id,
       targetSize: { width: 2000 },
       colorSpace: "RGB",
       componentSize: 8,
       applyAlpha: true
-    }), 25000, "Photoshop не відповів на запит прев’ю за 25 секунд.");
+    }), 25000, "Photoshop не відповів на запит прев’ю за 25 секунд."));
     image = result.imageData;
     previewImage = { width: image.width, height: image.height };
     refW = image.width;
@@ -949,11 +954,11 @@ async function drawDocumentPreview(doc) {
     hideZoomValue();
     diag(`getPixels OK: ${image.width}×${image.height}, каналів ${image.components}`);
     loadingText.textContent = "Кодую JPEG в самому Photoshop (офіційний шлях)…";
-    jpegBase64 = await withTimeout(
+    jpegBase64 = await trace.measure("preview.encodeImageData", () => withTimeout(
       imaging.encodeImageData({ imageData: image, base64: true }),
       20000,
       "encodeImageData не відповів за 20 секунд."
-    );
+    ));
     });
     if (!getDocument() || getDocument().id !== doc.id) return;
     diag(`encodeImageData OK: ${jpegBase64.length} символів base64 → data:image/jpeg`);
@@ -961,7 +966,7 @@ async function drawDocumentPreview(doc) {
     photo.style.display = "block";
     layoutPhoto();
     try {
-      await smartWaitImage(photo, `data:image/jpeg;base64,${jpegBase64}`, 12000, "A·JPEG dataURI");
+      await trace.measure("preview.jpeg_load", () => smartWaitImage(photo, `data:image/jpeg;base64,${jpegBase64}`, 12000, "A·JPEG dataURI"));
       originalPreviewURI = `data:image/jpeg;base64,${jpegBase64}`;
       diag("Шлях A успішний (офіційний).");
     } catch (errorA) {
@@ -969,12 +974,14 @@ async function drawDocumentPreview(doc) {
       diag(`Шлях A не спрацював: ${msgA}`);
       diag("Пробую запасний шлях B: власний BMP → Blob → objectURL…");
       loadingText.textContent = "Пробую запасний BMP-шлях…";
-      const pixelData = await ensureModal(() => withTimeout(image.getData({ chunky: true }), 15000, "Photoshop не передав дані прев’ю за 15 секунд."));
+      const pixelData = await trace.measure("preview.fallback_getData", () => ensureModal(() => withTimeout(image.getData({ chunky: true }), 15000, "Photoshop не передав дані прев’ю за 15 секунд.")));
       diag(`getData OK: ${pixelData.length} байт`);
+      const bmpBegan = perfClock();
       const blob = makeBmpBlob(pixelData, image.width, image.height, image.components);
+      trace.record("preview.fallback_bmp_encode", perfClock()-bmpBegan, {bytes:blob.size});
       diag(`BMP готовий: ${blob.size} байт`);
       objectUrl = URL.createObjectURL(blob);
-      await smartWaitImage(photo, objectUrl, 8000, "B·BMP objectURL");
+      await trace.measure("preview.fallback_bmp_load", () => smartWaitImage(photo, objectUrl, 8000, "B·BMP objectURL"));
       originalPreviewURI = objectUrl;
       diag("Шлях B успішний (запасний).");
     }
@@ -986,10 +993,17 @@ async function drawDocumentPreview(doc) {
     setTimeout(() => autoPickPreset("прев’ю"), 900);
     // Новий процес починається явно з BiRefNet, без паралельного авто-пошуку облич.
     if (peoplePanel) peoplePanel.render();
+    previewFailed = false;
   } finally {
-    setWorkspaceActivity("preview", null);
-    if (objectUrl) URL.revokeObjectURL(objectUrl);
-    if (image) image.dispose();
+    try {
+      setWorkspaceActivity("preview", null);
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+      if (image) {
+        const began = perfClock();
+        try { image.dispose(); } finally { trace.record("preview.dispose", perfClock()-began); }
+      }
+    } catch (error) { previewFailed = true; throw error; }
+    finally { trace.finish(previewFailed); }
   }
 }
 async function runPreviewWithLog(doc) {
@@ -1927,7 +1941,7 @@ try {
   diag(`Коліщатко недоступне (${errorText(error)}) — масштабуйте гарячими клавішами Ctrl+- / Ctrl+`);
 }
 
-/* 2.0.15: основний шлях — click на стабільному прозорому колі у фреймі фото.
+/* 2.0.16: основний шлях — click на стабільному прозорому колі у фреймі фото.
    Немає document capture або вибору на down; запасний hit-test лише на click. */
 function handlePersonMarkerEvent(event) {
   if (event.type !== "click" || !peoplePanel || !isWorkspaceOpen()) return false;
@@ -2090,7 +2104,7 @@ async function ensureEngineReady() {
     // request failed» без пояснення. Тому блокуємо виклик із зрозумілою
     // повідомленням, якщо версія не супадає.
     if (engineBuild && COMPATIBLE_ENGINE_BUILDS.indexOf(engineBuild) === -1) {
-      throw new Error(`Рушій на порту 8765 — версія ${engineBuild}, а потрібна ${COMPATIBLE_ENGINE_BUILDS[0]}. Запустіть новий рушій: кілька разів натисніть STOP_LOCAL_ENGINE.bat, потім START_LOCAL_ENGINE.bat з папки 2.0.15 (або вимкніть старий автостарт і перезапустіть START).`);
+      throw new Error(`Рушій на порту 8765 — версія ${engineBuild}, а потрібна ${COMPATIBLE_ENGINE_BUILDS[0]}. Запустіть новий рушій: кілька разів натисніть STOP_LOCAL_ENGINE.bat, потім START_LOCAL_ENGINE.bat з папки 2.0.16 (або вимкніть старий автостарт і перезапустіть START).`);
     }
     return;
   }
@@ -2099,7 +2113,7 @@ async function ensureEngineReady() {
     throw new Error("рушій не запущений — один раз запустіть REGISTER_START_BUTTON.bat (автостарт при вході Windows), зараз можна й START_LOCAL_ENGINE.bat у папці рушія");
   }
   if (engineBuild && COMPATIBLE_ENGINE_BUILDS.indexOf(engineBuild) === -1) {
-    throw new Error(`Рушій на порту 8765 — версія ${engineBuild}, а потрібна ${COMPATIBLE_ENGINE_BUILDS[0]}. Запустіть новий рушій: кілька разів натисніть STOP_LOCAL_ENGINE.bat, потім START_LOCAL_ENGINE.bat з папки 2.0.15 (або вимкніть старий автостарт і перезапустіть START).`);
+    throw new Error(`Рушій на порту 8765 — версія ${engineBuild}, а потрібна ${COMPATIBLE_ENGINE_BUILDS[0]}. Запустіть новий рушій: кілька разів натисніть STOP_LOCAL_ENGINE.bat, потім START_LOCAL_ENGINE.bat з папки 2.0.16 (або вимкніть старий автостарт і перезапустіть START).`);
   }
 }
 function collectSettingsSnapshot() {
@@ -2403,29 +2417,44 @@ peoplePanel = require("./workflow_panel.js").createPeoplePanel({
   activity:text => setWorkspaceActivity("workflow", text),
   cutout:createSelectedPersonLayer,
   openLog:openLogDrawer,
-  capture:async (docId) => {
+  capture:async (docId, trace) => {
     let image = null;
+    const modalBegan = perfClock();
+    let modalEntered = null;
     try {
       return await ensureModal(async () => {
+        modalEntered = perfClock();
+        if (trace) trace.record("photoshop.modal_wait", modalEntered-modalBegan);
         if (!getDocument() || getDocument().id !== docId) throw new Error("Документ змінився. Повторіть дію.");
         const document = getDocument();
         if (Number(document.width) * Number(document.height) > 40000000) throw new Error("Ліміт цієї збірки — 40 Мп.");
         // Повний растр лише в пам'яті, щоб ласо мало справжні пікселі при зумі.
-        const result = await imaging.getPixels({documentID:docId, colorSpace:"RGB", componentSize:8, applyAlpha:true});
+        const read = () => imaging.getPixels({documentID:docId, colorSpace:"RGB", componentSize:8, applyAlpha:true});
+        const result = trace ? await trace.measure("photoshop.getPixels", read,
+          {width:Number(document.width), height:Number(document.height)}) : await read();
         image = result.imageData;
         if (image.width * image.height > 40000000) throw new Error("Ліміт цієї збірки — 40 Мп.");
-        const jpeg = await imaging.encodeImageData({imageData:image, base64:true});
+        const encode = () => imaging.encodeImageData({imageData:image, base64:true});
+        const jpeg = trace ? await trace.measure("photoshop.encodeImageData", encode) : await encode();
+        if (trace) trace.record("photoshop.photo_dimensions", 0,
+          {width:image.width, height:image.height, bytes:jpeg.length});
         if (jpeg.length > 45 * 1024 * 1024) throw new Error("Фото завелике для локального обміну цієї збірки.");
         return {jpeg, width:image.width, height:image.height,
           sourceBounds:result.sourceBounds ? {left:result.sourceBounds.left, top:result.sourceBounds.top,
             right:result.sourceBounds.right, bottom:result.sourceBounds.bottom} : {left:0, top:0},
           documentWidth:Number(getDocument().width), documentHeight:Number(getDocument().height)};
       }, "Retouch Studio · читання фото для маски");
-    } finally { if (image) image.dispose(); }
+    } finally {
+      if (image) {
+        const began = perfClock();
+        try { image.dispose(); } finally { if (trace) trace.record("photoshop.dispose", perfClock()-began); }
+      }
+      if (trace) trace.record("photoshop.capture_including_modal", perfClock()-modalBegan);
+    }
   }
 });
 $("findFacesButton").textContent = "1 · Загальна маска";
 $("autoPresetToggle").checked = false;
 $("autoPresetToggle").disabled = true;
-$("autoPresetToggle").title = "У 2.0.15 стартовий пресет задається профілем вибраної людини; авто-пресет працює під кадр (дальній план = верх голови і пальці ніг у кадрі).";
+$("autoPresetToggle").title = "У 2.0.16 стартовий пресет задається профілем вибраної людини; авто-пресет працює під кадр (дальній план = верх голови і пальці ніг у кадрі).";
 peoplePanel.render();

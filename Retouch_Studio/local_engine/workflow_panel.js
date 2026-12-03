@@ -1,7 +1,9 @@
-/* 2.0.15 — контекстно-залежна панель перевірки масок.
+/* 2.0.16 — контекстно-залежна панель перевірки масок.
    Жодна «глуха» кнопка: кнопки з'являються/прибираються за станом.
    Ні запису пікселів, ні прямокутних зон. */
 const { WorkflowState, personMarkerPositions, markerHitsHead, markerTouchesMasks } = require("./workflow_state.js");
+
+const {clock, createTrace} = require("./perf_trace.js");
 
 const PROFILE_LABELS = {woman: "Жінка", man: "Чоловік", child: "Дитина"};
 
@@ -20,6 +22,7 @@ function createPeoplePanel(api) {
     snapshot, restore, timeout} = api;
   const activity = api.activity || (() => {});
   const sessions = new Map();
+  let activeTrace = null;
   let busy = false, moving = false, shownDoc = null, resetFor = null;
   let pendingJob = null;
   let overlaySource = null, overlayNode = null;
@@ -68,9 +71,30 @@ function createPeoplePanel(api) {
 
   /* ---------- Завдання (чанкова загрузка фото + poll) ---------- */
   async function post(path, payload) {
-    const response = await timeout(fetch(`${endpoint()}${path}`, {method:"POST",
-      headers:{"Content-Type":"text/plain"}, body:JSON.stringify(payload)}), 30000, "Рушій не відповів за 30 с");
-    const data = JSON.parse(await timeout(response.text(), 30000, "Не отримано відповідь рушія"));
+    const trace = activeTrace, route = path.split("/").pop();
+    let began = clock();
+    const body = JSON.stringify(payload);
+    if (trace) trace.http(route, "request_json", clock()-began, body.length);
+    began = clock();
+    let response;
+    try {
+      response = await timeout(fetch(`${endpoint()}${path}`, {method:"POST",
+        headers:{"Content-Type":"text/plain"}, body}), 30000, "Рушій не відповів за 30 с");
+    } finally { if (trace) trace.http(route, "fetch_to_headers", clock()-began); }
+    if (trace && response.headers && typeof response.headers.get === "function") {
+      ["body_read", "request_json", "response_json"].forEach(stage => {
+        const raw = response.headers.get("X-RS-" + stage);
+        if (raw !== null && raw !== "" && Number.isFinite(Number(raw))) trace.http(route, "server_"+stage, Number(raw));
+      });
+    }
+    began = clock();
+    let text;
+    try { text = await timeout(response.text(), 30000, "Не отримано відповідь рушія"); }
+    finally { if (trace) trace.http(route, "response_body", clock()-began); }
+    began = clock();
+    let data;
+    try { data = JSON.parse(text); }
+    finally { if (trace) trace.http(route, "response_parse", clock()-began, text.length); }
     if (!response.ok || !data.ok) {
       const error = new Error(data.error || "Запит відхилено"); error.code = data.code; throw error;
     }
@@ -80,11 +104,12 @@ function createPeoplePanel(api) {
     if (s.photoId) {
       const cached = await post("/workflow/photo_status", {photo_id:s.photoId});
       assertSession(s, gen);
-      if (cached.complete) return;
+      if (cached.complete) { if (activeTrace) activeTrace.record("photo_cache", 0, {cache_hit:true}); return; }
     }
     if (!s.photoId) {
       s.photoId = "p" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
     }
+    if (activeTrace) activeTrace.record("photo_cache", 0, {cache_hit:false});
     const jpeg = s.jpeg || "";
     const total = Math.max(1, Math.ceil(jpeg.length / (2 * 1024 * 1024)));
     for (let i = 0; i < total; i++) {
@@ -126,6 +151,11 @@ function createPeoplePanel(api) {
       activity(current.label);
       const value = await post("/workflow/poll", {job_id:current.id});
       if (pendingJob !== current || current.generation !== generation || !sessions.has(current.docId)) return;
+      const trace = activeTrace;
+      const events = Array.isArray(value.timings) ? value.timings.slice(0,256) : [];
+      const seen = current.timingCount || 0;
+      if (trace) events.slice(seen).forEach(event => trace.record(event.stage, event.ms, event));
+      current.timingCount = events.length;
       if (value.state === "error") {
         pendingJob = null;
         hideProgress();
@@ -134,7 +164,9 @@ function createPeoplePanel(api) {
       if (value.state === "done") {
         pendingJob = null;
         hideProgress();
-        current.accept(value.result);
+        const began = clock();
+        try { current.accept(value.result); }
+        finally { if (trace) trace.record("ui_apply_result_dom", clock()-began); }
         return;
       }
       if (typeof value.progress === "number") updateProgress(value.progress, value.elapsed);
@@ -148,7 +180,13 @@ function createPeoplePanel(api) {
       instances:`Розділення людей · RTMDet ${extra.model || "M"}…`, edit:"Редагування маски · ласо…"};
     activity(labels[op] || "Обробка…");
     updateProgress(0, null);
-    await uploadPhoto(s, gen);
+    if (activeTrace) {
+      activeTrace.record("op."+op, 0, {width:s.width, height:s.height});
+      if (op === "foreground") activeTrace.record("model.BiRefNet", 0, {cpu:true});
+      if (op === "instances") activeTrace.record(extra.model === "X" ? "model.RTMDet_X" : "model.RTMDet_M", 0, {cpu:true});
+    }
+    if (activeTrace) await activeTrace.measure("upload_photo_total", () => uploadPhoto(s, gen));
+    else await uploadPhoto(s, gen);
     assertSession(s, gen);
     const value = await post("/workflow/start", {op, photo_id:s.photoId, ...extra});
     if (gen !== generation || sessions.get(s.docId) !== s) {
@@ -156,25 +194,34 @@ function createPeoplePanel(api) {
     }
     pendingJob = {id:value.job_id, docId:s.docId, accept, label:labels[op], generation:gen};
     updateProgress(0, null);
-    await waitJob();
+    if (activeTrace) await activeTrace.measure("job_start_to_result", () => waitJob());
+    else await waitJob();
   }
   async function action(fn) {
     if (busy || resetInFlight) return;
     const gen = generation, session = state(), finish = beginOperation();
+    const trace = createTrace(log, "workflow_action");
+    activeTrace = trace;
+    let failed = true;
     busy = true;
     moving = false;
     render();
     try {
-      await ready();
+      await trace.measure("engine_ready", () => ready());
       if (!session) throw new Error("Відкрийте фото");
       assertSession(session, gen);
       if (pendingJob) await waitJob();
       else await fn(session);
+      failed = false;
     } catch (error) {
       if (gen !== generation) return;
       log("ЛЮДИ: " + error.message);
       notify(error.message + (pendingJob ? " Наступний клік продовжить очікування цього ж завдання." : ""));
-    } finally { finish(); if (gen === generation) { busy = false; if (!pendingJob) hideProgress(); render(); } }
+    } finally {
+      finish();
+      if (gen === generation) { busy = false; if (!pendingJob) hideProgress(); render(); }
+      trace.finish(failed); if (activeTrace === trace) activeTrace = null;
+    }
   }
 
   /* ---------- Рендерінг ---------- */
@@ -299,6 +346,13 @@ function createPeoplePanel(api) {
       if (!parent) throw new Error("Немає контейнера маски");
       const next = document.createElement("img");
       next.alt = "Маска вибраної людини";
+      const trace = activeTrace, loadBegan = clock();
+      if (trace && typeof next.addEventListener === "function") {
+        let reported = false;
+        const loaded = ok => { if (!reported) { reported = true; trace.record("overlay_image_load_event", clock()-loadBegan, {observed:ok}); } };
+        next.addEventListener("load", () => loaded(true));
+        next.addEventListener("error", () => loaded(false));
+      }
       next.src = src;
       next.style.display = "none";
       parent.appendChild(next);
@@ -472,10 +526,12 @@ function createPeoplePanel(api) {
      Без розділення людей — лише маску, без цифр. */
   async function runForeground(s) {
     if (!s.jpeg) {
-      const captured = await capture(s.docId);
+      const captured = activeTrace
+        ? await activeTrace.measure("capture_total", () => capture(s.docId, activeTrace))
+        : await capture(s.docId);
       if (sessions.get(s.docId) !== s) return;
       Object.assign(s, captured);
-    }
+    } else if (activeTrace) activeTrace.record("capture_cache", 0, {cache_hit:true});
     await job("foreground", s, {}, result => {
       s.setGeneral(result);
       if (result.empty) { s.markDetectFailed(); notify("Загальна маска порожня — натисніть «Виправити маску» для ласо."); return; }
@@ -506,20 +562,28 @@ function createPeoplePanel(api) {
     if (manual && s) s.detectFailed = false;
     if (!s || s.general || s.detectFailed || busy || resetInFlight || !isOpen() || (api.engineReady && !api.engineReady())) return;
     const gen = generation, finish = beginOperation();
+    const trace = createTrace(log, "foreground_auto");
+    activeTrace = trace;
+    let failed = true;
     busy = true;
     render();
     try {
-      await ready();
+      await trace.measure("engine_ready", () => ready());
       assertSession(s, gen);
       activity("Читання фото для маски…");
       if (pendingJob) await waitJob();
       else await runForeground(s);
+      failed = false;
     } catch (error) {
       if (gen !== generation) return;
       s.markDetectFailed();
       log("АВТО-ПОШУК: " + error.message);
       notify("Авто-пошук не спрацював. Перевірте рушій і натисніть «Загальна маска», щоб повторити.");
-    } finally { finish(); if (gen === generation) { busy = false; if (!pendingJob) hideProgress(); render(); } }
+    } finally {
+      finish();
+      if (gen === generation) { busy = false; if (!pendingJob) hideProgress(); render(); }
+      trace.finish(failed); if (activeTrace === trace) activeTrace = null;
+    }
   }
 
   /* Кнопка «Разділити людей»: розділяє загальну маску на окремих людей (RTMDet M). */

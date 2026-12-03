@@ -838,8 +838,8 @@ def retouch_skin(pixels, width, height, faces_in, strength=35):
 # Photoshop кожен повзунок керував opacity свого шару (див. main.js).
 # moles=0 ЗА ЗАМОВЧУВАННЯМ → родинки ЗАЛИШАЮТЬСЯ (користувач сам вмикає їх прибирання).
 
-ENGINE_VERSION = "2.0.15"
-ENGINE_BUILD = "2.0.15"   # мітка збірки: панель звіряє її зі своєю (build-версія)
+ENGINE_VERSION = "2.0.16"
+ENGINE_BUILD = "2.0.16"   # мітка збірки: панель звіряє її зі своєю (build-версія)
 DEBUG_DUMP = os.environ.get("RS_DEBUG_DUMP", "") == "1"   # дамп фото на диск ТІЛЬКИ за явним дозволом
 PIPELINE_LOCK = threading.Lock()   # 1.6.7: ThreadingHTTPServer + спільні моделі → серіалізуємо важкі запити
 _MP_TASK_DET = None                # кеш mediapipe task-детектора (створюється один раз)
@@ -1421,7 +1421,7 @@ def auto_preset_reply(data):
     темність фону (середня яскравість прев'ю) + площі/висоти обличчя
     (нормалізовані w*h, h, y) → ближній/середній/дальній план і темний ключ.
 
-    2.0.15: «дальній план» = у кадрі є верх голови і пальці ніг (повної
+    2.0.16: «дальній план» = у кадрі є верх голови і пальці ніг (повної
     постать). Такий кадр майже завжди має маленьке обличчя, що стоїть
     блиску до верху кадру і не сягає нижче середини — це саме та
     ознака, яку розвідка робить з нормалізованих рамок обличчя."""
@@ -1527,7 +1527,7 @@ class BoundedHTTPServer(ThreadingHTTPServer):
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "RetouchStudioLocalEngine/2.0.15"
+    server_version = "RetouchStudioLocalEngine/2.0.16"
     # HTTP/1.1 із keep-alive: без цього другий запит підряд від UXP fetch
     # падає з «Network request failed» (з'єднання вже закрито сервером).
     protocol_version = "HTTP/1.1"
@@ -1557,8 +1557,16 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def _json(self, code, payload):
+        encoded_began = time.perf_counter()
         body = json.dumps(payload, ensure_ascii=False, default=lambda o: float(o)).encode("utf-8")
+        encoded_ms = (time.perf_counter()-encoded_began)*1000
         self.send_response(code)
+        if self.path.startswith("/workflow/"):
+            self.send_header("X-RS-response_json", str(round(encoded_ms, 3)))
+            for label, attribute in (("body_read", "_workflow_body_ms"), ("request_json", "_workflow_json_ms")):
+                measured = getattr(self, attribute, None)
+                if measured is not None:
+                    self.send_header("X-RS-" + label, str(round(measured, 3)))
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self._cors()
@@ -1623,6 +1631,8 @@ class Handler(BaseHTTPRequestHandler):
         return
 
     def do_POST(self):
+        self._workflow_body_ms = None
+        self._workflow_json_ms = None
         path = self.path.split("?")[0]
         if not self._security_check():
             return
@@ -1638,6 +1648,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json(413, {"ok": False, "error": "Запит перевищує ліміт"})
             return
         # Absolute read deadline: trickled bytes cannot keep a request alive forever.
+        body_began = time.perf_counter()
         end = time.monotonic() + 30
         chunks, remaining = [], length
         try:
@@ -1652,7 +1663,9 @@ class Handler(BaseHTTPRequestHandler):
                 chunks.append(part)
                 remaining -= len(part)
             self._request_body = b"".join(chunks)
+            self._workflow_body_ms = (time.perf_counter()-body_began)*1000
         except (OSError, ValueError, TimeoutError):
+            self._workflow_body_ms = (time.perf_counter()-body_began)*1000
             self.close_connection = True
             self._json(400, {"ok": False, "error": "Не отримано повне тіло запиту за 30 с"})
             return
@@ -1682,7 +1695,11 @@ class Handler(BaseHTTPRequestHandler):
                 length = int(self.headers.get("Content-Length") or 0)
                 if length <= 0 or length > self.MAX_BODY:
                     raise ValueError("Невірний розмір запиту")
-                data = json.loads(self._request_body.decode("utf-8"))
+                json_began = time.perf_counter()
+                try:
+                    data = json.loads(self._request_body.decode("utf-8"))
+                finally:
+                    self._workflow_json_ms = (time.perf_counter()-json_began)*1000
                 if not isinstance(data, dict):
                     raise ValueError("Очікується об'єкт JSON")
                 if path.endswith("/photo_chunk"):

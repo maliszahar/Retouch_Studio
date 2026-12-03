@@ -1,4 +1,4 @@
-/* 2.0.15 — connection/launch state only. Polling NEVER launches a process. */
+/* 2.0.16 — connection/launch state only. Polling NEVER launches a process. */
 class EngineConnection {
   constructor(now = () => Date.now()) {
     this.now = now;
