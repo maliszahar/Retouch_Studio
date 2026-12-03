@@ -1,0 +1,554 @@
+/* 2.0.4 — контекстно-залежна панель перевірки масок.
+   Жодна «глуха» кнопка: кнопки з'являються/прибираються за станом.
+   Ні запису пікселів, ні прямокутних зон. */
+const { WorkflowState, personMarkerPositions, markerHitsHead } = require("./workflow_state.js");
+
+const PROFILE_LABELS = {woman: "Жінка", man: "Чоловік", child: "Дитина"};
+
+// Цифри на фото: з'являються лише по зміні масштабу, зникають через 5 секунд.
+let markerTimer = null;
+let markersVisible = false;
+
+function profilePreset(profile) {
+  // Обережні стартові значення, а не обіцянка якості; усі ефекти окрім smoothing = 0, родинки = 0.
+  const sliders = {smoothingOut:35, wrinklesOut:0, blemishOut:0, molesOut:0, rednessOut:0,
+    dodgeOut:0, burnOut:0, textureOut:90, sharpOut:0, eyesOut:0, eyeGlowOut:0,
+    teethOut:0, mattifyOut:0, volumeOut:0, chinOut:0};
+  if (profile === "man") { sliders.smoothingOut = 25; sliders.textureOut = 95; }
+  if (profile === "child") { sliders.smoothingOut = 15; sliders.textureOut = 95; }
+  return {sliders, mix:100, zones:{skinAllOn:true, faceOn:true, neckOn:true, handsOn:true, legsOn:true}};
+}
+
+function createPeoplePanel(api) {
+  const {$, doc, clear, notify, log, rect, viewport, capture, ready, endpoint,
+    snapshot, restore, timeout} = api;
+  const sessions = new Map();
+  let busy = false, moving = false, shownDoc = null, resetFor = null;
+  let pendingJob = null;
+
+  function state() {
+    const d = doc();
+    if (!d) return null;
+    if (!sessions.has(d.id)) sessions.set(d.id, new WorkflowState(d.id));
+    return sessions.get(d.id);
+  }
+  function saveSettings() {
+    const s = state(), p = s && s.person();
+    if (p && p.profile !== "unknown") p.settings = snapshot();
+  }
+  function syncSlidersForPerson(p) {
+    if (!p) return;
+    restore(p.settings || profilePreset("woman"));
+  }
+
+  /* ---------- Менеджмент кнопок: показ/приховування за станом ---------- */
+  function show(id, visible) {
+    const el = $(id);
+    if (!el) return;
+    el.style.display = visible ? "block" : "none";
+  }
+  function setEnabled(id, on) {
+    const el = $(id);
+    if (el) el.disabled = !on;
+  }
+
+  /* ---------- Завдання (чанкова загрузка фото + poll) ---------- */
+  async function post(path, payload) {
+    const response = await timeout(fetch(`${endpoint()}${path}`, {method:"POST",
+      headers:{"Content-Type":"text/plain"}, body:JSON.stringify(payload)}), 30000, "Рушій не відповів за 30 с");
+    const data = JSON.parse(await timeout(response.text(), 30000, "Не отримано відповідь рушія"));
+    if (!response.ok || !data.ok) throw new Error(data.error || "Запит відхилено");
+    return data;
+  }
+  async function uploadPhoto(s) {
+    if (!s.photoId) {
+      s.photoId = "p" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+    }
+    const jpeg = s.jpeg || "";
+    const total = Math.max(1, Math.ceil(jpeg.length / (2 * 1024 * 1024)));
+    for (let i = 0; i < total; i++) {
+      const chunk = jpeg.slice(i * 2 * 1024 * 1024, (i + 1) * 2 * 1024 * 1024);
+      const value = await post("/workflow/photo_chunk", {photo_id:s.photoId, index:i, total:total, chunk});
+      if (!value.ok) throw new Error("Завантаження фото: частина " + (i + 1) + " відхилена");
+    }
+  }
+  /* ---------- Стрічка прогрессу (вгорі поруч із назвою фото) ---------- */
+  // З рушія отримуємо: progress — %, elapsed — секунди від початку завдання.
+  function updateProgress(progress, elapsed) {
+    const pct = Math.max(0, Math.min(100, Math.round(progress || 0)));
+    const secs = typeof elapsed === "number" && elapsed >= 0 ? Math.round(elapsed) : null;
+    const text = secs === null ? `${pct}%` : `${pct}% · ${secs} с`;
+    ["workspaceProgress", "docProgress"].forEach(id => {
+      const strip = $(id);
+      if (!strip) return;
+      strip.style.display = "flex";
+      if ($(id + "Bar")) $(id + "Bar").style.width = pct + "%";
+      if ($(id + "Text")) $(id + "Text").textContent = text;
+    });
+  }
+  function hideProgress() {
+    ["workspaceProgress", "docProgress"].forEach(id => {
+      const strip = $(id);
+      if (strip) strip.style.display = "none";
+    });
+  }
+
+  async function waitJob() {
+    // Після мережевої помилки ID зберігається: наступний клік продовжує опитування,
+    // а НЕ запускає ще одне вікно ласо і НЕ перезаписує правки.
+    while (pendingJob) {
+      const value = await post("/workflow/poll", {job_id:pendingJob.id});
+      if (value.state === "error") {
+        pendingJob = null;
+        hideProgress();
+        throw new Error(value.error);
+      }
+      if (value.state === "done") {
+        const current = pendingJob;
+        pendingJob = null;
+        hideProgress();
+        current.accept(value.result);
+        return;
+      }
+      if (typeof value.progress === "number") updateProgress(value.progress, value.elapsed);
+      await new Promise(resolve => setTimeout(resolve, 900));
+    }
+  }
+  async function job(op, s, extra, accept) {
+    await uploadPhoto(s);
+    const value = await post("/workflow/start", {op, photo_id:s.photoId, ...extra});
+    pendingJob = {id:value.job_id, accept};
+    updateProgress(0, null);
+    await waitJob();
+  }
+  async function action(fn) {
+    if (busy) return;
+    busy = true;
+    moving = false;
+    render();
+    try {
+      await ready();
+      if (pendingJob) await waitJob();
+      else await fn(state());
+    } catch (error) {
+      log("ЛЮДИ: " + error.message);
+      notify(error.message + (pendingJob ? " Наступний клік продовжить очікування цього ж завдання." : ""));
+    } finally { busy = false; render(); }
+  }
+
+  /* ---------- Рендерінг ---------- */
+  function renderMarkers() {
+    const s = state(), area = $("workflowMarkers"), r = rect();
+    if (!s || !r) return;
+    // Цифри не завжди видні: з'являються лише по зміні масштабу (зовні виклик showMarkers)
+    // або якщо явно активована тимчасова сеанс-змінна.
+    if (!markersVisible) { clear(area); return; }
+    clear(area);
+    if (s.phase === "auto" && !s.people().length) return;
+    if (!s.people().length) return;
+    const points = personMarkerPositions(s.people(), r, viewport(), 26);
+    s.people().forEach((p, i) => {
+      const pos = points[i];
+      if (!pos) return; // якщо немає місця поза головою — цифра доступна у списку
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "face-chip" + (s.selected === i ? " selected" : "");
+      b.textContent = String(i + 1);
+      b.title = `Людина ${i + 1}${PROFILE_LABELS[p.profile] ? " · " + PROFILE_LABELS[p.profile] : ""}`;
+      b.style.left = `${Math.round(r.left + pos.x)}px`;
+      b.style.top = `${Math.round(r.top + pos.y)}px`;
+      b.style.borderWidth = "0";
+      b.style.outline = "none";
+      b.style.boxShadow = "none";
+      ["pointerdown", "mousedown"].forEach(e => b.addEventListener(e, event => event.stopPropagation()));
+      b.addEventListener("click", () => select(i));
+      b.disabled = busy;
+      area.appendChild(b);
+    });
+  }
+
+  // Показати цифри. persistent=true — залишаються видними (після розділення).
+  // persistent=false — тимчасово, зникають через 5 секунд (по зміні масштабу).
+  function showMarkers(persistent = false) {
+    const s = state();
+    if (!s || !s.people().length) return;
+    markersVisible = true;
+    if (markerTimer) { clearTimeout(markerTimer); markerTimer = null; }
+    renderMarkers();
+    if (!persistent) {
+      markerTimer = setTimeout(() => {
+        markersVisible = false;
+        const area = $("workflowMarkers");
+        if (area) clear(area);
+      }, 5000);
+    }
+  }
+
+  const STATUS = {
+    auto: "А · Авто-пошук: знайдені люди, зелена маска на всіх. Оберіть цифру, щоб працювати з людиною.",
+    select: "Б/В · Обранна людина. Оберіть профіль або виправте маску у ласо.",
+    retouch: "Г · Ретушувати можна: обранна людина підтверджена. Натисніть «Применити»."
+  };
+
+  // Накладання маски.
+  // UXP-перлина: зміна src на новий data-URL іноді НЕ перезавантажує img —
+  // тож при зміні масци перестворюємо тег, щоб зображення однозначно обновилося
+  // (близько «маска не перемикає» під час вибору іншої цифри).
+  function setOverlay(mask, s) {
+    const overlay = $("workflowOverlay");
+    if (!overlay) return;
+    const src = mask && mask.overlay ? "data:image/png;base64," + mask.overlay : null;
+    const show = !!(mask && s.visible);
+    if (overlay.getAttribute("src") === src) {
+      overlay.style.display = show ? "block" : "none";
+      return;
+    }
+    let target = overlay;
+    try {
+      const parent = overlay.parentNode;
+      if (parent && typeof parent.replaceChild === "function") {
+        const next = document.createElement("img");
+        next.id = "workflowOverlay";
+        next.alt = "Маска людей";
+        if (src) next.src = src;
+        parent.replaceChild(next, overlay);
+        target = next;
+      } else if (src) {
+        overlay.src = src;
+      } else {
+        overlay.removeAttribute("src");
+      }
+    } catch (_) {
+      if (src) overlay.src = src;
+      else overlay.removeAttribute("src");
+    }
+    target.style.display = show ? "block" : "none";
+  }
+
+  function render() {
+    const s = state(), p = s && s.person();
+    const phase = s ? s.phase : "auto";
+    const people = s ? s.people() : [];
+    const hasGeneral = !!(s && s.general);
+    const hasVariant = !!(s && s.variant());
+    const hasBoth = !!(s && s.variants.M && s.variants.X);
+    const single = !!(s && people.length === 1);
+    const canRetouch = !!(s && s.canRetouch());
+
+    // Текст стану
+    $(`workflowStatus`).textContent = busy
+      ? "Працюю… Якщо відкрито ласо: Ctrl+S повертає маску у плагін, закриття — запитає про зміни."
+      : (s ? STATUS[phase] : "А · Авто-пошук: знайдені люди, зелена маска на всіх.");
+    $(`stepsPill`).textContent = busy ? "Очікування моделі / ласо" : (s ? STATUS[phase] : STATUS.auto);
+
+    /* --- Верхні кнопки роботи з масками: з'являються за станом --- */
+    // Разділити людей — кнопка з'являється, якщо є загальна маска, але людей ще не розділено
+    show("workflowSeparate", hasGeneral && !hasVariant && phase === "auto");
+    // Виправити маску (ласо) — доступна, якщо є загальна маска (auto) або обранна людина (select)
+    show("workflowEdit", hasGeneral && phase !== "retouch");
+    // Вибрати (хто на фото — профіль) — обов'язково під час select/retouch
+    show("subjectSelect", !!p);
+    // Підтвердити людину (перехід до ретуші)
+    show("workflowConfirm", !!p && phase === "select");
+
+    // Кнопки перевірки кількості (add/remove) — з'являються на етапі select, якщо >1 людина
+    show("workflowAdd", hasVariant && phase === "select");
+    show("workflowRemove", hasVariant && people.length > 1 && phase === "select");
+    show("workflowMove", hasVariant && !!p && phase === "select");
+
+    // Перехід до другої моделі
+    show("workflowSecond", hasGeneral && !hasBoth && phase !== "retouch");
+    if ($("workflowModels")) $(`workflowModels`).style.display = hasBoth ? "block" : "none";
+    show("workflowChooseM", hasBoth, false);
+    show("workflowChooseX", hasBoth, false);
+    // Вказувати, що у вибраній моделі є ручні правки (щоб не перегублювати працю)
+    if (hasBoth) {
+      if ($("workflowChooseM")) $(`workflowChooseM`).textContent = "Вибрати RTMDet M" + (s.hasEdits("M") ? " · є ручні правки" : "");
+      if ($("workflowChooseX")) $(`workflowChooseX`).textContent = "Вибрати RTMDet X" + (s.hasEdits("X") ? " · є ручні правки" : "");
+    }
+
+    // Повернення до перевірки кількості
+    show("workflowBack", hasVariant && phase !== "auto");
+
+    // Скидання / скасування скидання
+    show("workflowReset", hasGeneral);
+    show("workflowCancelReset", resetFor === s && s);
+    show("workflowResume", pendingJob && !busy);
+
+    // Приховати все етапне меню, якщо маску немає
+    const menuVisible = !!s && hasGeneral;
+    ["workflowEdit", "workflowConfirm", "workflowSecond", "workflowModels",
+     "workflowAdd", "workflowRemove", "workflowMove", "workflowBack", "workflowPeople"].forEach(id => {
+    });
+
+    // Маска: тоггл видимості
+    if ($("previewMaskButton")) {
+      $(`previewMaskButton`).disabled = !hasGeneral;
+      $(`previewMaskButton`).classList.toggle("mask-active", hasGeneral && s.visible);
+    }
+    // Кнопка «1 · Обличчя» (Загальна маска): недоступна, коли маску вже є.
+    if ($("findFacesButton")) {
+      $(`findFacesButton`).disabled = busy || !s || hasGeneral;
+    }
+
+    // Список людей (альтернатива цифрам, якщо цифри не вмітилися)
+    const list = $("workflowPeople");
+    clear(list);
+    if (s && phase !== "auto" && people.length) {
+      people.forEach((person, i) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        const prof = PROFILE_LABELS[person.profile] ? ` · ${PROFILE_LABELS[person.profile]}` : "";
+        const active = i === s.selected ? " (активна)" : "";
+        button.textContent = `Людина ${i + 1}${prof}${person.confirmed ? " ✓" : ""}${active}`;
+        button.className = "tool";
+        button.disabled = busy;
+        button.addEventListener("click", () => select(i));
+        list.appendChild(button);
+      });
+    }
+
+    // Накладання маски — через setOverlay (перестворення тегу при зміні src).
+    setOverlay(s ? s.displayMask() : null, s);
+
+    // Профільний блок
+    showProfile();
+    layout();
+  }
+
+  function showProfile() {
+    const s = state(), p = s && s.person();
+    const profileVisible = !!(p && s.phase !== "auto");
+    show("subjectGroup", profileVisible);
+    if (!profileVisible) {
+      const info = $("subjectInfo");
+      if (info) info.textContent = "";
+      return;
+    }
+    $(`subjectSelect`).value = p ? p.profile : "unknown";
+    const label = PROFILE_LABELS[p.profile];
+    $(`subjectInfo`).textContent = label
+      ? `Людина ${s.selected + 1} · профіль: ${label} (вручну). Стартовий пресет застосовано; повзунки можна змінювати.`
+      : `Людина ${s.selected + 1} · оберіть профіль вручну (жінка, чоловік, дитина) — застосується відповідний пресет.`;
+  }
+
+  function layout() {
+    const r = rect(), overlay = $("workflowOverlay");
+    if (r) {
+      overlay.style.left = `${Math.round(r.left)}px`; overlay.style.top = `${Math.round(r.top)}px`;
+      overlay.style.width = `${Math.round(r.width)}px`; overlay.style.height = `${Math.round(r.height)}px`;
+    }
+    renderMarkers();
+  }
+
+  function select(i) {
+    if (busy) return;
+    const s = state();
+    if (!s || !s.people()[i]) return;
+    saveSettings();
+    s.select(i);
+    syncSlidersForPerson(s.person());
+    render();
+  }
+
+  function bind(id, fn) { $(id).addEventListener("click", () => action(fn)); }
+
+  /* ---------- Дії ---------- */
+  /* Крок А · Загальна маска BiRefNet: створює маску переднього плану (зелена на всіх).
+     Без розділення людей — лише маску, без цифр. */
+  async function runForeground(s) {
+    if (!s.jpeg) {
+      const captured = await capture(s.docId);
+      Object.assign(s, captured);
+    }
+    await job("foreground", s, {}, result => {
+      if (result.empty) { s.markDetectFailed(); notify("Загальна маска порожня — зробіть її вручну у ласо."); return; }
+      s.setGeneral(result);
+      render();
+      notify("Загальна маска готова — зелена маска на всіх. Натисніть «Разділити людей».");
+    });
+  }
+
+  /* Крок Б · Разділити людей: RTMDet M знаходить окремих людей в загальній масці.
+     Після розділення з'являються цифри, які працюють (вибір людини). */
+  async function runSeparate(s) {
+    if (!s.general) { notify("Спершу створюйте загальну маску."); return; }
+    await job("instances", s, {mask:s.general.mask, model:"M"}, inst => {
+      s.confirmGeneral();
+      s.addVariant("M", inst);
+      render();
+      showMarkers(true);
+      notify(inst.people.length
+        ? `Разділено ${inst.people.length} людини. Оберіть цифру, щоб працювати з людиною.`
+        : "Людей не знайдено. Оберіть «Загальна маска», щоб зробити маску вручну.");
+    });
+  }
+
+  /* Авто-пошук: після відкриття фото самостійно створює загальну маску.
+     Розділення людей — окремо, кнопкою «Разділити людей». */
+  async function autoDetect() {
+    const s = state();
+    if (!s || s.general || busy) return;
+    try {
+      await runForeground(s);
+    } catch (error) {
+      s.markDetectFailed();
+      log("АВТО-ПОШУК: " + error.message);
+      notify("Авто-пошук не спрацював — натисніть «Загальна маска», щоб зробити маску вручну.");
+    }
+  }
+
+  /* Кнопка «Разділити людей»: розділяє загальну маску на окремих людей (RTMDet M). */
+  bind("workflowSeparate", async s => {
+    if (!s) throw new Error("Відкрийте фото.");
+    if (!s.general) { notify("Спершу створюйте загальну маску."); return; }
+    if (s.variants.M) { notify("Людей вже розділено. Щоб почати з нуля — «Скасувати всі дії»."); return; }
+    await runSeparate(s);
+  });
+
+  /* В/Г · Виправити маску · ласо 1.9.8 (відкриває власне меню ласо) */
+  bind("workflowEdit", async s => {
+    const general = s.phase === "auto";
+    const target = general ? s.general : s.displayMask();
+    await job("edit", s, {mask:target.mask, limit:general ? null : s.general.mask}, result => {
+      if (result.cancelled) return;
+      // Редагування маски — явна дія користувача: навіть підтверджену маску
+      // можна виправити (підтвердження не блокує явне виправлення).
+      if (general) s.updateGeneral(result); else s.editPerson(result);
+      if (result.clipped) notify("Частини поза підтвердженою загальною маскою відсічено.");
+      notify("Маска виправлена у ласо.");
+    });
+  });
+
+  /* Вибрати профіль (хто на фото) */
+  $(`subjectSelect`).addEventListener("change", event => {
+    const s = state(), p = s && s.person();
+    if (!p || busy) return;
+    saveSettings();
+    s.setProfile(event.target.value);
+    if (event.target.value !== "unknown") {
+      p.settings = profilePreset(event.target.value);
+      restore(p.settings);
+      log(`ПРОФІЛЬ: людина ${s.selected + 1} → ${event.target.value}`);
+      notify(`Профіль «${PROFILE_LABELS[event.target.value]}» вибрано — пресет застосовано, повзунки можна змінити.`);
+    }
+    render();
+  });
+
+  /* Підтвердити людину → перехід до ретуші (кнопка з'являється в select) */
+  bind("workflowConfirm", async s => {
+    const p = s.person();
+    if (!p) throw new Error("Виберіть людину.");
+    saveSettings();
+    try {
+      s.confirmPerson();
+      syncSlidersForPerson(s.person());
+      notify(s.canRetouch()
+        ? "Людина підтверджена — ретуш можливий. Налаштуйте повзунки і натисніть «Применити»."
+        : "Оберіть профіль людини, щоб включити ретуш.");
+    } catch (error) {
+      notify(error.message);
+    }
+  });
+
+  /* Спробувати другу модель RTMDet X */
+  bind("workflowSecond", async s => {
+    saveSettings();
+    const hadEditsM = s.hasEdits("M");
+    await job("instances", s, {mask:s.general.mask, model:"X"}, result => {
+      s.addVariant("X", result);
+      s.choose("X");
+    });
+    syncSlidersForPerson(s.person());
+    notify(hadEditsM
+      ? "Показано RTMDet X окремо. Ваші ручні правки в RTMDet M збережено — перемикайте моделі кнопками без втрат."
+      : "Показано RTMDet X. Порівняйте з RTMDet M кнопками вибору моделі та залиште кращий варіант.");
+  });
+  ["M", "X"].forEach(model => bind("workflowChoose" + model, s => {
+    saveSettings();
+    s.choose(model);
+    syncSlidersForPerson(s.person());
+    notify("Вибрана модель RTMDet " + model);
+  }));
+  bind("workflowAdd", async s => {
+    await job("edit", s, {blank:true, limit:s.general.mask}, result => {
+      if (!result.cancelled) {
+        s.addPerson(result);
+        notify("Пропущену людину додано. За потреби переставте цифру та підтвердьте.");
+      }
+    });
+  });
+  bind("workflowRemove", s => {
+    saveSettings();
+    s.removePerson();
+    syncSlidersForPerson(s.person());
+    notify("Виявлення прибрано.");
+  });
+  bind("workflowBack", s => { saveSettings(); s.phase = "select"; s.variant().countConfirmed = false; });
+  $(`workflowMove`).addEventListener("click", () => {
+    if (busy) return;
+    moving = !moving;
+    render();
+    if (moving) notify("Клацніть над головою або збоку (не на голові чи обличчі), щоб поставити цифру.");
+  });
+  bind("workflowResume", async () => {});
+  bind("workflowReset", s => {
+    if (resetFor !== s) {
+      resetFor = s;
+      notify("Увага: це видалить маски й ручні правки поточного сеансу з пам'яті. Підтвердьте ще раз або скасуйте.");
+      return;
+    }
+    sessions.set(s.docId, new WorkflowState(s.docId));
+    resetFor = null;
+    notify("Сеанс скинуто — можете почати з нуля.");
+  });
+  $(`workflowCancelReset`).addEventListener("click", () => { resetFor = null; render(); });
+
+  // Запам'ятовуємо ручні налаштування одразу.
+  document.querySelectorAll(".setting-slider").forEach(el => el.addEventListener("input", saveSettings));
+  const mixEl = $(`mixSlider`);
+  if (mixEl) mixEl.addEventListener("input", saveSettings);
+  $(`presetSelect`).addEventListener("change", saveSettings);
+
+  return {
+    render, layout, showProfile, autoDetect, showMarkers,
+    getState: () => state(),
+    hasSessionMask() { const s = state(); return !!(s && s.general); },
+    resetAll() {
+      // 2.0.4: закриття × або «Скасувати всі дії» — чисте скидання сеансу.
+      sessions.forEach((s, id) => sessions.set(id, new WorkflowState(id)));
+      resetFor = null; moving = false; pendingJob = null;
+      hideProgress();
+      render();
+    },
+    toggleMask() { const s = state(); if (s && s.general) { s.visible = !s.visible; render(); } },
+    sync() {
+      const d = doc(), id = d ? d.id : null;
+      if (shownDoc !== id) {
+        const wasSame = shownDoc === id;
+        shownDoc = id; resetFor = null; moving = false;
+        render();
+        // При зміні документа або при першому відкритті — автоматичний пошук
+        if (!wasSame && id) autoDetect();
+      } else if (!busy && state() && !state().general) {
+        autoDetect();
+      }
+    },
+    place(point) {
+      if (!moving || busy) return false;
+      const s = state(), r = rect(), vp = viewport();
+      if (!s || !s.person() || !r || !vp) return false;
+      if (point.x < 13 || point.x > vp.w - 13 || point.y < 13 || point.y > vp.h - 13) return true;
+      if (markerHitsHead(point, s.people(), r, 26)) {
+        notify("Не ставте цифру на голову чи обличчя — клацніть трохи вище або збоку.");
+        return true;
+      }
+      s.person().marker = {x:(point.x - r.left) / r.width, y:(point.y - r.top) / r.height};
+      moving = false;
+      render();
+      return true;
+    }
+  };
+}
+
+module.exports = {createPeoplePanel, profilePreset};

@@ -677,27 +677,9 @@ def detect_faces(pixels, width, height):
     faces, detector_name = cross_validate(candidates)
     before_q = len(faces)
     faces = face_quality_filter(faces, arr)
-    # Підказка «хто на фото» ОДРАЗУ після пошку облич (без ретуші):
-    # beard-оцінка по кожній рамці → man/woman. Дитину рушій поки не відрізняє.
-    for f in faces:
-        try:
-            bs = _beard_score(arr, (f["x"], f["y"], f["w"], f["h"]))
-            f["beard"] = round(bs, 3)
-            f["subject"] = "man" if bs > 0.22 else "woman"
-        except Exception:
-            f["subject"] = "woman"
-    # 1.6.9: ДИТИНА у групі — помітно менше обличчя за медіанне «доросле»
-    # і без щетини. Тільки при 2+ обличчях (одиночний портрет не з чого
-    # порівнювати — чесно лишається woman, вибір вручну).
-    if len(faces) >= 2:
-        import numpy as _np
-        areas = [f["w"] * f["h"] for f in faces]
-        med = float(_np.median(areas))
-        for f in faces:
-            if f["subject"] == "woman" and float(f.get("beard") or 0) < 0.08 and (f["w"] * f["h"]) < 0.55 * med:
-                f["subject"] = "child"
-    log(f"Фінал: {len(faces)} рамок (з {before_q}; фальш-детекцій відсіяно: {before_q - len(faces)}) · {detector_name}"
-        + (" · хто: " + ", ".join(f.get("subject", "?") for f in faces) if faces else ""))
+    # Оцінка затемнення не визначає ні стать, ні вік: не видаємо здогад
+    # за факт. Тип людини вибирається вручну в панелі.
+    log(f"Фінал: {len(faces)} облич (з {before_q}; фальш-детекцій відсіяно: {before_q - len(faces)}) · {detector_name} · тип вручну")
     return faces, detector_name, attempts, int((time.time() - total_t0) * 1000)
 
 
@@ -837,7 +819,7 @@ def retouch_skin(pixels, width, height, faces_in, strength=35):
 # moles=0 ЗА ЗАМОВЧУВАННЯМ → родинки ЗАЛИШАЮТЬСЯ (користувач сам вмикає їх прибирання).
 
 ENGINE_VERSION = "1.0.0-beta"
-ENGINE_BUILD = "1.7.1"   # мітка збірки: панель звіряє її зі своєю (build-версія)
+ENGINE_BUILD = "2.0.4"   # мітка збірки: панель звіряє її зі своєю (build-версія)
 DEBUG_DUMP = os.environ.get("RS_DEBUG_DUMP", "") == "1"   # дамп фото на диск ТІЛЬКИ за явним дозволом
 PIPELINE_LOCK = threading.Lock()   # 1.6.7: ThreadingHTTPServer + спільні моделі → серіалізуємо важкі запити
 _MP_TASK_DET = None                # кеш mediapipe task-детектора (створюється один раз)
@@ -925,7 +907,10 @@ def _apply_smoothing(running, skin, smoothing, texture):
     out = low + high * (texture / 100.0)
     out = np.where(skin[..., None] > 0, out, running)
     diff = np.mean(np.abs(out - running), axis=2)
-    alpha = ((skin > 0) & (diff > 2))
+    # Захист текстури 90–95% робить зміну невеликою: поріг у 2 рівні
+    # відкидав майже всі пікселі, особливо для профілю дитини й чоловіка.
+    # Відсікаємо лише субпіксельний шум, не торкаючись ділянок поза маскою.
+    alpha = ((skin > 0) & (diff > 0.25))
     return out, alpha.astype(np.uint8)
 
 
@@ -1411,98 +1396,36 @@ def retouch_pipeline(pixels, width, height, faces_in, params, skin_ref=None, per
     return layers, spots_total, new_skin_ref, {"subject": subject_eff, "beard": (guess or {}).get("beard")}
 
 
-def preview_mask_reply(data):
-    """КНОПКА «ДЕ РЕТУШ?» (нове у 1.5.0): повертає PNG-маску ПО ПРЕВ'Ю:
-    зелений = тут буде ретуш (шкіра в зонах), червоний = не торкаємось.
-    Шкіра: евристика тону (Cr/Cb) ∪ розширені рамки облич; все інше червоніє
-    напівпрозоро. Розмір = прев'ю → в панелі кладеться точно над фото."""
-    import base64
-    buf = base64.b64decode(data.get("jpeg") or "")
-    if not buf or np is None or cv2 is None:
-        return {"ok": False, "error": "немає прев'ю або бібліотек"}
-    bgr = cv2.imdecode(np.frombuffer(buf, dtype=np.uint8), cv2.IMREAD_COLOR)
-    if bgr is None:
-        return {"ok": False, "error": "jpeg не розпізнано"}
-    arr = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)   # imdecode дає BGR — конвеєр працює в RGB
-    if max(arr.shape[0], arr.shape[1]) > 12000 or arr.shape[0] * arr.shape[1] > 80000000:
-        return {"ok": False, "error": "зображення завелике (jpeg-бомба відхилено)"}   # 1.6.8 (п.1.2)
-    h, w = arr.shape[:2]
-    ycrcb = cv2.cvtColor(arr, cv2.COLOR_RGB2YCrCb).astype(np.float32)
-    Y, Cr, Cb = ycrcb[:, :, 0], ycrcb[:, :, 1], ycrcb[:, :, 2]
-    # Еталон шкіри — ІЗ ЦЕНТРУ РАМКИ ОБЛИЧЧЯ (якщо є): фон може переважати
-    # у кадрі, і тоді глобальна медіана брала б колір фону за «шкіру».
-    refCr, refCb = 145.0, 108.0
-    try:
-        f0 = (data.get("faces") or [None])[0]
-        if f0:
-            fx, fy, fw, fh = float(f0.get("x", 0)), float(f0.get("y", 0)), float(f0.get("w", 0)), float(f0.get("h", 0))
-            cx0, cx1 = max(0, int((fx + 0.20 * fw) * w)), min(w, int((fx + 0.80 * fw) * w))
-            cy0, cy1 = max(0, int((fy + 0.15 * fh) * h)), min(h, int((fy + 0.55 * fh) * h))
-            sub = ycrcb[cy0:cy1, cx0:cx1]
-            sub = sub[sub[:, :, 0] > 35]
-            if sub.size:
-                refCr, refCb = float(np.median(sub[:, 1])), float(np.median(sub[:, 2]))
-    except Exception:
-        pass
-    if refCr == 145.0 and refCb == 108.0:
-        m = (Y > 35)
-        if m.any():
-            refCr, refCb = float(np.median(Cr[m])), float(np.median(Cb[m]))
-    skin = ((np.abs(Cr - refCr) < 20) & (np.abs(Cb - refCb) < 20) & (Y > 35)).astype(np.uint8)
-    k = np.ones((5, 5), np.uint8)
-    skin = cv2.morphologyEx(skin, cv2.MORPH_CLOSE, k)
-    skin = cv2.morphologyEx(skin, cv2.MORPH_OPEN, k)
-    zone = skin.astype(np.float32)
-    faces_in = data.get("faces") or []
-    for f in faces_in:
-        try:
-            x, y, ww, hh = float(f.get("x", 0)), float(f.get("y", 0)), float(f.get("w", 0)), float(f.get("h", 0))
-            x0, x1 = max(0, int((x - 0.25 * ww) * w)), min(w, int((x + ww + 0.25 * ww) * w))
-            y0, y1 = max(0, int((y - 0.20 * hh) * h)), min(h, int((y + hh + 0.40 * hh) * h))
-            zone[y0:y1, x0:x1] = np.maximum(zone[y0:y1, x0:x1], 1.0)
-        except Exception:
-            pass
-    # 1.7.0: маска ПОВИННА показувати саме вибір. Раніше «шкіра за кольором»
-    # шукалась по ВСЬОМУ фото → вибрана одна людина, а зеленіло всіх. Тепер
-    # коли панель надіслала список облич, дозволена зона = розширені рамки
-    # ЛИШЕ ЦИХ людей (обличчя ± запас: шия/плечі/руки поруч).
-    if faces_in:
-        allowed = np.zeros((h, w), np.float32)
-        for f in faces_in:
-            try:
-                x, y, ww, hh = float(f.get("x", 0)), float(f.get("y", 0)), float(f.get("w", 0)), float(f.get("h", 0))
-                x0 = max(0, int((x - 0.35 * ww) * w)); x1 = min(w, int((x + ww + 0.35 * ww) * w))
-                y0 = max(0, int((y - 0.25 * hh) * h)); y1 = min(h, int((y + hh + 1.00 * hh) * h))
-                allowed[y0:y1, x0:x1] = 1.0
-            except Exception:
-                pass
-        allowed = cv2.GaussianBlur(allowed, (61, 61), 0)
-        zone = zone * (allowed > 0.2)
-    zone = cv2.GaussianBlur(zone, (31, 31), 0)
-    green = np.clip(zone, 0, 1) > 0.35
-    out = np.zeros((h, w, 4), dtype=np.uint8)
-    out[green] = (60, 200, 110, 130)          # ЗЕЛЕНИЙ: тут буде ретуш
-    out[~green] = (225, 70, 60, 70)           # ЧЕРВОНИЙ напівпрозорий: не торкаємось
-    okpng, png = cv2.imencode(".png", cv2.cvtColor(out, cv2.COLOR_RGBA2BGRA))
-    if not okpng:
-        return {"ok": False, "error": "png encode failed"}
-    return {"ok": True, "png": base64.b64encode(png.tobytes()).decode("ascii"), "width": w, "height": h}
-
-
 def auto_preset_reply(data):
     """АВТО-ПРЕСЕТ під кадр (як у референсі «Авто: підбирати пресет під кадр»):
-    темність фону (середня яскравість прев'ю) + розмір найбільшого обличчя
-    (нормалізовані w*h) → ближній/середній/дальній план і темний ключ."""
+    темність фону (середня яскравість прев'ю) + площі/висоти обличчя
+    (нормалізовані w*h, h, y) → ближній/середній/дальній план і темний ключ.
+
+    2.0.4: «дальній план» = у кадрі є верх голови і пальці ніг (повної
+    постать). Такий кадр майже завжди має маленьке обличчя, що стоїть
+    блиску до верху кадру і не сягає нижче середини — це саме та
+    ознака, яку розвідка робить з нормалізованих рамок обличчя."""
     import base64
     depth = "medium"
     try:
         area = 0.0
+        height = 0.0
+        top = 1.0
         for f in (data.get("faces") or []):
             w = float(f.get("w") or f.get("width") or 0)
             h = float(f.get("h") or f.get("height") or 0)
+            y = float(f.get("y") if f.get("y") is not None else (f.get("top") or 0))
             area = max(area, w * h)
-        if area >= 0.10:
+            height = max(height, h)
+            top = min(top, y)
+        if area >= 0.10 or height >= 0.35:
             depth = "close"
+        elif height >= 0.18:
+            depth = "medium"
+        elif top < 0.40 and top + height <= 0.60:
+            # Обличчя маленьке й ближче до верху кадру, а не перекриває
+            # середину — верх голови в кадрі, тіло й пальці ніг нижче.
+            depth = "far"
         elif area >= 0.035:
             depth = "medium"
         else:
@@ -1622,23 +1545,61 @@ class Handler(BaseHTTPRequestHandler):
 
     MAX_BODY = 64 * 1024 * 1024   # 1.6.7: ліміт тіла запиту (захист від сміттєвих запитів)
 
+    def _drain(self, length):
+        """Витягнути тело запиту повністю, навіть перед помилкою.
+
+        Без цього Windows/Winsock скидає з'єднання (RST), і UXP повертає
+        непідробно «Network request failed» замість нашого повідомлення."""
+        remaining = length
+        while remaining > 0:
+            part = self.rfile.read(min(remaining, 65536))
+            if not part:
+                break
+            remaining -= len(part)
+
     def do_POST(self):
         path = self.path.split("?")[0]
         if not self._security_check():
             return
+        length = 0
         try:
-            if int(self.headers.get("Content-Length") or 0) > self.MAX_BODY:
-                self._json(413, {"ok": False, "error": "запит надто великий (ліміт 64 МБ)"})
-                return
+            length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             pass
+        try:
+            if length > self.MAX_BODY:
+                self._drain(length)
+                self._json(413, {"ok": False, "error": "запит надто великий (ліміт 64 МБ)"})
+                return
+        except Exception:
+            pass
+        if path in ("/workflow/photo_chunk", "/workflow/start", "/workflow/poll"):
+            try:
+                from people_workflow import JOBS
+                length = int(self.headers.get("Content-Length") or 0)
+                if length <= 0 or length > self.MAX_BODY:
+                    raise ValueError("Невірний розмір запиту")
+                data = json.loads(self.rfile.read(length).decode("utf-8"))
+                if not isinstance(data, dict):
+                    raise ValueError("Очікується об'єкт JSON")
+                if path.endswith("/photo_chunk"):
+                    self._json(200, JOBS.upload_photo_chunk(data))
+                    return
+                result = JOBS.start(data) if path.endswith("/start") else JOBS.poll(data.get("job_id"))
+                self._json(200, result)
+            except (ValueError, TypeError) as error:
+                self._json(400, {"ok": False, "error": str(error)})
+            except Exception as error:
+                log("ПОМИЛКА workflow:", type(error).__name__)
+                self._json(500, {"ok": False, "error": "Помилка нового процесу"})
+            return
         if path == "/retouch-skin":
             self._handle_retouch()   # 1.6.8: лок ВНУТРІ після читання тіла (подвійний лок = дедлок)
             return
         if path == "/settings":
             try:
-                length = int(self.headers.get("Content-Length") or 0)
                 if length > 16384:
+                    self._drain(length)
                     self._json(413, {"ok": False, "error": "налаштування надто великі (ліміт 16 КБ)"})
                     return
                 raw = self.rfile.read(length) if length else b""
@@ -1647,20 +1608,8 @@ class Handler(BaseHTTPRequestHandler):
                 log("ПОМИЛКА /settings:", repr(error))
                 self._json(500, {"ok": False, "error": str(error)})
             return
-        if path == "/preview_mask":
-            try:
-                length = int(self.headers.get("Content-Length") or 0)
-                raw = self.rfile.read(length) if length else b"{}"
-                data = json.loads(raw.decode("utf-8", "replace"))
-                with PIPELINE_LOCK:
-                    self._json(200, preview_mask_reply(data))
-            except Exception as error:
-                log("ПОМИЛКА /preview_mask:", repr(error))
-                self._json(500, {"ok": False, "error": str(error)})
-            return
         if path == "/auto_preset":
             try:
-                length = int(self.headers.get("Content-Length") or 0)
                 raw = self.rfile.read(length) if length else b"{}"
                 data = json.loads(raw.decode("utf-8", "replace"))
                 self._json(200, auto_preset_reply(data))
@@ -1669,10 +1618,10 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(500, {"ok": False, "error": str(error)})
             return
         if path != "/detect":
+            self._drain(length)
             self._json(404, {"ok": False, "error": f"Невідомий шлях {path}"})
             return
         try:
-            length = int(self.headers.get("Content-Length") or 0)
             raw = self.rfile.read(length)
             log(f"POST /detect · Content-Type={self.headers.get('Content-Type')} · {length} байт тіла")
             payload = json.loads(raw.decode("utf-8", "replace"))
@@ -1786,7 +1735,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    log(f"Запуск локального рушія Retouch Studio 1.0.0-beta (збірка 1.7.1) · python {sys.version.split()[0]}")
+    log(f"Запуск локального рушія Retouch Studio 1.0.0-beta (збірка {ENGINE_BUILD}) · python {sys.version.split()[0]}")
     info = model_info()
     if "size" in info:
         log(f"Модель (тільки читання): {info['path']} · {info['size']} байт · sha1 {info['sha1_8']} · "
