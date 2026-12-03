@@ -2,7 +2,7 @@
 <html lang="uk">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Retouch Studio 2.0.10</title><link rel="stylesheet" href="styles.css">
+<title>Retouch Studio 2.0.11</title><link rel="stylesheet" href="styles.css">
 </head>
 <body>
   <main class="launcher launcher-mini">
@@ -44,7 +44,7 @@
         </section>
         <aside class="settings">
           <section id="peopleWorkflow" class="group">
-            <h2>Люди · новий процес 2.0.10</h2>
+            <h2>Люди · новий процес 2.0.11</h2>
             <p id="workflowStatus">Завантажую фото…</p>
             <button id="workflowResume" class="tool" style="display:none">Продовжити очікування завдання</button>
             <button id="workflowSeparate" class="tool" style="display:none">Разділити людей</button>
@@ -55,29 +55,37 @@
               <button id="workflowChooseM" class="tool">Вибрати RTMDet M</button>
               <button id="workflowChooseX" class="tool">Вибрати RTMDet X</button>
             </div>
-            <div id="workflowPeople"></div>
+            <details id="workflowAdvanced" class="group workflow-advanced">
+              <summary>Додатково · якщо є збій</summary>
+              <p class="advanced-note">Запасний вибір людини, якщо цифри на фото не реагують.</p>
+              <div id="workflowPeople"></div>
+              <button id="workflowMove" class="tool" style="display:none">Переставити цифру · клік над головою</button>
+              <p id="workflowSelectionDebug" class="advanced-note">Натискань на цифри ще не зафіксовано.</p>
+              <button id="workflowLogButton" class="tool" type="button">Відкрити журнал</button>
+            </details>
             <button id="workflowAdd" class="tool" style="display:none">Додати пропущену людину · ласо</button>
             <button id="workflowRemove" class="tool" style="display:none">Прибрати зайве виявлення</button>
-            <button id="workflowMove" class="tool" style="display:none">Переставити цифру · клік над головою</button>
             <button id="workflowBack" class="tool" style="display:none">Повернутися до перевірки кількості</button>
             <button id="workflowReset" class="tool">Скасувати всі дії</button>
             <button id="workflowCancelReset" class="tool" style="display:none">Скасувати скидання</button>
             <p class="hint">Кнопки з'являються за станом — жодна не «глуха». Клік по цифрі над головою вибирає людину. Підтвердивши людину, з'являться повзунки ретуші і кнопка «Применити». Маски M/X і правки зберігаються окремо в пам'яті до закриття панелі.</p>
           </section>
-          <h1>Налаштування ретуші</h1>
-          <p class="intro">Попередній перегляд змінюється окремо від оригіналу</p>
           <section class="group" id="subjectGroup" style="display:none"><h2>Хто на фото</h2><label class="preset preset-panel"><select id="subjectSelect" title="Оберіть профіль цієї людини вручну">
             <option value="unknown">Тип людини — оберіть вручну</option>
             <option value="woman">Жінка</option>
             <option value="man">Чоловік</option>
             <option value="child">Дитина</option>
           </select></label><div id="subjectInfo" class="subject-info"></div><div class="hint">Раніше авто помилково вгадувало тип за тінями; тепер оберіть його вручну для кожної людини.</div></section>
-          <section class="group"><h2>Зони ретуші</h2><div class="zone-warning">Стару маску за прямокутною ділянкою прибрано. Маски людей перевіряються у верхньому блоці. Виділення шкіри та ретуш ще недоступні.</div><div class="check-grid"><label><input type="checkbox" id="skinAllOn" disabled> Уся шкіра</label><label><input type="checkbox" id="faceOn" checked disabled> Обличчя (обов’язково)</label><label><input type="checkbox" id="neckOn" checked> Шия</label><label><input type="checkbox" id="handsOn" disabled> Руки</label><label><input type="checkbox" id="legsOn" disabled> Ноги</label></div><div class="hint">Ретуш тимчасово недоступна, поки не буде перевіреного виділення людини.</div></section>
+          <details id="retouchSettings" class="group retouch-settings">
+            <summary>Налаштування ретуші</summary>
+            <p class="intro">Попередній перегляд змінюється окремо від оригіналу</p>
+          <details id="retouchZones" class="group"><summary>Зони ретуші</summary><div class="zone-warning">Стару маску за прямокутною ділянкою прибрано. Маски людей перевіряються у верхньому блоці. Виділення шкіри та ретуш ще недоступні.</div><div class="check-grid"><label><input type="checkbox" id="skinAllOn" disabled> Уся шкіра</label><label><input type="checkbox" id="faceOn" checked disabled> Обличчя (обов’язково)</label><label><input type="checkbox" id="neckOn" checked> Шия</label><label><input type="checkbox" id="handsOn" disabled> Руки</label><label><input type="checkbox" id="legsOn" disabled> Ноги</label></div><div class="hint">Ретуш тимчасово недоступна, поки не буде перевіреного виділення людини.</div></details>
           <details class="group effect-group" open><summary>Шкіра</summary><div class="slider-row"><span>Сила згладжування</span><output id="smoothingOut">35%</output></div><input class="setting-slider" data-output="smoothingOut" type="range" min="0" max="100" value="35"><div class="hint"><b>Ідеал:</b> шкіра рівна й шовковиста, але при наближенні 100% ПОРИ ВИДНО. «Пластик»/воскове обличчя = забагато, зменшуй. <b>Тест:</b> дивись на щіку при 100%.</div><div class="slider-row"><span>Прибрати жирний блиск</span><output id="mattifyOut">0%</output></div><input class="setting-slider" data-output="mattifyOut" type="range" min="0" max="100" value="0"><div class="hint"><b>Ідеал:</b> лоб і ніс матові, світлотінь лишилась (не плоский тон), шкіра не стала темнішою загалом. <b>Тест:</b> фото зі спалахом, де лоб «світиться».</div><div class="slider-row"><span>Пом'якшення зморшок</span><output id="wrinklesOut">0%</output></div><input class="setting-slider" data-output="wrinklesOut" type="range" min="0" max="100" value="0"><div class="hint"><b>Ідеал:</b> глибокі лінії м'якші, але характерні зморшки (посмішка, між бровами) ЛИШИЛИСЬ. 0% — не чіпати взагалі.</div><div class="slider-row"><span>Сила очищення</span><output id="blemishOut">0%</output></div><input class="setting-slider" data-output="blemishOut" type="range" min="0" max="100" value="0"><div class="hint"><b>Ідеал:</b> прищів немає, а текстура ШКІРИ НАВКОЛО не постраждала. Після прибрання дивись на місце прищу при 100%.</div><div class="slider-row"><span>Прибрати родинки</span><output id="molesOut">0%</output></div><input class="setting-slider" data-output="molesOut" type="range" min="0" max="100" value="0"><div class="hint"><b>Ідеал:</b> родинки НА МІСЦІ — це норма і характер. Повзунок тільки якщо клієнт сам попросив прибрати конкретну.</div><div class="slider-row"><span>Прибрати почервоніння</span><output id="rednessOut">0%</output></div><input class="setting-slider" data-output="rednessOut" type="range" min="0" max="100" value="0"><div class="hint"><b>Ідеал:</b> тон шкіри рівний і здоровий (щоки/ніс не «горять»), але губи й волосся НЕ знебарвлені.</div><div class="slider-row"><span>Dodge · висвітлити</span><output id="dodgeOut">0%</output></div><input class="setting-slider" data-output="dodgeOut" type="range" min="0" max="100" value="0"><div class="slider-row"><span>Burn · затемнити</span><output id="burnOut">0%</output></div><input class="setting-slider" data-output="burnOut" type="range" min="0" max="100" value="0"><div class="slider-row"><span>Зберегти текстуру шкіри</span><output id="textureOut">90%</output></div><input class="setting-slider" data-output="textureOut" type="range" min="0" max="100" value="90"><div class="hint"><b>Ідеал (90%):</b> при 100% збільшенні пори видно. Це ЗАХИСТ від «пластику», не ефект — тримай 85–95%.</div></details>
           <details class="group effect-group"><summary>Очі й усмішка</summary><div class="slider-row"><span>Очі · виразність і судини</span><output id="eyeGlowOut">0%</output></div><input class="setting-slider" data-output="eyeGlowOut" type="range" min="0" max="100" value="0"><div class="hint"><b>Ідеал:</b> погляд привертає увагу, білки чисто-білі БЕЗ червоних ниток, райдужка жива (не пересвітлена). <b>Тест:</b> збільшити око на 200%.</div><div class="slider-row"><span>Зуби · білизна</span><output id="teethOut">0%</output></div><input class="setting-slider" data-output="teethOut" type="range" min="0" max="100" value="0"><div class="hint"><b>Ідеал:</b> зуби природно-білі («здорові», не телевізорно-сині), губи і контур рота НЕ змінені. <b>Погано:</b> зуби світліші за білки очей — забагато.</div><div class="slider-row"><span>Тіні під очами</span><output id="eyesOut">0%</output></div><input class="setting-slider" data-output="eyesOut" type="range" min="0" max="100" value="0"><div class="hint"><b>Ідеал:</b> кола під очами блідіші на 25–50%, очі «відкрились», але не «запливли». <b>Погано:</b> сірий відлив або штучна світла смуга.</div></details>
           <details class="group effect-group"><summary>Форма обличчя</summary><div class="slider-row"><span>Контур · об'єм (скули/щелепа)</span><output id="volumeOut">0%</output></div><input class="setting-slider" data-output="volumeOut" type="range" min="0" max="100" value="0"><div class="hint"><b>Ідеал:</b> обличчя «скульптурне» — вилички читаються, щелепа підкреслена, тінь м'яка як після макіяжу. <b>Погано:</b> брудні смуги під виличками — зменшуй.</div><div class="slider-row"><span>Підборіддя · підняти (легка деформація)</span><output id="chinOut">0%</output></div><input class="setting-slider" data-output="chinOut" type="range" min="0" max="100" value="0"><div class="hint"><b>Ідеал:</b> лінія щелепи чіткіша, другого підборіддя менше, фон/шия НЕ «попливли». <b>Тест:</b> профіль + анфас; >30% = викривлення.</div></details>
           <details class="group effect-group"><summary>Різкість</summary><div class="slider-row"><span>Сила різкості</span><output id="sharpOut">0%</output></div><input class="setting-slider" data-output="sharpOut" type="range" min="0" max="100" value="0"><div class="hint"><b>Ідеал:</b> очі/брови/волосся чіткі, шкіра без «піску». Застосовується ОСТАННЬОЮ — так у професіоналів.</div></details>
           <div class="layer-note">Ретуш створює окремі шари. Перевіряйте результат і межі у Photoshop.</div>
+          </details>
         </aside>
       </div>
       <div class="bottom-bar"><span id="canvasMessage" class="canvas-message">Оберіть людину на фото</span><span id="resolutionInfo">Фото не змінено</span><span class="spacer"></span><button id="cutoutLayerButton" class="tool" disabled title="Створити окремий шар із пікселями вибраної людини та прозорим фоном">Шар виділеного</button><button id="cancelButton" class="tool" title="Скинути маску й ручні правки поточного сеансу, повернутися до початку">Скасувати всі дії</button><button id="applyButton" class="apply" style="background-color:transparent;border-width:0;box-shadow:none" title="Застосувати ретуш обранної людини">Применить ретуш</button></div>

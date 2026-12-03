@@ -1,4 +1,4 @@
-/* 2.0.10 — контекстно-залежна панель перевірки масок.
+/* 2.0.11 — контекстно-залежна панель перевірки масок.
    Жодна «глуха» кнопка: кнопки з'являються/прибираються за станом.
    Ні запису пікселів, ні прямокутних зон. */
 const { WorkflowState, personMarkerPositions, markerHitsHead, markerTouchesMasks } = require("./workflow_state.js");
@@ -153,24 +153,28 @@ function createPeoplePanel(api) {
     s.people().forEach((p, i) => {
       const pos = points[i];
       if (!pos) return; // якщо немає місця поза головою — цифра доступна у списку
-      // Видиме коло окреме від native-кнопки. Кнопка прозора через opacity,
-      // тому UXP може обробляти справжній click, але не малює сіру підкладку.
+      // Звичайна ВИДИМА native-кнопка, як у робочому запасному списку.
+      // Не використовуємо opacity:0: UXP може не приймати такий елемент як ціль кліку.
       const b = document.createElement("div");
       b.setAttribute("data-person-index", String(i));
       b.setAttribute("data-marker-doc", String(s.docId));
       b.className = "person-marker" + (s.selected === i ? " selected" : "");
-      b.textContent = String(i + 1);
+      b.textContent = "";
       b.title = `Людина ${i + 1}${PROFILE_LABELS[p.profile] ? " · " + PROFILE_LABELS[p.profile] : ""}`;
       const hit = document.createElement("button");
       hit.type = "button";
       hit.className = "person-marker-hit";
+      hit.id = "workflowPersonHit" + i;
       hit.textContent = String(i + 1);
       hit.title = b.title;
       hit.setAttribute("aria-label", b.title);
       hit.setAttribute("data-person-index", String(i));
       hit.setAttribute("data-marker-doc", String(s.docId));
       hit.tabIndex = busy ? -1 : 0;
-      hit.style.opacity = "0";
+      hit.style.opacity = "1";
+      hit.style.backgroundColor = "transparent";
+      hit.style.borderWidth = "0";
+      hit.style.boxShadow = "none";
       b.appendChild(hit);
       b.style.left = `${Math.round(r.left + pos.x)}px`;
       b.style.top = `${Math.round(r.top + pos.y)}px`;
@@ -548,6 +552,9 @@ function createPeoplePanel(api) {
     notify("Сеанс скинуто — можете почати з нуля.");
   });
   $(`workflowCancelReset`).addEventListener("click", () => { resetFor = null; render(); });
+  if ($("workflowLogButton")) $("workflowLogButton").addEventListener("click", () => {
+    if (api.openLog) api.openLog();
+  });
 
   // Запам'ятовуємо ручні налаштування одразу.
   document.querySelectorAll(".setting-slider").forEach(el => el.addEventListener("input", saveSettings));
@@ -559,6 +566,17 @@ function createPeoplePanel(api) {
     render, layout, showProfile, autoDetect, showMarkers,
     getState: () => state(),
     isBusy: () => busy || !!pendingJob,
+    // Діагностика зберігається лише в панелі; вона не розгортає додаткове меню.
+    reportMarkerInput(event, point, handled) {
+      const vp = viewport();
+      if (!handled && (!point || !vp || point.x < 0 || point.y < 0 || point.x > vp.w || point.y > vp.h)) return;
+      const s = state(), debug = $("workflowSelectionDebug");
+      const where = point ? `x ${Math.round(point.x)}, y ${Math.round(point.y)}` : "натискання кнопки без координат";
+      const result = handled ? `цифру розпізнано; поточна людина ${s ? s.selected+1 : "—"}` : "цифру не розпізнано";
+      const text = `${event.type || "Натискання"}: ${where}; ${result}.`;
+      if (debug) debug.textContent = text;
+      log("ЦИФРИ: " + text);
+    },
     // Вибір за target працює і з клавіатурою / native-click без clientX.
     handleMarkerEvent(event) {
       const s = state();
@@ -588,7 +606,7 @@ function createPeoplePanel(api) {
     },
     hasSessionMask() { const s = state(); return !!(s && s.general); },
     resetAll() {
-      // 2.0.10: закриття × або «Скасувати всі дії» — чисте скидання сеансу.
+      // 2.0.11: закриття × або «Скасувати всі дії» — чисте скидання сеансу.
       sessions.forEach((s, id) => sessions.set(id, new WorkflowState(id)));
       resetFor = null; moving = false; pendingJob = null;
       hideProgress();

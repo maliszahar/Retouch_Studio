@@ -35,7 +35,7 @@ state.addVariant("M",{people:[0.2,0.65].map((x,i)=>({mask:`MASK_${i}`,overlay:`O
   head:{x,y:.35,w:.1,h:.1},maskCoverage:grid}))});
 panel.render();
 function native(index){return $("workflowMarkers").children[index].children[0];}
-assert.strictEqual(native(1).tag,"button");assert.strictEqual(native(1).style.opacity,"0");
+assert.strictEqual(native(1).tag,"button");assert.strictEqual(native(1).style.opacity,"1"); // 2.0.11: visible native button, transparent background
 native(1).trigger("click"); // жодного clientX і bubbling, лише прямий native click
 assert.strictEqual(state.selected,1);assert.strictEqual(state.person().mask,"MASK_1");
 assert($("workflowOverlay").src.endsWith("OVERLAY_1"));
