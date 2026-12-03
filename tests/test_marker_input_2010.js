@@ -35,7 +35,10 @@ state.addVariant("M",{people:[0.2,0.65].map((x,i)=>({mask:`MASK_${i}`,overlay:`O
   head:{x,y:.35,w:.1,h:.1},maskCoverage:grid}))});
 panel.render();
 function native(index){return $("workflowMarkers").children[index].children[0];}
-assert.strictEqual(native(1).tag,"button");assert.strictEqual(native(1).style.opacity,"1"); // 2.0.11: visible native button, transparent background
+assert.strictEqual(native(1).tag,"span"); // 2.0.12: no native button / gray widget
+assert.strictEqual($("workflowMarkers").children[1].tag,"div");
+assert.strictEqual($("workflowMarkers").style.width,"500px");
+assert.strictEqual($("workflowMarkers").style.height,"500px");
 native(1).trigger("click"); // жодного clientX і bubbling, лише прямий native click
 assert.strictEqual(state.selected,1);assert.strictEqual(state.person().mask,"MASK_1");
 assert($("workflowOverlay").src.endsWith("OVERLAY_1"));
@@ -53,7 +56,7 @@ const frame={onpointerdown:null, // UXP повідомляє про pointer-пі
   getBoundingClientRect:()=>({left:100,top:50}),
   addEventListener(type,fn){listeners.frame[type]=fn;}};
 const context={frameEl:frame,peoplePanel:panel,dragging:{sx:0},isWorkspaceOpen:()=>true,
-  window:{scrollX:0,scrollY:0},document:{addEventListener(type,fn,capture){assert.strictEqual(capture,true);listeners.document[type]=fn;}}};
+  $: $,window:{scrollX:0,scrollY:0},document:{addEventListener(type,fn,capture){assert.strictEqual(capture,true);listeners.document[type]=fn;}}};
 vm.createContext(context);
 const local=main.slice(main.indexOf("function localPoint(event)"),main.indexOf("function photoFraction"));
 const router=main.slice(main.indexOf("function handlePersonMarkerEvent("),main.indexOf("/* Перетягування (панорама)"));
@@ -64,6 +67,13 @@ assert.deepStrictEqual(Object.keys(listeners.frame).sort(),["click","mousedown",
 const event={target:native(0),preventDefault(){this.prevented=true;},stopPropagation(){this.stopped=true;}};
 listeners.document.click(event);assert.strictEqual(state.selected,0);
 assert(event.prevented && event.stopped);assert.strictEqual(context.dragging,null);
+// Прямий click на фото без bubbling/capture теж має вибирати цифру.
+const photoHandlers = $("photoImage").events;
+const visibleMarker = $("workflowMarkers").children[1];
+photoHandlers.click[photoHandlers.click.length-1]({target:$("photoImage"),
+  clientX:100+parseFloat(visibleMarker.style.left)+14,
+  clientY:50+parseFloat(visibleMarker.style.top)+14,preventDefault(){},stopPropagation(){}});
+assert.strictEqual(state.selected,1);
 // Capture не реалізований: frame отримує лише mouse, координати pageX/pageY.
 const wrapper=$("workflowMarkers").children[1];
 const x=parseFloat(wrapper.style.left)+14, y=parseFloat(wrapper.style.top)+14;

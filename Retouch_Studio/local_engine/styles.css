@@ -143,7 +143,7 @@ output.show{opacity:1}
 #applyButton:active{background-color:transparent;background:transparent;border:0;outline:0;box-shadow:none}
 #applyButton:disabled{background-color:transparent;background:transparent;border:0;color:#999}
 
-/* 2.0.11: прозорі кола з цифрами над головами, без сірої заливки. */
+/* 2.0.12: прозорі кола з цифрами над головами, без сірої заливки. */
 #workflowOverlay{position:absolute;max-width:none;max-height:none;pointer-events:none;z-index:1;object-fit:fill}
 #workflowMarkers{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:auto;z-index:3}
 #workflowMarkers .person-marker{pointer-events:auto;position:absolute;box-sizing:border-box;appearance:none;background-color:transparent;background:transparent;border:1px solid #cfd4dd;outline:0;box-shadow:none;color:#cfd4dd;border-radius:50%;width:28px;min-width:28px;height:28px;padding:0;line-height:26px;font-weight:700;font-size:14px;text-align:center;cursor:pointer}
@@ -172,7 +172,7 @@ output.show{opacity:1}
 #workflowCancelReset{border:0;outline:0;box-shadow:none}
 #workflowResume{border:0;outline:0;box-shadow:none}
 
-/* 2.0.11: зрозуміла поточна дія посередині шапки, навпроти назви фото. */
+/* 2.0.12: зрозуміла поточна дія посередині шапки, навпроти назви фото. */
 #workspaceActivity{position:absolute;left:35%;right:23%;top:0;height:36px;display:flex;align-items:center;justify-content:center;gap:8px;pointer-events:none;color:#e8d9b0;font-size:11px}
 #workspaceActivityText{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #workspaceProgress{flex-shrink:0;margin-left:0}
@@ -183,16 +183,17 @@ output.show{opacity:1}
 #cutoutLayerButton:disabled{color:#999}
 
 /* Видима native-кнопка без заливки; контур кола малює батьківський div. */
-#workflowMarkers .person-marker-hit{position:absolute;left:0;top:0;width:100%;height:100%;margin:0;padding:0;opacity:1;pointer-events:auto;background-color:transparent;background:transparent;border:0;outline:0;box-shadow:none;color:inherit;font:inherit;line-height:26px;text-align:center;cursor:pointer}
 /* Повноекранний прозорий контейнер маркерів не має перекривати повтор читання фото. */
 .image-frame .loading{z-index:5}
 
-#workflowPersonHit0,#workflowPersonHit1,#workflowPersonHit2,#workflowPersonHit3,#workflowPersonHit4,#workflowPersonHit5,#workflowPersonHit6,#workflowPersonHit7,#workflowPersonHit8,#workflowPersonHit9,#workflowPersonHit10,#workflowPersonHit11,#workflowPersonHit12,#workflowPersonHit13,#workflowPersonHit14,#workflowPersonHit15,#workflowPersonHit16,#workflowPersonHit17,#workflowPersonHit18,#workflowPersonHit19{background-color:transparent;background:transparent;border:0;outline:0;box-shadow:none}
-#workflowPersonHit0:hover,#workflowPersonHit1:hover,#workflowPersonHit2:hover,#workflowPersonHit3:hover,#workflowPersonHit4:hover,#workflowPersonHit5:hover,#workflowPersonHit6:hover,#workflowPersonHit7:hover,#workflowPersonHit8:hover,#workflowPersonHit9:hover,#workflowPersonHit10:hover,#workflowPersonHit11:hover,#workflowPersonHit12:hover,#workflowPersonHit13:hover,#workflowPersonHit14:hover,#workflowPersonHit15:hover,#workflowPersonHit16:hover,#workflowPersonHit17:hover,#workflowPersonHit18:hover,#workflowPersonHit19:hover{background-color:transparent;background:transparent;border:0;outline:0;box-shadow:none}
-#workflowPersonHit0:focus,#workflowPersonHit1:focus,#workflowPersonHit2:focus,#workflowPersonHit3:focus,#workflowPersonHit4:focus,#workflowPersonHit5:focus,#workflowPersonHit6:focus,#workflowPersonHit7:focus,#workflowPersonHit8:focus,#workflowPersonHit9:focus,#workflowPersonHit10:focus,#workflowPersonHit11:focus,#workflowPersonHit12:focus,#workflowPersonHit13:focus,#workflowPersonHit14:focus,#workflowPersonHit15:focus,#workflowPersonHit16:focus,#workflowPersonHit17:focus,#workflowPersonHit18:focus,#workflowPersonHit19:focus{background-color:transparent;background:transparent;border:0;outline:0;box-shadow:none}
-#workflowPersonHit0:active,#workflowPersonHit1:active,#workflowPersonHit2:active,#workflowPersonHit3:active,#workflowPersonHit4:active,#workflowPersonHit5:active,#workflowPersonHit6:active,#workflowPersonHit7:active,#workflowPersonHit8:active,#workflowPersonHit9:active,#workflowPersonHit10:active,#workflowPersonHit11:active,#workflowPersonHit12:active,#workflowPersonHit13:active,#workflowPersonHit14:active,#workflowPersonHit15:active,#workflowPersonHit16:active,#workflowPersonHit17:active,#workflowPersonHit18:active,#workflowPersonHit19:active{background-color:transparent;background:transparent;border:0;outline:0;box-shadow:none}
 #retouchSettings{margin-top:6px}
-#retouchSettings > summary{font-size:13px}
+#retouchSettings > .collapse-toggle{font-size:13px}
 #workflowAdvanced{margin-top:6px;padding:6px 0;border:0;background:transparent}
-#workflowAdvanced > summary{font-size:11px;color:#bfc4cc}
+#workflowAdvanced > .collapse-toggle{font-size:11px;color:#bfc4cc}
 #workflowAdvanced .advanced-note{font-size:10px;color:#aeb4bf;line-height:1.5;white-space:normal;word-wrap:break-word}
+
+/* 2.0.12: UXP — явні кнопки та display, без нативного details/summary. */
+.collapse-toggle{display:block;width:100%;margin:0;padding:6px 4px;text-align:left;font-size:11px;font-weight:700;color:#e1e4ea;background:#2b2e35;border:0;border-radius:0;cursor:pointer}
+.collapse-sign{float:right;color:#bfc4cc}
+.collapse-body{padding-top:4px}
+#workflowMarkers .person-marker-label{display:block;width:26px;height:26px;line-height:26px;margin:0;padding:0;background:transparent;background-color:transparent;color:inherit;text-align:center;font-size:14px;font-weight:700;pointer-events:auto}

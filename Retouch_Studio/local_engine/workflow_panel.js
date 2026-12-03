@@ -1,4 +1,4 @@
-/* 2.0.11 — контекстно-залежна панель перевірки масок.
+/* 2.0.12 — контекстно-залежна панель перевірки масок.
    Жодна «глуха» кнопка: кнопки з'являються/прибираються за станом.
    Ні запису пікселів, ні прямокутних зон. */
 const { WorkflowState, personMarkerPositions, markerHitsHead, markerTouchesMasks } = require("./workflow_state.js");
@@ -147,35 +147,36 @@ function createPeoplePanel(api) {
     clear(area);
     markerTargets = [];
     if (!s || !r) return;
+    // Явні px замість 100%: UXP не завжди розраховує абсолютний flex-шар.
+    const vp = viewport();
+    if (!vp || !vp.w || !vp.h) return;
+    area.style.width = Math.round(vp.w) + "px";
+    area.style.height = Math.round(vp.h) + "px";
+    area.style.display = "block";
     if (s.phase === "auto" && !s.people().length) return;
     if (!s.people().length) return;
     const points = personMarkerPositions(s.people(), r, viewport(), 28, s.general ? [s.general] : []);
     s.people().forEach((p, i) => {
       const pos = points[i];
       if (!pos) return; // якщо немає місця поза головою — цифра доступна у списку
-      // Звичайна ВИДИМА native-кнопка, як у робочому запасному списку.
-      // Не використовуємо opacity:0: UXP може не приймати такий елемент як ціль кліку.
+      // Не native button: Photoshop малює його системну сіру підкладку.
+      // Звичайний div + span, явна геометрія і прямі обробники вводу.
       const b = document.createElement("div");
       b.setAttribute("data-person-index", String(i));
       b.setAttribute("data-marker-doc", String(s.docId));
+      b.setAttribute("role", "button");
+      b.setAttribute("aria-label", `Людина ${i + 1}`);
+      b.tabIndex = busy ? -1 : 0;
       b.className = "person-marker" + (s.selected === i ? " selected" : "");
-      b.textContent = "";
       b.title = `Людина ${i + 1}${PROFILE_LABELS[p.profile] ? " · " + PROFILE_LABELS[p.profile] : ""}`;
-      const hit = document.createElement("button");
-      hit.type = "button";
-      hit.className = "person-marker-hit";
-      hit.id = "workflowPersonHit" + i;
+      const hit = document.createElement("span");
+      hit.className = "person-marker-label";
       hit.textContent = String(i + 1);
-      hit.title = b.title;
-      hit.setAttribute("aria-label", b.title);
       hit.setAttribute("data-person-index", String(i));
       hit.setAttribute("data-marker-doc", String(s.docId));
-      hit.tabIndex = busy ? -1 : 0;
-      hit.style.opacity = "1";
-      hit.style.backgroundColor = "transparent";
-      hit.style.borderWidth = "0";
-      hit.style.boxShadow = "none";
       b.appendChild(hit);
+      b.style.width = "28px";
+      b.style.height = "28px";
       b.style.left = `${Math.round(r.left + pos.x)}px`;
       b.style.top = `${Math.round(r.top + pos.y)}px`;
       // Власний стиль замість сірої системної кнопки UXP.
@@ -190,8 +191,7 @@ function createPeoplePanel(api) {
         if (event.preventDefault) event.preventDefault();
         select(i);
       };
-      // Прямий обробник native-кнопки теж потрібний: UXP може не підняти
-      // її подію до div / фрейму / capture-обробника документа.
+      // Ввід на самому колі та написі без залежності від bubbling.
       [b, hit].forEach(node => {
         ["pointerdown", "mousedown", "click"].forEach(type => node.addEventListener(type, activate));
         node.addEventListener("keydown", event => {
@@ -230,6 +230,9 @@ function createPeoplePanel(api) {
       if (!parent) throw new Error("Немає контейнера маски");
       const next = document.createElement("img");
       next.alt = "Маска вибраної людини";
+      if (api.markerEvent) ["pointerdown", "mousedown", "click"].forEach(type => {
+        next.addEventListener(type, api.markerEvent);
+      });
       next.src = src;
       next.style.display = "none";
       parent.appendChild(next);
@@ -606,7 +609,7 @@ function createPeoplePanel(api) {
     },
     hasSessionMask() { const s = state(); return !!(s && s.general); },
     resetAll() {
-      // 2.0.11: закриття × або «Скасувати всі дії» — чисте скидання сеансу.
+      // 2.0.12: закриття × або «Скасувати всі дії» — чисте скидання сеансу.
       sessions.forEach((s, id) => sessions.set(id, new WorkflowState(id)));
       resetFor = null; moving = false; pendingJob = null;
       hideProgress();
