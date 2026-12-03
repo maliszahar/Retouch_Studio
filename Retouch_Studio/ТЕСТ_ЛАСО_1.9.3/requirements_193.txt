@@ -1,0 +1,12 @@
+# Retouch Studio 1.9.3 - lasso test. Separate environment (.lasso_env), nothing global changes.
+# Exact versions = the ones the self-test passed with (Python 3.12 64-bit, Windows wheels exist).
+numpy==1.26.4
+opencv-python-headless==4.11.0.86
+scikit-image==0.24.0
+pillow==11.3.0
+scipy==1.17.1
+networkx==3.6.1
+imageio==2.38.2
+tifffile==2026.3.3
+lazy-loader==0.6
+packaging==26.4
