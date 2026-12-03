@@ -1,4 +1,4 @@
-/* 2.0.5 — контекстно-залежна панель перевірки масок.
+/* 2.0.6 — контекстно-залежна панель перевірки масок.
    Жодна «глуха» кнопка: кнопки з'являються/прибираються за станом.
    Ні запису пікселів, ні прямокутних зон. */
 const { WorkflowState, personMarkerPositions, markerHitsHead } = require("./workflow_state.js");
@@ -169,9 +169,12 @@ function createPeoplePanel(api) {
 
   // Показати цифри. persistent=true — залишаються видними (після розділення).
   // persistent=false — тимчасово, зникають через 5 секунд (по зміні масштабу).
+  // Після розділення людей (є variant з people) цифри залишаються видними
+  // — не зникають, навіть якщо змінити масштаб.
   function showMarkers(persistent = false) {
     const s = state();
     if (!s || !s.people().length) return;
+    if (s.variant()) persistent = true;
     markersVisible = true;
     if (markerTimer) { clearTimeout(markerTimer); markerTimer = null; }
     renderMarkers();
@@ -515,7 +518,7 @@ function createPeoplePanel(api) {
     getState: () => state(),
     hasSessionMask() { const s = state(); return !!(s && s.general); },
     resetAll() {
-      // 2.0.5: закриття × або «Скасувати всі дії» — чисте скидання сеансу.
+      // 2.0.6: закриття × або «Скасувати всі дії» — чисте скидання сеансу.
       sessions.forEach((s, id) => sessions.set(id, new WorkflowState(id)));
       resetFor = null; moving = false; pendingJob = null;
       hideProgress();

@@ -1,4 +1,4 @@
-/* Синтетичні тести логіки панелі 2.0.5 без Photoshop UXP. */
+/* Синтетичні тести логіки панелі 2.0.6 без Photoshop UXP. */
 const assert = require("assert");
 const fs = require("fs");
 const path = require("path");
@@ -314,12 +314,12 @@ const { createPeoplePanel, profilePreset } = require(path.join(ENGINE, "workflow
   const manifest = JSON.parse(fs.readFileSync(path.join(ENGINE, "manifest.json"), "utf8"));
   const cssNoComments = css.replace(/\/\*[\s\S]*?\*\//g, "");
   assert(!cssNoComments.includes(":not("), "UXP не підтримує :not()");
-  assert.strictEqual(manifest.version, "2.0.5");
-  assert(mainJs.includes('const BUILD_VERSION = "2.0.5";'));
+  assert.strictEqual(manifest.version, "2.0.6");
+  assert(mainJs.includes('const BUILD_VERSION = "2.0.6";'));
   assert(mainJs.includes("РЕТУШ ЗУПИНЕНО"));
   assert(mainJs.includes("Ctrl+-") || mainJs.includes("ctrlKey")); // зум Ctrl+-/Ctrl+.
 
-  console.log("OK: усі перевірки стану 2.0.5, цифр, профілів, 1 та 4 людей і M/X пройшли");
+  console.log("OK: усі перевірки стану 2.0.6, цифр, профілів, 1 та 4 людей і M/X пройшли");
 })().catch(err => {
   console.error(err);
   process.exit(1);

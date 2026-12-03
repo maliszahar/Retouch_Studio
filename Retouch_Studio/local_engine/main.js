@@ -23,11 +23,11 @@ let currentDocument = null;
 let previewImage = null;          // {width, height} джерела прев’ю
 /* НОМЕР ЗБІРКИ: виден у заголовку вікна і в чіпі рушія — щоб завжди було
    видно, яка збірка встановлена (легко перевірити перед відкатом на стару). */
-const BUILD_VERSION = "2.0.5";
+const BUILD_VERSION = "2.0.6";
 let peoplePanel = null;
 let previewDocId = null;
 // Новий протокол масок потребує відповідного рушія.
-const COMPATIBLE_ENGINE_BUILDS = ["2.0.5"];
+const COMPATIBLE_ENGINE_BUILDS = ["2.0.6"];
 let originalPreviewURI = null;    // dataURI/BlobURL оригіналу (ДО ретуші)
 let retouchedPreviewURI = null;   // dataURI композита з шарами ретуші (ПІСЛЯ)
 let previewIsRetouched = false;   // що зараз показано у вікні плагіна
@@ -358,7 +358,7 @@ function updateEngineUi() {
           ? "Ретуш ще не готова: оберіть цифру людини, підтвердіть її та профіль — потім кнопка застосує ретуш."
           : "Рушій не відповідає. НАЖМИ — перевірю ще раз і підкажу, як перезапустити без перезавантаження Photoshop.");
   }
-  /* 2.0.5: «Слой виділеного» — доступна, коли є рушій, документ і
+  /* 2.0.6: «Слой виділеного» — доступна, коли є рушій, документ і
      обранна людина з маску (може створити новий шар). */
   const maskBtn = $("maskLayerButton");
   if (maskBtn) {
@@ -707,10 +707,21 @@ function layoutPhoto() {
   if (peoplePanel) peoplePanel.layout();
   return lastPhotoRect;
 }
+/* 2.0.6: число зуму посередині вікна (де фото). З'являється лише при зміні
+   зуму і зникає через 3 секунди — не завжди видно. */
+let zoomIndicatorTimer = null;
+function showZoomIndicator() {
+  const node = $("zoomIndicator");
+  if (!node) return;
+  node.textContent = `${Math.round(zoom * 100)}%`;
+  node.style.display = "block";
+  if (zoomIndicatorTimer) clearTimeout(zoomIndicatorTimer);
+  zoomIndicatorTimer = setTimeout(() => { node.style.display = "none"; zoomIndicatorTimer = null; }, 3000);
+}
 function setZoom(newZoom, anchor) {
   const { w: fw, h: fh } = frameSize();
   newZoom = Math.min(8, Math.max(0.2, newZoom));
-  if (!lastPhotoRect || !fw || !fh || !previewImage) { zoom = newZoom; $("zoomValue").textContent = `${Math.round(zoom * 100)}%`; return; }
+  if (!lastPhotoRect || !fw || !fh || !previewImage) { zoom = newZoom; showZoomIndicator(); return; }
   const bw = previewImage.width, bh = previewImage.height;
   const resFactor = refW ? bw / refW : 1;
   const baseScale = Math.min(fw / bw, fh / bh) * resFactor;
@@ -728,7 +739,7 @@ function setZoom(newZoom, anchor) {
     panY = (cy - pY * newScale) - (fh - dispH) / 2;
     layoutPhoto();
   }
-  $("zoomValue").textContent = `${Math.round(zoom * 100)}%`;
+  showZoomIndicator();
   scheduleHiRes();
   // Цифри людей з'являються по зміні масштабу, зникають через 5 секунд.
   if (peoplePanel && peoplePanel.showMarkers) peoplePanel.showMarkers();
@@ -1883,9 +1894,9 @@ $("applyButton").addEventListener("click", () => {
   }
   retouchSkinTest();
 });
-/* 2.0.5: «Слой виділеного» — створює новий шар Photoshop із зеленою маску
-   обранної людини. Маска надходить з рушія як raw grayscale, плагін
-   збирає RGBA (зелений, альфа = маска) і записує у новий шар. */
+/* 2.0.6: «Слой виділеного» — вирізає обранну людину з фону на новий шар.
+   Зелений overlay був тільки для наочності; на шарі лежить сам человек
+   (RGB з фото, альфа = маска) із прозорим фоном. */
 $("maskLayerButton").addEventListener("click", () => createMaskLayer());
 async function createMaskLayer() {
   if (!localEngineReady) { recoverEngine(); return; }
@@ -1922,25 +1933,40 @@ async function createMaskLayer() {
     }
     if (!result) throw new Error("Не дочекались відповіді рушія (таймаут 2 хв)");
     const {gray, width, height} = result;
+    // Маска як Uint8Array (1 байт на піксель, 255 = людина).
     const bin = atob(gray);
-    const rgba = new Uint8Array(width * height * 4);
-    for (let i = 0, j = 0; i < bin.length; i++, j += 4) {
-      rgba[j] = 0; rgba[j + 1] = 255; rgba[j + 2] = 0; rgba[j + 3] = bin.charCodeAt(i);
-    }
+    const maskU8 = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) maskU8[i] = bin.charCodeAt(i);
     const layerName = `Виділений об'єкт${s.selected != null ? " · людина " + (s.selected + 1) : ""}`;
     const layer = await ensureModal(async () => {
-      const newLayer = await createPixelLayer(doc0, layerName);
-      const imageData = await imaging.createImageDataFromBuffer(rgba, {
-        width, height, components: 4, colorSpace: "RGB",
-        colorProfile: "sRGB IEC61966-2.1"
-      });
+      // Дані фото Photoshop у пам'яті — на нього ляже RGB, альфа = маска.
+      const pix = await imaging.getPixels({documentID: doc0.id, colorSpace: "RGB", componentSize: 8, applyAlpha: true});
+      const docImg = pix.imageData;
       try {
-        await imaging.putPixels({layerID: newLayer.id, imageData, documentID: doc0.id, replace: false});
-      } finally { imageData.dispose(); }
-      diag(`СЛОЙ ВИДІЛЕНОГО: новий шар id=${newLayer.id} «${layerName}» ${width}×${height} записано.`);
-      return newLayer;
+        if (docImg.width !== width || docImg.height !== height) {
+          throw new Error("Розмір маски не збігається з розміром фото — оберіть людину заново.");
+        }
+        const docData = docImg.data; // Uint8ClampedArray RGBA
+        const out = new Uint8Array(width * height * 4);
+        for (let i = 0, j = 0; i < width * height; i++, j += 4) {
+          out[j] = docData[j];        // R з фото
+          out[j + 1] = docData[j + 1]; // G з фото
+          out[j + 2] = docData[j + 2]; // B з фото
+          out[j + 3] = maskU8[i];     // альфа = маска (фон прозорий)
+        }
+        const newLayer = await createPixelLayer(doc0, layerName);
+        const imageData = await imaging.createImageDataFromBuffer(out, {
+          width, height, components: 4, colorSpace: "RGB",
+          colorProfile: "sRGB IEC61966-2.1"
+        });
+        try {
+          await imaging.putPixels({layerID: newLayer.id, imageData, documentID: doc0.id, replace: false});
+        } finally { imageData.dispose(); }
+        diag(`СЛОЙ ВИДІЛЕНОГО: новий шар id=${newLayer.id} «${layerName}» ${width}×${height} — людина вирізана.`);
+        return newLayer;
+      } finally { docImg.dispose(); }
     }, "Retouch Studio: шар виділеного об'єкту");
-    toast(`Новый шар створено: «${layer.name || layerName}» — виділений об'єкт на окремому шарі.`);
+    toast(`Новый шар створено: «${layer.name || layerName}» — людина вирізана з фону.`);
   } catch (error) {
     diag(`СЛОЙ ВИДІЛЕНОГО помилка: ${errorText(error)}`);
     toast(`Не вдалося створити шар: ${errorText(error)}`);
@@ -1971,7 +1997,7 @@ async function ensureEngineReady() {
     // request failed» без пояснення. Тому блокуємо виклик із зрозумілою
     // повідомленням, якщо версія не супадає.
     if (engineBuild && COMPATIBLE_ENGINE_BUILDS.indexOf(engineBuild) === -1) {
-      throw new Error(`Рушій на порту 8765 — версія ${engineBuild}, а потрібна ${COMPATIBLE_ENGINE_BUILDS[0]}. Запустіть новий рушій: кілька разів натисніть STOP_LOCAL_ENGINE.bat, потім START_LOCAL_ENGINE.bat з папки 2.0.5 (або вимкніть старий автостарт і перезапустіть START).`);
+      throw new Error(`Рушій на порту 8765 — версія ${engineBuild}, а потрібна ${COMPATIBLE_ENGINE_BUILDS[0]}. Запустіть новий рушій: кілька разів натисніть STOP_LOCAL_ENGINE.bat, потім START_LOCAL_ENGINE.bat з папки 2.0.6 (або вимкніть старий автостарт і перезапустіть START).`);
     }
     return;
   }
@@ -1980,7 +2006,7 @@ async function ensureEngineReady() {
     throw new Error("рушій не запущений — один раз запустіть REGISTER_START_BUTTON.bat (автостарт при вході Windows), зараз можна й START_LOCAL_ENGINE.bat у папці рушія");
   }
   if (engineBuild && COMPATIBLE_ENGINE_BUILDS.indexOf(engineBuild) === -1) {
-    throw new Error(`Рушій на порту 8765 — версія ${engineBuild}, а потрібна ${COMPATIBLE_ENGINE_BUILDS[0]}. Запустіть новий рушій: кілька разів натисніть STOP_LOCAL_ENGINE.bat, потім START_LOCAL_ENGINE.bat з папки 2.0.5 (або вимкніть старий автостарт і перезапустіть START).`);
+    throw new Error(`Рушій на порту 8765 — версія ${engineBuild}, а потрібна ${COMPATIBLE_ENGINE_BUILDS[0]}. Запустіть новий рушій: кілька разів натисніть STOP_LOCAL_ENGINE.bat, потім START_LOCAL_ENGINE.bat з папки 2.0.6 (або вимкніть старий автостарт і перезапустіть START).`);
   }
 }
 function collectSettingsSnapshot() {
@@ -2285,5 +2311,5 @@ peoplePanel = require("./workflow_panel.js").createPeoplePanel({
 $("findFacesButton").textContent = "1 · Загальна маска";
 $("autoPresetToggle").checked = false;
 $("autoPresetToggle").disabled = true;
-$("autoPresetToggle").title = "У 2.0.5 стартовий пресет задається профілем вибраної людини; авто-пресет працює під кадр (дальній план = верх голови і пальці ніг у кадрі).";
+$("autoPresetToggle").title = "У 2.0.6 стартовий пресет задається профілем вибраної людини; авто-пресет працює під кадр (дальній план = верх голови і пальці ніг у кадрі).";
 peoplePanel.render();
