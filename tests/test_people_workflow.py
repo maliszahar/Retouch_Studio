@@ -420,14 +420,14 @@ def test_http_security_and_workflow_routes():
 
 def test_release_archives_202_structure_and_versions():
     import zipfile
-    ccx = ROOT / "Retouch_Studio" / "Retouch_Studio_2.0.4.ccx"
-    pkg = ROOT / "Retouch_Studio_2.0.4.zip"
+    ccx = ROOT / "Retouch_Studio" / "Retouch_Studio_2.0.5.ccx"
+    pkg = ROOT / "Retouch_Studio_2.0.5.zip"
     assert ccx.is_file() and pkg.is_file()
     assert not (ROOT / "Retouch_Studio" / "Retouch_Studio_1.7.1.ccx").exists()
     with zipfile.ZipFile(ccx) as zf:
         names = set(zf.namelist())
         assert {"index.html", "styles.css", "manifest.json", "main.js", "workflow_panel.js", "workflow_state.js"} <= names
-        assert json.loads(zf.read("manifest.json"))["version"] == "2.0.4"
+        assert json.loads(zf.read("manifest.json"))["version"] == "2.0.5"
     with zipfile.ZipFile(pkg) as zf:
         names = set(zf.namelist())
         expected = {
@@ -436,7 +436,7 @@ def test_release_archives_202_structure_and_versions():
             "local_engine/styles.css", "local_engine/workflow_panel.js", "local_engine/workflow_state.js",
             "local_engine/START_LOCAL_ENGINE.bat", "local_engine/STOP_LOCAL_ENGINE.bat",
             "local_engine/REGISTER_START_BUTTON.bat",
-            "Retouch_Studio_2.0.4.ccx", "ПРОЧИТАЙТЕ_МЕНЕ.txt",
+            "Retouch_Studio_2.0.5.ccx", "ПРОЧИТАЙТЕ_МЕНЕ.txt",
         }
         assert names == expected
         for entry in expected:
