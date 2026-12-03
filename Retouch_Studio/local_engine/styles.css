@@ -143,7 +143,7 @@ output.show{opacity:1}
 #applyButton:active{background-color:transparent;background:transparent;border:0;outline:0;box-shadow:none}
 #applyButton:disabled{background-color:transparent;background:transparent;border:0;color:#999}
 
-/* 2.0.5: прозорі кола з цифрами над головами, без сірої заливки. */
+/* 2.0.6: прозорі кола з цифрами над головами, без сірої заливки. */
 #workflowOverlay{position:absolute;max-width:none;max-height:none;pointer-events:none;z-index:1;object-fit:fill}
 #workflowMarkers{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;z-index:3}
 #workflowMarkers button{pointer-events:auto;position:absolute;box-sizing:border-box;appearance:none;background-color:transparent;background:transparent;border:1px solid #cfd4dd;outline:0;box-shadow:none;color:#cfd4dd;border-radius:50%;width:28px;min-width:28px;height:28px;padding:0;line-height:26px;font-weight:700;font-size:14px;text-align:center;cursor:pointer}
@@ -151,9 +151,9 @@ output.show{opacity:1}
 #workflowMarkers button:focus{background-color:transparent;background:transparent;box-shadow:none}
 #workflowMarkers button:active{background-color:transparent;background:transparent;box-shadow:none}
 
-/* Зум — лише у верхній панелі, без окремої підкладки та обводок. */
+/* Кнопки зуму — у верхній панелі; відсоток — над фото на три секунди. */
 #zoomControls{display:flex;align-items:center;flex-shrink:0;gap:4px;background-color:transparent;border:0;padding:0}
-#zoomValue{position:static;background-color:transparent;background:transparent;border:0;outline:0;box-shadow:none;padding:0}
+#zoomValue{display:none;position:absolute;top:12px;left:0;right:0;z-index:4;pointer-events:none;text-align:center;background-color:transparent;background:transparent;border:0;outline:0;box-shadow:none;padding:0;color:#eee;font-size:14px;font-weight:600}
 #zoomOutButton,#zoomInButton{appearance:none;position:static;width:26px;min-width:26px;height:28px;padding:0;border:0;outline:0;box-shadow:none;background-color:transparent;background:transparent;color:#eee;font-size:20px;cursor:pointer}
 #zoomOutButton:hover,#zoomInButton:hover{background-color:transparent;background:transparent;border:0;outline:0;box-shadow:none;color:#7ee787}
 #zoomOutButton:focus,#zoomInButton:focus,#zoomOutButton:active,#zoomInButton:active{background-color:transparent;background:transparent;border:0;outline:0;box-shadow:none}

@@ -2,7 +2,7 @@
 <html lang="uk">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Retouch Studio 2.0.5</title><link rel="stylesheet" href="styles.css">
+<title>Retouch Studio 2.0.6</title><link rel="stylesheet" href="styles.css">
 </head>
 <body>
   <main class="launcher launcher-mini">
@@ -37,19 +37,19 @@
         <button id="settingsButton" class="tool icon-only" title="Налаштування — бекап і відновлення повзунків">⚙</button>
         <div id="zoomControls" role="group" aria-label="Масштаб фото">
           <button id="zoomOutButton" type="button" title="Зменшити масштаб (Ctrl+-)" aria-label="Зменшити масштаб">−</button>
-          <span id="zoomValue" class="zoom-value" title="Масштаб фото">100%</span>
           <button id="zoomInButton" type="button" title="Збільшити масштаб (Ctrl+=)" aria-label="Збільшити масштаб">+</button>
         </div>
       </div>
       <div id="stepsPill" class="steps-pill">Крок 1 · натисніть «1 · Знайти обличчя»</div>
       <div class="body-grid">
         <section class="canvas-area">
+          <span id="zoomValue" class="zoom-value" style="display:none" aria-live="polite" title="Масштаб фото">100%</span>
           <div class="image-frame"><img id="photoImage" alt="Попередній перегляд відкритого фото"><img id="workflowOverlay" alt="Маска людей" style="display:none"><div id="workflowMarkers"></div><div id="maskLayer" class="mask-layer"></div><span id="faceChips" class="face-chips" style="display:none" title="Обличчя на фото: клік — вибрати для ретуші лише це обличчя"></span><div id="loading" class="loading"><span id="loadingText">Підвантажую прев’ю фото…</span><button id="retryPreview" class="retry-preview" type="button">Повторити</button></div></div>
 
         </section>
         <aside class="settings">
           <section id="peopleWorkflow" class="group">
-            <h2>Люди · новий процес 2.0.5</h2>
+            <h2>Люди · новий процес 2.0.6</h2>
             <p id="workflowStatus">Завантажую фото…</p>
             <button id="workflowResume" class="tool" style="display:none">Продовжити очікування завдання</button>
             <button id="workflowSeparate" class="tool" style="display:none">Разділити людей</button>

@@ -23,11 +23,11 @@ let currentDocument = null;
 let previewImage = null;          // {width, height} джерела прев’ю
 /* НОМЕР ЗБІРКИ: виден у заголовку вікна і в чіпі рушія — щоб завжди було
    видно, яка збірка встановлена (легко перевірити перед відкатом на стару). */
-const BUILD_VERSION = "2.0.5";
+const BUILD_VERSION = "2.0.6";
 let peoplePanel = null;
 let previewDocId = null;
 // Новий протокол масок потребує відповідного рушія.
-const COMPATIBLE_ENGINE_BUILDS = ["2.0.5"];
+const COMPATIBLE_ENGINE_BUILDS = ["2.0.6"];
 let originalPreviewURI = null;    // dataURI/BlobURL оригіналу (ДО ретуші)
 let retouchedPreviewURI = null;   // dataURI композита з шарами ретуші (ПІСЛЯ)
 let previewIsRetouched = false;   // що зараз показано у вікні плагіна
@@ -174,6 +174,7 @@ async function onSliderLive(input) {
 
 /* Перегляд: зум/панорама */
 let zoom = 1;
+let zoomValueTimer = null;           // приховування відсотка після останньої зміни масштабу
 let panX = 0;
 let panY = 0;
 let refW = null;                  // ширина першого прев'ю — база для % зуму
@@ -696,10 +697,23 @@ function layoutPhoto() {
   if (peoplePanel) peoplePanel.layout();
   return lastPhotoRect;
 }
+/* Відсоток закріплений угорі області фото, не рухається разом із растром.
+   Кожна зміна зуму відлічує нові три секунди. */
+function hideZoomValue() {
+  if (zoomValueTimer !== null) { clearTimeout(zoomValueTimer); zoomValueTimer = null; }
+  $("zoomValue").style.display = "none";
+}
+function showZoomValue() {
+  hideZoomValue();
+  const label = $("zoomValue");
+  label.textContent = `${Math.round(zoom * 100)}%`;
+  label.style.display = "block";
+  zoomValueTimer = setTimeout(hideZoomValue, 3000);
+}
 function setZoom(newZoom, anchor) {
   const { w: fw, h: fh } = frameSize();
   newZoom = Math.min(8, Math.max(0.2, newZoom));
-  if (!lastPhotoRect || !fw || !fh || !previewImage) { zoom = newZoom; $("zoomValue").textContent = `${Math.round(zoom * 100)}%`; return; }
+  if (!lastPhotoRect || !fw || !fh || !previewImage) { zoom = newZoom; showZoomValue(); return; }
   const bw = previewImage.width, bh = previewImage.height;
   const resFactor = refW ? bw / refW : 1;
   const baseScale = Math.min(fw / bw, fh / bh) * resFactor;
@@ -717,7 +731,7 @@ function setZoom(newZoom, anchor) {
     panY = (cy - pY * newScale) - (fh - dispH) / 2;
     layoutPhoto();
   }
-  $("zoomValue").textContent = `${Math.round(zoom * 100)}%`;
+  showZoomValue();
   scheduleHiRes();
   // Цифри людей з'являються по зміні масштабу, зникають через 5 секунд.
   if (peoplePanel && peoplePanel.showMarkers) peoplePanel.showMarkers();
@@ -865,7 +879,7 @@ async function drawDocumentPreview(doc) {
     refW = image.width;
     zoom = 1; panX = 0; panY = 0;
     originalPreviewURI = null; retouchedPreviewURI = null; previewIsRetouched = false;
-    $("zoomValue").textContent = "100%";
+    hideZoomValue();
     diag(`getPixels OK: ${image.width}×${image.height}, каналів ${image.components}`);
     loadingText.textContent = "Кодую JPEG в самому Photoshop (офіційний шлях)…";
     jpegBase64 = await withTimeout(
@@ -900,6 +914,7 @@ async function drawDocumentPreview(doc) {
     layoutPhoto();
     $("resolutionInfo").textContent = `Оглядове прев’ю ${image.width} × ${image.height} px · оригінал не змінено`;
     loading.style.display = "none";
+    showZoomValue();
     diag("Готово · прев’ю показано.");
     setTimeout(() => autoPickPreset("прев’ю"), 900);
     // Новий процес починається явно з BiRefNet, без паралельного авто-пошуку облич.
@@ -1623,6 +1638,7 @@ async function openWorkspace() {
    щоб при відкритті панелі все було з нуля (можна повторити позари).
    Стан збережено лише як «чистий» — жодних масок/правок не залишається. */
 function closeWorkspacePanel() {
+  hideZoomValue();
   lastWorkspaceCloseAt = Date.now();   // пауза 20 с, потім вікно повернеться саме
   // 2.0.3: закриття × = скасування всіх дій сеансу (чисто, з нуля).
   if (peoplePanel && peoplePanel.resetAll) peoplePanel.resetAll();
@@ -1898,7 +1914,7 @@ async function ensureEngineReady() {
     // request failed» без пояснення. Тому блокуємо виклик із зрозумілою
     // повідомленням, якщо версія не супадає.
     if (engineBuild && COMPATIBLE_ENGINE_BUILDS.indexOf(engineBuild) === -1) {
-      throw new Error(`Рушій на порту 8765 — версія ${engineBuild}, а потрібна ${COMPATIBLE_ENGINE_BUILDS[0]}. Запустіть новий рушій: кілька разів натисніть STOP_LOCAL_ENGINE.bat, потім START_LOCAL_ENGINE.bat з папки 2.0.5 (або вимкніть старий автостарт і перезапустіть START).`);
+      throw new Error(`Рушій на порту 8765 — версія ${engineBuild}, а потрібна ${COMPATIBLE_ENGINE_BUILDS[0]}. Запустіть новий рушій: кілька разів натисніть STOP_LOCAL_ENGINE.bat, потім START_LOCAL_ENGINE.bat з папки 2.0.6 (або вимкніть старий автостарт і перезапустіть START).`);
     }
     return;
   }
@@ -1907,7 +1923,7 @@ async function ensureEngineReady() {
     throw new Error("рушій не запущений — один раз запустіть REGISTER_START_BUTTON.bat (автостарт при вході Windows), зараз можна й START_LOCAL_ENGINE.bat у папці рушія");
   }
   if (engineBuild && COMPATIBLE_ENGINE_BUILDS.indexOf(engineBuild) === -1) {
-    throw new Error(`Рушій на порту 8765 — версія ${engineBuild}, а потрібна ${COMPATIBLE_ENGINE_BUILDS[0]}. Запустіть новий рушій: кілька разів натисніть STOP_LOCAL_ENGINE.bat, потім START_LOCAL_ENGINE.bat з папки 2.0.5 (або вимкніть старий автостарт і перезапустіть START).`);
+    throw new Error(`Рушій на порту 8765 — версія ${engineBuild}, а потрібна ${COMPATIBLE_ENGINE_BUILDS[0]}. Запустіть новий рушій: кілька разів натисніть STOP_LOCAL_ENGINE.bat, потім START_LOCAL_ENGINE.bat з папки 2.0.6 (або вимкніть старий автостарт і перезапустіть START).`);
   }
 }
 function collectSettingsSnapshot() {
@@ -2212,5 +2228,5 @@ peoplePanel = require("./workflow_panel.js").createPeoplePanel({
 $("findFacesButton").textContent = "1 · Загальна маска";
 $("autoPresetToggle").checked = false;
 $("autoPresetToggle").disabled = true;
-$("autoPresetToggle").title = "У 2.0.5 стартовий пресет задається профілем вибраної людини; авто-пресет працює під кадр (дальній план = верх голови і пальці ніг у кадрі).";
+$("autoPresetToggle").title = "У 2.0.6 стартовий пресет задається профілем вибраної людини; авто-пресет працює під кадр (дальній план = верх голови і пальці ніг у кадрі).";
 peoplePanel.render();
