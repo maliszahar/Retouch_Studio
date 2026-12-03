@@ -24,11 +24,11 @@ let currentDocument = null;
 let previewImage = null;          // {width, height} джерела прев’ю
 /* НОМЕР ЗБІРКИ: виден у заголовку вікна і в чіпі рушія — щоб завжди було
    видно, яка збірка встановлена (легко перевірити перед відкатом на стару). */
-const BUILD_VERSION = "2.0.12";
+const BUILD_VERSION = "2.0.13";
 let peoplePanel = null;
 let previewDocId = null;
 // Новий протокол масок потребує відповідного рушія.
-const COMPATIBLE_ENGINE_BUILDS = ["2.0.12"];
+const COMPATIBLE_ENGINE_BUILDS = ["2.0.13"];
 let originalPreviewURI = null;    // dataURI/BlobURL оригіналу (ДО ретуші)
 let retouchedPreviewURI = null;   // dataURI композита з шарами ретуші (ПІСЛЯ)
 let previewIsRetouched = false;   // що зараз показано у вікні плагіна
@@ -1898,29 +1898,19 @@ try {
   diag(`Коліщатко недоступне (${errorText(error)}) — масштабуйте гарячими клавішами Ctrl+- / Ctrl+`);
 }
 
-/* Маркери: обидві родини подій + click, ще ДО панорами й обробників img.
-   Не визначаємо підтримку через onpointerdown: у UXP властивість може бути,
-   хоча фактично приходять лише mouse-події. */
+/* 2.0.13: основний шлях — click на самій native-кнопці, як у 2.0.4.
+   Немає document capture або вибору на down; запасний hit-test лише на click. */
 function handlePersonMarkerEvent(event) {
-  if (!peoplePanel || !isWorkspaceOpen()) return false;
+  if (event.type !== "click" || !peoplePanel || !isWorkspaceOpen()) return false;
   const point = localPoint(event);
   const handled = peoplePanel.handleMarkerEvent(event) || !!(point && peoplePanel.pickMarker(point));
   if (peoplePanel.reportMarkerInput) peoplePanel.reportMarkerInput(event, point, handled);
   if (!handled) return false;
   dragging = null;
-  if (event.preventDefault) event.preventDefault();
   if (event.stopPropagation) event.stopPropagation();
   return true;
 }
-["pointerdown", "mousedown", "click"].forEach(type => {
-  document.addEventListener(type, handlePersonMarkerEvent, true);
-  frameEl.addEventListener(type, handlePersonMarkerEvent);
-  // UXP може доставити ввід лише самому img, без bubbling/capture.
-  ["photoImage", "workflowOverlay", "workflowMarkers", "maskLayer"].forEach(id => {
-    const node = $(id);
-    if (node) node.addEventListener(type, handlePersonMarkerEvent);
-  });
-});
+frameEl.addEventListener("click", handlePersonMarkerEvent);
 
 /* Перетягування (панорама) + малювання маски */
 const DOWN_EVENT = ("onpointerdown" in frameEl) ? "pointerdown" : "mousedown";
@@ -1929,7 +1919,7 @@ const UP_EVENT = ("onpointerup" in window) ? "pointerup" : "mouseup";
 frameEl.addEventListener(DOWN_EVENT, (event) => {
   const point = localPoint(event);
   if (!point) return;
-  if (peoplePanel && peoplePanel.pickMarker(point)) { event.preventDefault(); return; }
+  if (peoplePanel && peoplePanel.isMarkerPoint(point)) return;
   if (peoplePanel && peoplePanel.place(point)) { event.preventDefault(); return; }
   if (brushMode) {
     const fraction = photoFraction(point);
@@ -2071,7 +2061,7 @@ async function ensureEngineReady() {
     // request failed» без пояснення. Тому блокуємо виклик із зрозумілою
     // повідомленням, якщо версія не супадає.
     if (engineBuild && COMPATIBLE_ENGINE_BUILDS.indexOf(engineBuild) === -1) {
-      throw new Error(`Рушій на порту 8765 — версія ${engineBuild}, а потрібна ${COMPATIBLE_ENGINE_BUILDS[0]}. Запустіть новий рушій: кілька разів натисніть STOP_LOCAL_ENGINE.bat, потім START_LOCAL_ENGINE.bat з папки 2.0.12 (або вимкніть старий автостарт і перезапустіть START).`);
+      throw new Error(`Рушій на порту 8765 — версія ${engineBuild}, а потрібна ${COMPATIBLE_ENGINE_BUILDS[0]}. Запустіть новий рушій: кілька разів натисніть STOP_LOCAL_ENGINE.bat, потім START_LOCAL_ENGINE.bat з папки 2.0.13 (або вимкніть старий автостарт і перезапустіть START).`);
     }
     return;
   }
@@ -2080,7 +2070,7 @@ async function ensureEngineReady() {
     throw new Error("рушій не запущений — один раз запустіть REGISTER_START_BUTTON.bat (автостарт при вході Windows), зараз можна й START_LOCAL_ENGINE.bat у папці рушія");
   }
   if (engineBuild && COMPATIBLE_ENGINE_BUILDS.indexOf(engineBuild) === -1) {
-    throw new Error(`Рушій на порту 8765 — версія ${engineBuild}, а потрібна ${COMPATIBLE_ENGINE_BUILDS[0]}. Запустіть новий рушій: кілька разів натисніть STOP_LOCAL_ENGINE.bat, потім START_LOCAL_ENGINE.bat з папки 2.0.12 (або вимкніть старий автостарт і перезапустіть START).`);
+    throw new Error(`Рушій на порту 8765 — версія ${engineBuild}, а потрібна ${COMPATIBLE_ENGINE_BUILDS[0]}. Запустіть новий рушій: кілька разів натисніть STOP_LOCAL_ENGINE.bat, потім START_LOCAL_ENGINE.bat з папки 2.0.13 (або вимкніть старий автостарт і перезапустіть START).`);
   }
 }
 function collectSettingsSnapshot() {
@@ -2370,7 +2360,6 @@ peoplePanel = require("./workflow_panel.js").createPeoplePanel({
   activity:text => setWorkspaceActivity("workflow", text),
   cutout:createSelectedPersonLayer,
   openLog:openLogDrawer,
-  markerEvent:handlePersonMarkerEvent,
   capture:async (docId) => {
     let image = null;
     try {
@@ -2393,5 +2382,5 @@ peoplePanel = require("./workflow_panel.js").createPeoplePanel({
 $("findFacesButton").textContent = "1 · Загальна маска";
 $("autoPresetToggle").checked = false;
 $("autoPresetToggle").disabled = true;
-$("autoPresetToggle").title = "У 2.0.12 стартовий пресет задається профілем вибраної людини; авто-пресет працює під кадр (дальній план = верх голови і пальці ніг у кадрі).";
+$("autoPresetToggle").title = "У 2.0.13 стартовий пресет задається профілем вибраної людини; авто-пресет працює під кадр (дальній план = верх голови і пальці ніг у кадрі).";
 peoplePanel.render();

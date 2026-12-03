@@ -1,4 +1,4 @@
-/* 2.0.12 — контекстно-залежна панель перевірки масок.
+/* 2.0.13 — контекстно-залежна панель перевірки масок.
    Жодна «глуха» кнопка: кнопки з'являються/прибираються за станом.
    Ні запису пікселів, ні прямокутних зон. */
 const { WorkflowState, personMarkerPositions, markerHitsHead, markerTouchesMasks } = require("./workflow_state.js");
@@ -159,49 +159,56 @@ function createPeoplePanel(api) {
     s.people().forEach((p, i) => {
       const pos = points[i];
       if (!pos) return; // якщо немає місця поза головою — цифра доступна у списку
-      // Не native button: Photoshop малює його системну сіру підкладку.
-      // Звичайний div + span, явна геометрія і прямі обробники вводу.
-      const b = document.createElement("div");
+      // Форма 2.0.3–2.0.4: пряма native-кнопка, цифра на самій кнопці.
+      const b = document.createElement("button");
+      b.type = "button";
       b.setAttribute("data-person-index", String(i));
       b.setAttribute("data-marker-doc", String(s.docId));
-      b.setAttribute("role", "button");
       b.setAttribute("aria-label", `Людина ${i + 1}`);
-      b.tabIndex = busy ? -1 : 0;
+      b.disabled = busy || !!pendingJob;
       b.className = "person-marker" + (s.selected === i ? " selected" : "");
+      b.textContent = String(i + 1);
       b.title = `Людина ${i + 1}${PROFILE_LABELS[p.profile] ? " · " + PROFILE_LABELS[p.profile] : ""}`;
-      const hit = document.createElement("span");
-      hit.className = "person-marker-label";
-      hit.textContent = String(i + 1);
-      hit.setAttribute("data-person-index", String(i));
-      hit.setAttribute("data-marker-doc", String(s.docId));
-      b.appendChild(hit);
       b.style.width = "28px";
       b.style.height = "28px";
       b.style.left = `${Math.round(r.left + pos.x)}px`;
       b.style.top = `${Math.round(r.top + pos.y)}px`;
-      // Власний стиль замість сірої системної кнопки UXP.
+      // Прозоре оформлення; фактичний native-стан перевіряється у Photoshop.
       b.style.backgroundColor = "transparent";
       b.style.border = "1px solid #cfd4dd";
       b.style.color = s.selected === i ? "#7ee787" : "#cfd4dd";
       b.style.borderColor = s.selected === i ? "#7ee787" : "#cfd4dd";
       b.style.outline = "none";
       b.style.boxShadow = "none";
-      const activate = event => {
+      // Down лише зупиняє панораму: без select, render та preventDefault.
+      ["pointerdown", "mousedown"].forEach(type => b.addEventListener(type, event => {
         if (event.stopPropagation) event.stopPropagation();
-        if (event.preventDefault) event.preventDefault();
-        select(i);
-      };
-      // Ввід на самому колі та написі без залежності від bubbling.
-      [b, hit].forEach(node => {
-        ["pointerdown", "mousedown", "click"].forEach(type => node.addEventListener(type, activate));
-        node.addEventListener("keydown", event => {
-          if (event.key === "Enter" || event.key === " ") activate(event);
-        });
+      }));
+      b.addEventListener("click", event => {
+        if (event.stopPropagation) event.stopPropagation();
+        const debug = $("workflowSelectionDebug");
+        const received = `Кнопка ${i + 1}: click отримано`;
+        if (debug) debug.textContent = received;
+        log("ЦИФРИ: " + received);
+        const current = state();
+        // Відкидаємо стару кнопку іншого документа.
+        const accepted = !!(current && current.docId === s.docId && select(i));
+        const result = `${received}; вибір ${accepted ? "виконано" : "відхилено"}.`;
+        if (debug) debug.textContent = result;
+        log("ЦИФРИ: " + result);
       });
       markerTargets.push({index:i, docId:s.docId, x:Math.round(r.left+pos.x),
         y:Math.round(r.top+pos.y), w:28, h:28});
       area.appendChild(b);
     });
+  }
+
+  function markerAt(point) {
+    if (moving || !point) return null;
+    const s = state();
+    if (!s) return null;
+    return markerTargets.find(p => p.docId === s.docId && point.x >= p.x && point.x <= p.x+p.w &&
+      point.y >= p.y && point.y <= p.y+p.h) || null;
   }
 
   // Після розділення цифри постійні, незалежно від зуму та трисекундного відсотка.
@@ -230,9 +237,6 @@ function createPeoplePanel(api) {
       if (!parent) throw new Error("Немає контейнера маски");
       const next = document.createElement("img");
       next.alt = "Маска вибраної людини";
-      if (api.markerEvent) ["pointerdown", "mousedown", "click"].forEach(type => {
-        next.addEventListener(type, api.markerEvent);
-      });
       next.src = src;
       next.style.display = "none";
       parent.appendChild(next);
@@ -582,6 +586,7 @@ function createPeoplePanel(api) {
     },
     // Вибір за target працює і з клавіатурою / native-click без clientX.
     handleMarkerEvent(event) {
+      if (event.type !== "click") return false;
       const s = state();
       if (!s) return false;
       for (let node = event.target; node; node = node.parentNode) {
@@ -591,25 +596,19 @@ function createPeoplePanel(api) {
         if (node.getAttribute("data-marker-doc") !== String(s.docId) || !/^\d+$/.test(index) ||
             !s.people()[Number(index)]) return false;
         moving = false;
-        select(Number(index));
-        return true;
+        return select(Number(index));
       }
       return false;
     },
-    // Запасний hit-test тільки за фактично намальованими колами.
+    // На down лише резервуємо коло від панорами; вибір — тільки на click.
+    isMarkerPoint(point) { return !!markerAt(point); },
     pickMarker(point) {
-      if (moving || !point) return false;
-      const s = state();
-      if (!s) return false;
-      const target = markerTargets.find(p => p.docId === s.docId && point.x >= p.x && point.x <= p.x+p.w &&
-        point.y >= p.y && point.y <= p.y+p.h);
-      if (!target) return false;
-      select(target.index);
-      return true;
+      const target = markerAt(point);
+      return target ? select(target.index) : false;
     },
     hasSessionMask() { const s = state(); return !!(s && s.general); },
     resetAll() {
-      // 2.0.12: закриття × або «Скасувати всі дії» — чисте скидання сеансу.
+      // 2.0.13: закриття × або «Скасувати всі дії» — чисте скидання сеансу.
       sessions.forEach((s, id) => sessions.set(id, new WorkflowState(id)));
       resetFor = null; moving = false; pendingJob = null;
       hideProgress();

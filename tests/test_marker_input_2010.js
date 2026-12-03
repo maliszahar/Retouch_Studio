@@ -34,56 +34,78 @@ state.setGeneral({mask:"ALL",overlay:"ALL",maskCoverage:grid});state.confirmGene
 state.addVariant("M",{people:[0.2,0.65].map((x,i)=>({mask:`MASK_${i}`,overlay:`OVERLAY_${i}`,width:2,height:2,
   head:{x,y:.35,w:.1,h:.1},maskCoverage:grid}))});
 panel.render();
-function native(index){return $("workflowMarkers").children[index].children[0];}
-assert.strictEqual(native(1).tag,"span"); // 2.0.12: no native button / gray widget
-assert.strictEqual($("workflowMarkers").children[1].tag,"div");
+// 2.0.13: пряма кнопка; down не змінює стан/DOM, click вибирає.
+function native(index){return $("workflowMarkers").children[index];}
+assert.strictEqual(native(1).tag,"button");
+assert.strictEqual(native(1).textContent,"2");
+assert.strictEqual(native(1).children.length,0);
+assert.strictEqual(native(1).style.backgroundColor,"transparent");
 assert.strictEqual($("workflowMarkers").style.width,"500px");
-assert.strictEqual($("workflowMarkers").style.height,"500px");
-native(1).trigger("click"); // жодного clientX і bubbling, лише прямий native click
+const before=native(1), initial=state.selected;
+for(const type of ["pointerdown","mousedown"]){
+  const e=before.trigger(type);
+  assert(e.stopped && !e.prevented);
+  assert.strictEqual(state.selected,initial);
+  assert.strictEqual(native(1),before,"Down must not recreate native button");
+}
+const clicked=before.trigger("click",{type:"click"});
+assert(clicked.stopped && !clicked.prevented);
 assert.strictEqual(state.selected,1);assert.strictEqual(state.person().mask,"MASK_1");
 assert($("workflowOverlay").src.endsWith("OVERLAY_1"));
-native(0).trigger("mousedown"); // pointerdown не надходить узагалі
+assert($("workflowSelectionDebug").textContent.includes("вибір виконано"));
+native(0).trigger("click",{type:"click"});
 assert.strictEqual(state.selected,0);
 assert(messages.includes("Обрано людину 1") && messages.includes("Обрано людину 2"));
 state.person().profile="woman";snapshotFails=true;
-native(1).trigger("click");
-assert.strictEqual(state.selected,1,"Збій збереження повзунків не блокує вибір");
+native(1).trigger("click",{type:"click"});
+assert.strictEqual(state.selected,1,"Snapshot failure must not block selection");
 assert(logs.some(s=>s.includes("slider unavailable")));
 
 const main=fs.readFileSync("Retouch_Studio/local_engine/main.js","utf8");
-const listeners={document:{},frame:{}};
-const frame={onpointerdown:null, // UXP повідомляє про pointer-підтримку, але надсилає mouse.
-  getBoundingClientRect:()=>({left:100,top:50}),
-  addEventListener(type,fn){listeners.frame[type]=fn;}};
+const listeners={};
+const frame={getBoundingClientRect:()=>({left:100,top:50}),
+  addEventListener(type,fn){listeners[type]=fn;}};
 const context={frameEl:frame,peoplePanel:panel,dragging:{sx:0},isWorkspaceOpen:()=>true,
-  $: $,window:{scrollX:0,scrollY:0},document:{addEventListener(type,fn,capture){assert.strictEqual(capture,true);listeners.document[type]=fn;}}};
+  $: $,window:{scrollX:0,scrollY:0}};
 vm.createContext(context);
 const local=main.slice(main.indexOf("function localPoint(event)"),main.indexOf("function photoFraction"));
 const router=main.slice(main.indexOf("function handlePersonMarkerEvent("),main.indexOf("/* Перетягування (панорама)"));
 vm.runInContext(local+router,context);
-assert.deepStrictEqual(Object.keys(listeners.document).sort(),["click","mousedown","pointerdown"]);
-assert.deepStrictEqual(Object.keys(listeners.frame).sort(),["click","mousedown","pointerdown"]);
-// Capture-шлях вибирає native target без координат, не покладаючись на локальні обробники.
-const event={target:native(0),preventDefault(){this.prevented=true;},stopPropagation(){this.stopped=true;}};
-listeners.document.click(event);assert.strictEqual(state.selected,0);
-assert(event.prevented && event.stopped);assert.strictEqual(context.dragging,null);
-// Прямий click на фото без bubbling/capture теж має вибирати цифру.
-const photoHandlers = $("photoImage").events;
-const visibleMarker = $("workflowMarkers").children[1];
-photoHandlers.click[photoHandlers.click.length-1]({target:$("photoImage"),
-  clientX:100+parseFloat(visibleMarker.style.left)+14,
-  clientY:50+parseFloat(visibleMarker.style.top)+14,preventDefault(){},stopPropagation(){}});
+assert.deepStrictEqual(Object.keys(listeners),["click"],"No capture/down routes");
+// Навіть прямий виклик router на down не обирає й не скасовує native-click.
+assert.strictEqual(context.handlePersonMarkerEvent({type:"mousedown",target:native(0),
+  preventDefault(){throw Error("Must not cancel down");}}),false);
 assert.strictEqual(state.selected,1);
-// Capture не реалізований: frame отримує лише mouse, координати pageX/pageY.
-const wrapper=$("workflowMarkers").children[1];
+const event={type:"click",target:native(0),preventDefault(){this.prevented=true;},stopPropagation(){this.stopped=true;}};
+listeners.click(event);assert.strictEqual(state.selected,0);
+assert(!event.prevented && event.stopped);assert.strictEqual(context.dragging,null);
+// Запасний hit-test на click: page-координати, не native target.
+const wrapper=native(1);
 const x=parseFloat(wrapper.style.left)+14, y=parseFloat(wrapper.style.top)+14;
-const pageEvent={target:{},pageX:100+x,pageY:50+y,preventDefault(){},stopPropagation(){}};
-listeners.frame.mousedown(pageEvent);assert.strictEqual(state.selected,1);
-// Застаріла кнопка від іншого документа не перемикає поточну сесію.
+const pageEvent={type:"click",target:{},pageX:100+x,pageY:50+y,
+  preventDefault(){throw Error("Must not cancel click");},stopPropagation(){}};
+listeners.click(pageEvent);assert.strictEqual(state.selected,1);
+// Down на координаті кола резервує його від панорами, але не обирає.
+const first=native(0), point={x:parseFloat(first.style.left)+14,y:parseFloat(first.style.top)+14};
+assert(panel.isMarkerPoint(point));assert.strictEqual(state.selected,1);
+const panStart=main.slice(main.indexOf('frameEl.addEventListener(DOWN_EVENT,'),main.indexOf('window.addEventListener(MOVE_EVENT,'));
+context.DOWN_EVENT="mousedown";
+vm.runInContext(panStart,context);
+listeners.mousedown({clientX:100+point.x,clientY:50+point.y,
+  preventDefault(){throw Error("Marker down must not be cancelled by pan");}});
+assert.strictEqual(state.selected,1);assert.strictEqual(native(0),first);
 const alien=new Element("button");alien.setAttribute("data-person-index","0");alien.setAttribute("data-marker-doc","999");
-assert.strictEqual(panel.handleMarkerEvent({target:alien}),false);assert.strictEqual(state.selected,1);
-// Події в налаштуваннях поза фреймом не обирають людину й не блокуються.
+assert.strictEqual(panel.handleMarkerEvent({type:"click",target:alien}),false);
+assert.strictEqual(state.selected,1);
 let prevented=false;
-assert.strictEqual(context.handlePersonMarkerEvent({target:{},clientX:5,clientY:5,preventDefault(){prevented=true;}}),false);
+assert.strictEqual(context.handlePersonMarkerEvent({type:"click",target:{},clientX:5,clientY:5,
+  preventDefault(){prevented=true;}}),false);
 assert.strictEqual(prevented,false);
-console.log("2.0.10: native click, no bubbling, mouse-only events, capture fallback, page coordinates and snapshot failure OK");
+// Busy: helpers return actual select=false, not a false-positive handled=true.
+$("workflowSeparate").trigger("click",{type:"click"});
+assert(panel.isBusy());
+assert(native(0).disabled);
+assert.strictEqual(panel.handleMarkerEvent({type:"click",target:native(0)}),false);
+assert.strictEqual(panel.pickMarker(point),false);
+assert.strictEqual(state.selected,1);
+console.log("2.0.13: direct button, down preserves DOM/default, click-only selection, diagnostics and truthful busy result OK");

@@ -89,6 +89,6 @@ function fixture({shift = false, badHeader = false, sourceAlpha = false, failWri
   const panel = fs.readFileSync("Retouch_Studio/local_engine/workflow_panel.js", "utf8");
   assert(!panel.includes("markerTimer"));
   assert(panel.includes('b.className = "person-marker"'));
-  assert(panel.includes('document.createElement("div")'));
+  assert(panel.includes('const b = document.createElement("button")')); // 2.0.13: restored direct native marker
   console.log("2.0.8 targeted contracts: cutout RGB/alpha, new layer, rollback, geometry, startup readiness, permanent markers OK");
 })().catch(error => { console.error(error); process.exitCode = 1; });
