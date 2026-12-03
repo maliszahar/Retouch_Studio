@@ -81,6 +81,7 @@ function fixture({shift = false, badHeader = false, sourceAlpha = false, failWri
       tryEngineUrl:async () => ({ok:true, ready, engineBuild:build}),
       engineBuild:null, engineDevice:null, engineFailStreak:0, lastEngineState:null,
       localEngineReady:false, buildMismatchToasted:false, engineStartupText:"",
+      engineRecovery:new (require('../Retouch_Studio/local_engine/engine_connection.js').EngineConnection)(),
       updateEngineUi:() => {}, diag:() => {}, toast:() => {}};
     vm.createContext(context); vm.runInContext(main.slice(healthStart, healthEnd), context);
     await context.probeEngineInner(false);

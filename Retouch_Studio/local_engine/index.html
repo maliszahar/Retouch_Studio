@@ -2,7 +2,7 @@
 <html lang="uk">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Retouch Studio 2.0.14</title><link rel="stylesheet" href="styles.css">
+<title>Retouch Studio 2.0.15</title><link rel="stylesheet" href="styles.css">
 </head>
 <body>
   <main class="launcher launcher-mini">
@@ -11,7 +11,9 @@
       <b>Retouch Studio <span id="cardVersion"></span></b>
       <small>Ретуш шкіри · beta · by malysh</small>
       <button id="openWorkspace" class="primary" title="Відкрити робоче вікно ретуші">Відкрити ретуш</button>
-      <button id="engineRetryMini" class="tool" title="Перевірити рушій і підказати перезапуск БЕЗ перезавантаження Photoshop">⟳ Рушій</button>
+      <small id="engineMiniStatus" aria-live="polite">Перевіряю рушій…</small>
+      <button id="engineRetryMini" class="tool" style="display:none" disabled>Запустити рушій</button>
+      <small id="engineMiniHint" style="display:none"></small>
       <small class="mini-build" id="miniBuild"></small>
       <small class="mini-hint">Клік по ярлику RS або будь-де по цій картці — відкриє ретуш. Прибрати панель: правий клік по вкладці → «Закрити»; повернути — ярлик RS.</small>
     </div>
@@ -23,8 +25,7 @@
 
   <div id="workspace">
     <div class="workspace">
-      <div class="titlebar"><div class="title-left"><img class="brand-mark" src="icons/panel-dark@2x.png" alt=""><b>Retouch Studio <span id="titlebarBuild"></span></b><span class="filename" id="workspaceDocName"></span></div><div id="workspaceActivity" aria-live="polite"><span id="workspaceActivityText">Запуск рушія…</span><div id="workspaceProgress" class="progress-strip" style="display:none"><div class="progress-track"><div id="workspaceProgressBar" class="progress-fill"></div></div><span id="workspaceProgressText" class="progress-text"></span></div></div><div class="window-controls"><span id="engineChip" class="engine-chip off" title="Стан локального рушія. Після одноразової реєстрації (REGISTER_START_BUTTON.bat) рушій стартує САМ при вході Windows — чекати в папці не треба."><span class="dot"></span><span id="engineChipText">Запуск…</span></span><button id="closeWindow" class="window-control close" title="Закрити робочий простір (стан збережено — можна відкрити знов)">×</button></div></div>
-      <div id="engineDownBar" class="engine-down-bar" style="display:none">⚠ Рушій не запущений — подвійний клік START_LOCAL_ENGINE.bat у папці рушія (чорне вікно «RS Engine») → чіп позеленіє сам за ~5 с.</div>
+      <div class="titlebar"><div class="title-left"><img class="brand-mark" src="icons/panel-dark@2x.png" alt=""><b>Retouch Studio <span id="titlebarBuild"></span></b><span class="filename" id="workspaceDocName"></span></div><div id="workspaceActivity" aria-live="polite"><span id="workspaceActivityText">Перевіряю рушій…</span><div id="workspaceProgress" class="progress-strip" style="display:none"><div class="progress-track"><div id="workspaceProgressBar" class="progress-fill"></div></div><span id="workspaceProgressText" class="progress-text"></span></div></div><div class="window-controls"><button id="engineStartButton" class="tool" style="display:none" disabled>Запустити рушій</button><span id="engineChip" class="engine-chip off" title="Стан локального рушія. Після одноразової реєстрації (REGISTER_START_BUTTON.bat) рушій стартує САМ при вході Windows — чекати в папці не треба."><span class="dot"></span><span id="engineChipText">Перевіряю рушій…</span></span><button id="closeWindow" class="window-control close" title="Закрити робочий простір (стан збережено — можна відкрити знов)">×</button></div></div>
       <div class="topbar">
         <button id="compareButton" class="tool" title="До / Після: показати або приховати шар результату ретуші"><span class="glyph">◐</span><span class="btn-word">До/Після</span></button>
         <button id="previewMaskButton" class="tool" disabled title="Зелена заливка поточної маски. Видима до повторного натискання. Це ще не маска шкіри."><span class="glyph">⌖</span><span class="btn-word">Маска</span><span class="rs-strip"><i class="g"></i><i class="r"></i></span></button>
@@ -43,8 +44,9 @@
 
         </section>
         <aside class="settings">
+          <div id="engineDownBar" class="engine-down-bar" style="display:none"><span id="engineDownText" aria-live="polite"></span></div>
           <section id="peopleWorkflow" class="group">
-            <h2>Люди · новий процес 2.0.14</h2>
+            <h2>Люди · новий процес 2.0.15</h2>
             <p id="workflowStatus">Завантажую фото…</p>
             <button id="workflowResume" class="tool" style="display:none">Продовжити очікування завдання</button>
             <button id="workflowSeparate" class="tool" style="display:none">Разділити людей</button>

@@ -10,7 +10,7 @@ VERSION = json.loads((ENGINE / "manifest.json").read_text())["version"]
 CCX_FILES = ["manifest.json", "index.html", "main.js", "styles.css", "workflow_state.js",
              "workflow_panel.js", "collapsible_ui.js", "server.py", "people_worker.py",
              "people_workflow.py", "START_LOCAL_ENGINE.bat", "STOP_LOCAL_ENGINE.bat",
-             "REGISTER_START_BUTTON.bat", "engine_control.ps1"]
+             "REGISTER_START_BUTTON.bat", "engine_control.ps1", "engine_connection.js", "register_engine.ps1"]
 CCX_FILES += [p.relative_to(ENGINE).as_posix() for p in sorted((ENGINE / "icons").glob("*.png"))]
 ENGINE_FILES = CCX_FILES + ["requirements.txt", "INSTALL_REQUIREMENTS.bat", "HOW_TO_UPDATE.txt"]
 

@@ -24,20 +24,21 @@ let currentDocument = null;
 let previewImage = null;          // {width, height} джерела прев’ю
 /* НОМЕР ЗБІРКИ: виден у заголовку вікна і в чіпі рушія — щоб завжди було
    видно, яка збірка встановлена (легко перевірити перед відкатом на стару). */
-const BUILD_VERSION = "2.0.14";
+const BUILD_VERSION = "2.0.15";
 let peoplePanel = null;
 let previewDocId = null;
 // Новий протокол масок потребує відповідного рушія.
-const COMPATIBLE_ENGINE_BUILDS = ["2.0.14"];
+const COMPATIBLE_ENGINE_BUILDS = ["2.0.15"];
 let originalPreviewURI = null;    // dataURI/BlobURL оригіналу (ДО ретуші)
 let retouchedPreviewURI = null;   // dataURI композита з шарами ретуші (ПІСЛЯ)
 let previewIsRetouched = false;   // що зараз показано у вікні плагіна
 let localEngineReady = false;
 let healthCheckInFlight = null;
-let engineStartupText = "Запуск…";
+const engineRecovery = new (require("./engine_connection.js").EngineConnection)();
+let engineStartupText = "Перевіряю рушій…";
 let engineHttpReachable = false;
 let engineStartupError = null;
-const workspaceActivities = new Map([["engine", "Запуск рушія…"]]);
+const workspaceActivities = new Map([["engine", "Перевіряю рушій…"]]);
 // Опитування сервера не повинно стирати назву поточної операції з маскою.
 function setWorkspaceActivity(source, text) {
   if (text) workspaceActivities.set(source, text); else workspaceActivities.delete(source);
@@ -328,7 +329,6 @@ let engineUrl = null;
 let lastEngineState = null;
 let engineFailStreak = 0;     // поспіль невдалих перевірок (для червоної плашки)
 let lastProbeAdviceAt = 0;    // коли востаннє друкувалась повна підказка-адреса
-let lastStepHintsAt = 0;      // коли востаннє друкувались покрокові підказки
 async function tryEngineUrl(base, milliseconds) {
   const controller = typeof AbortController === "function" ? new AbortController() : null;
   const timer = controller ? setTimeout(() => controller.abort(), milliseconds) : null;
@@ -336,8 +336,11 @@ async function tryEngineUrl(base, milliseconds) {
   try {
     const options = { method: "GET" };
     if (controller) options.signal = controller.signal;
-    const response = await fetch(`${base}/health`, options);
-    const text = await response.text();
+    // AbortController is absent in some UXP hosts; the promise deadline still applies.
+    const {response, text} = await withTimeout((async () => {
+      const response = await fetch(`${base}/health`, options);
+      return {response, text:await response.text()};
+    })(), milliseconds, "Перевірка рушія: час очікування вичерпано");
     let data = {};
     try { data = JSON.parse(text); } catch (_) { data = {}; }
     return { base, ok: response.ok && data.ok === true, status: response.status, ms: Date.now() - started, body: text.slice(0, 100), device: data.device || null, engineBuild: data.engine_build || null, ready: data.ready === true, startupError: data.startup_error || null };
@@ -348,6 +351,28 @@ async function tryEngineUrl(base, milliseconds) {
   }
 }
 function updateEngineUi() {
+  const connection = engineRecovery.view();
+  engineStartupText = connection.label;
+  ["engineStartButton", "engineRetryMini"].forEach(id => {
+    const start = $(id);
+    if (!start) return;
+    start.style.display = connection.showStart ? "block" : "none";
+    start.disabled = !connection.canStart;
+    start.textContent = connection.launching ? "Очікую рушій…" : "Запустити рушій";
+    start.title = "Запуск через Windows. Потрібна одноразова реєстрація REGISTER_START_BUTTON.bat у вашій папці local_engine.";
+  });
+  const miniStatus = $("engineMiniStatus");
+  if (miniStatus) miniStatus.textContent = connection.label;
+  const hint = connection.error || engineStartupError ||
+    (connection.state === "offline" ? "Натисніть «Запустити рушій». Повторне відкриття Photoshop не потрібне." :
+     connection.state === "launching" ? "Запит запуску передано Windows. Очікую відповідь до 45 с — запуск ще не підтверджено." :
+     connection.state === "stalled" ? "Сервер відповідає, але ще не готовий. Перевірте engine_log.txt у папці рушія." :
+     connection.state === "mismatch" ? "Панель і рушій різних версій. Оновіть файли local_engine та перезапустіть рушій." :
+     "Стан локального рушія: " + connection.label);
+  const miniHint = $("engineMiniHint");
+  if (miniHint) { miniHint.textContent = hint; miniHint.style.display = connection.showStart ? "block" : "none"; }
+  const downText = $("engineDownText");
+  if (downText) downText.textContent = hint;
   const button = $("findFacesButton");
   button.disabled = retouchBusy || !localEngineReady || !currentDocument || !!(peoplePanel && peoplePanel.hasSessionMask());
   button.title = localEngineReady
@@ -373,6 +398,8 @@ function updateEngineUi() {
   if (testBtn) testBtn.disabled = !currentDocument;
   const chip = $("engineChip");
   if (chip) {
+    // Start replaces the chip in the titlebar: never put an actionable bar behind the photo/topbar.
+    chip.style.display = connection.showStart ? "none" : "flex";
     chip.classList.toggle("on", localEngineReady);
     chip.classList.toggle("off", !localEngineReady);
     /* Короткий чіп, як у Clean Vinyl: тільки пристрій — «GPU · RTX 5060 Ti»
@@ -384,10 +411,10 @@ function updateEngineUi() {
       deviceText = String(engineDevice.name).replace(/\bNVIDIA\b/gi, " ").replace(/\bGeForce\b/gi, " ").replace(/\s+/g, " ").trim() || engineDevice.name;
     }
     $("engineChipText").textContent = localEngineReady ? "Маски: CPU" : engineStartupText;
-    setWorkspaceActivity("engine", localEngineReady ? null : (engineStartupText === "Запуск…" ? "Запуск рушія…" : engineStartupText));
+    setWorkspaceActivity("engine", localEngineReady ? null : connection.label);
     chip.title = localEngineReady
       ? `Рушій працює через ${engineUrl} · рушій ${engineBuild || "невідома"} · панель ${BUILD_VERSION} · карта визначена; моделі масок цієї збірки працюють на CPU`
-      : (engineStartupError || "Запуск рушія або визначення пристрою ще триває. Якщо сервер не відповідає довго — запустіть START_LOCAL_ENGINE.bat.");
+      : hint;
   }
   const status = $("engineStatusLine");
   if (status) {
@@ -395,14 +422,13 @@ function updateEngineUi() {
       status.textContent = `Локальний рушій: підключено через ${engineUrl}`;
       status.classList.add("ok"); status.classList.remove("bad");
     } else {
-      status.textContent = engineStartupError || (engineHttpReachable ? `Локальний рушій: ${engineStartupText}` : "Запуск рушія… Очікую відповідь сервера.");
+      status.textContent = hint;
       status.classList.add("bad"); status.classList.remove("ok");
     }
   }
-  /* Червона плашка-нагадування: показуємо не миттю (перша перевірка може
-     просто не встигнути за автостартом), а після двох поспіль невдалих. */
+  // Start action is hidden until a completed probe confirms the service is unreachable.
   const downBar = $("engineDownBar");
-  if (downBar) downBar.style.display = (!engineHttpReachable && engineFailStreak >= 2) ? "block" : "none";
+  if (downBar) downBar.style.display = connection.showStart ? "block" : "none";
 }
 let engineDevice = null;   // {type:"gpu"/"cpu", name:"RTX 5060 Ti"} з /health
 let engineBuild = null;        // мітка збірки рушія (engine_build з /health)
@@ -424,7 +450,7 @@ async function probeEngineInner(verbose) {
       if (eb && eb !== engineBuild) {
         engineBuild = eb;
         if (COMPATIBLE_ENGINE_BUILDS.indexOf(eb) === -1) {
-          diag(`УВАГА: ПАНЕЛЬ ${BUILD_VERSION} ≠ РУШІЙ ${eb} — онови відстаючу частину (панель = ccx + повний рестарт PS; рушій = server.py з ZIP + перезапуск START bat).`);
+          diag(`УВАГА: ПАНЕЛЬ ${BUILD_VERSION} ≠ РУШІЙ ${eb} — онови відстаючу частину (панель = новий CCX і перевідкрити панель; рушій = файли local_engine з ZIP + перезапуск START bat).`);
           if (!buildMismatchToasted) { buildMismatchToasted = true; toast(`Версії різні: панель ${BUILD_VERSION} / рушій ${eb} — онови відстаючу`); }
         } else {
           diag(`ВЕРСІЇ сумісні: панель ${BUILD_VERSION}, рушій ${eb} ✓`);
@@ -440,13 +466,14 @@ async function probeEngineInner(verbose) {
   engineHttpReachable = !!reachable;
   engineStartupError = reachable ? reachable.startupError : null;
   const compatible = reachable && COMPATIBLE_ENGINE_BUILDS.indexOf(reachable.engineBuild) !== -1;
-  localEngineReady = !!(reachable && reachable.ready && compatible);
-  engineStartupText = !reachable ? "Запуск…" : !compatible ? "Оновіть рушій" : reachable.startupError ? "Помилка запуску" : "Запуск…";
+  localEngineReady = !!(reachable && reachable.ready && compatible && !reachable.startupError);
+  engineRecovery.observe(reachable, compatible);
+  engineStartupText = engineRecovery.view().label;
   engineFailStreak = localEngineReady ? 0 : engineFailStreak + 1;
   updateEngineUi();
   const changed = lastEngineState !== null && lastEngineState !== localEngineReady;
   if (changed && localEngineReady) {
-    toast("Рушій знову готовий ✔ — можна ретушувати.");
+    toast("Рушій готовий ✔ — можна працювати з масками.");
     diag("РУШІЙ: з'єднання відновлено автоматично (Photoshop перезавантажувати не треба).");
   }
   if (verbose) {
@@ -458,9 +485,11 @@ async function probeEngineInner(verbose) {
     });
     if (!localEngineReady) {
       const now = Date.now();
-      if (now - lastProbeAdviceAt > 60000) {
+      if (reachable) {
+        diag(`Рушій відповідає; стан: ${engineStartupText}${engineStartupError ? " · " + engineStartupError : ""}.`);
+      } else if (now - lastProbeAdviceAt > 60000) {
         lastProbeAdviceAt = now;
-        diag('Жодна адреса не відповіла. Перевірте: 1) START.bat запущений і в консолі є «listening»; 2) відкрийте http://127.0.0.1:8765/health у Chrome — має бути JSON {"ok":true}.');
+        diag('Рушій не відповідає. Натисніть «Запустити рушій»; якщо Windows не знає протокол — один раз REGISTER_START_BUTTON.bat з постійної папки local_engine. Запасний шлях: START_LOCAL_ENGINE.bat.');
       } else {
         diag("Рушій досі мовчить (повна підказка — вище в журналі).");
       }
@@ -1898,7 +1927,7 @@ try {
   diag(`Коліщатко недоступне (${errorText(error)}) — масштабуйте гарячими клавішами Ctrl+- / Ctrl+`);
 }
 
-/* 2.0.14: основний шлях — click на стабільному прозорому колі у фреймі фото.
+/* 2.0.15: основний шлях — click на стабільному прозорому колі у фреймі фото.
    Немає document capture або вибору на down; запасний hit-test лише на click. */
 function handlePersonMarkerEvent(event) {
   if (event.type !== "click" || !peoplePanel || !isWorkspaceOpen()) return false;
@@ -2061,7 +2090,7 @@ async function ensureEngineReady() {
     // request failed» без пояснення. Тому блокуємо виклик із зрозумілою
     // повідомленням, якщо версія не супадає.
     if (engineBuild && COMPATIBLE_ENGINE_BUILDS.indexOf(engineBuild) === -1) {
-      throw new Error(`Рушій на порту 8765 — версія ${engineBuild}, а потрібна ${COMPATIBLE_ENGINE_BUILDS[0]}. Запустіть новий рушій: кілька разів натисніть STOP_LOCAL_ENGINE.bat, потім START_LOCAL_ENGINE.bat з папки 2.0.14 (або вимкніть старий автостарт і перезапустіть START).`);
+      throw new Error(`Рушій на порту 8765 — версія ${engineBuild}, а потрібна ${COMPATIBLE_ENGINE_BUILDS[0]}. Запустіть новий рушій: кілька разів натисніть STOP_LOCAL_ENGINE.bat, потім START_LOCAL_ENGINE.bat з папки 2.0.15 (або вимкніть старий автостарт і перезапустіть START).`);
     }
     return;
   }
@@ -2070,7 +2099,7 @@ async function ensureEngineReady() {
     throw new Error("рушій не запущений — один раз запустіть REGISTER_START_BUTTON.bat (автостарт при вході Windows), зараз можна й START_LOCAL_ENGINE.bat у папці рушія");
   }
   if (engineBuild && COMPATIBLE_ENGINE_BUILDS.indexOf(engineBuild) === -1) {
-    throw new Error(`Рушій на порту 8765 — версія ${engineBuild}, а потрібна ${COMPATIBLE_ENGINE_BUILDS[0]}. Запустіть новий рушій: кілька разів натисніть STOP_LOCAL_ENGINE.bat, потім START_LOCAL_ENGINE.bat з папки 2.0.14 (або вимкніть старий автостарт і перезапустіть START).`);
+    throw new Error(`Рушій на порту 8765 — версія ${engineBuild}, а потрібна ${COMPATIBLE_ENGINE_BUILDS[0]}. Запустіть новий рушій: кілька разів натисніть STOP_LOCAL_ENGINE.bat, потім START_LOCAL_ENGINE.bat з папки 2.0.15 (або вимкніть старий автостарт і перезапустіть START).`);
   }
 }
 function collectSettingsSnapshot() {
@@ -2221,31 +2250,43 @@ setPanelState();
   } catch (_) {}
 })();
 
-/* ---------- Відновлення рушія БЕЗ перезавантаження Photoshop ----------
-   Клік по чіпу «Чекаю на сервер…», по сірій кнопці ретуші або по «⟳ Рушій»
-   у міні-панелі: перевіряємо рушій; якщо мертвий — покрокова підказка.
-   Щойно рушій запуститься (хоч через START bat, хоч через автостарт),
-   панель позеленіє САМА за ~4 с. */
+/* ---------- Explicit Windows launch; background health polling only observes. ---------- */
+async function startEngineFromPanel() {
+  if (!engineRecovery.view().canStart) return;
+  try {
+    const dispatched = await engineRecovery.launch(url => withTimeout(
+      require("uxp").shell.openExternal(url), 15000, "Windows не підтвердила передачу команди запуску"
+    ), updateEngineUi);
+    if (!dispatched) return;
+    diag("РУШІЙ: запит retouchstudio://start передано Windows; чекаю /health, це ще не готовність.");
+    toast("Запит запуску надіслано Windows. Очікую рушій…");
+    await probeEngine(false);
+  } catch (error) {
+    diag("ЗАПУСК РУШІЯ: " + errorText(error));
+    toast("Запуск не вдався. Один раз запустіть REGISTER_START_BUTTON.bat у папці local_engine.");
+    openLogDrawer();
+  }
+}
 async function recoverEngine() {
-  diag("РУШІЙ: перевірка за запитом…");
   const ok = await probeEngine(true);
-  if (ok) { toast("Рушій знову готовий ✔"); return; }
-  const now = Date.now();
-  if (now - lastStepHintsAt > 60000) {
-    lastStepHintsAt = now;
-    diag("РУШІЙ не відповідає. Як перезапустити БЕЗ перезавантаження Photoshop:");
-    diag("РУШІЙ: 1) подивись на панель задач Windows — якщо там є згорнуте вікно «RS Engine», рушій ще живий: чіп позеленіє за кілька секунд;");
-    diag("РУШІЙ: 2) якщо немає — подвійний клік START_LOCAL_ENGINE.bat у папці рушія (він сам помітить, якщо рушій уже працює; якщо рушій сам зупинився — вікно перезапустить його за 3 с);");
-    diag("РУШІЙ: 3) чіп позеленіє САМ за ~5 секунд — перезавантажувати Photoshop не треба.");
-    diag("РУШІЙ: Закривати чорне вікно під час ретуші не варто — рушій живе саме в ньому.");
+  if (ok) { toast("Рушій готовий ✔"); return; }
+  const connection = engineRecovery.view();
+  if (connection.showStart) {
+    toast(connection.error || "Рушій вимкнено. Натисніть «Запустити рушій».");
+    diag("РУШІЙ: кнопка запускає зареєстрований Windows-протокол. Якщо його немає — один раз REGISTER_START_BUTTON.bat з постійної папки local_engine.");
   } else {
-    diag("РУШІЙ досі мовчить — подвійний клік START_LOCAL_ENGINE.bat у папці рушія (повна покрокова підказка — вище в журналі).");
+    toast(engineStartupError || connection.label);
   }
   openLogDrawer();
 }
 $("engineChip").addEventListener("click", recoverEngine);
-const miniRetry = $("engineRetryMini");
-if (miniRetry) miniRetry.addEventListener("click", recoverEngine);
+["engineStartButton", "engineRetryMini"].forEach(id => {
+  const button = $(id);
+  if (button) button.addEventListener("click", event => {
+    if (event.stopPropagation) event.stopPropagation();
+    startEngineFromPanel();
+  });
+});
 
 /* Номер збірки у заголовку вікна: одне джерело правди (BUILD_VERSION). */
 try {
@@ -2386,5 +2427,5 @@ peoplePanel = require("./workflow_panel.js").createPeoplePanel({
 $("findFacesButton").textContent = "1 · Загальна маска";
 $("autoPresetToggle").checked = false;
 $("autoPresetToggle").disabled = true;
-$("autoPresetToggle").title = "У 2.0.14 стартовий пресет задається профілем вибраної людини; авто-пресет працює під кадр (дальній план = верх голови і пальці ніг у кадрі).";
+$("autoPresetToggle").title = "У 2.0.15 стартовий пресет задається профілем вибраної людини; авто-пресет працює під кадр (дальній план = верх голови і пальці ніг у кадрі).";
 peoplePanel.render();
