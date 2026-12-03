@@ -2,7 +2,7 @@
 <html lang="uk">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Retouch Studio 2.0.13</title><link rel="stylesheet" href="styles.css">
+<title>Retouch Studio 2.0.14</title><link rel="stylesheet" href="styles.css">
 </head>
 <body>
   <main class="launcher launcher-mini">
@@ -39,12 +39,12 @@
       <div id="stepsPill" class="steps-pill">Крок 1 · натисніть «1 · Знайти обличчя»</div>
       <div class="body-grid">
         <section class="canvas-area">
-          <div class="image-frame"><span id="zoomValue" class="zoom-value" style="display:none" aria-live="polite" title="Масштаб фото">100%</span><img id="photoImage" alt="Попередній перегляд відкритого фото"><img id="workflowOverlay" alt="Маска людей" style="display:none"><div id="workflowMarkers"></div><div id="maskLayer" class="mask-layer"></div><span id="faceChips" class="face-chips" style="display:none" title="Обличчя на фото: клік — вибрати для ретуші лише це обличчя"></span><div id="loading" class="loading"><span id="loadingText">Підвантажую прев’ю фото…</span><button id="retryPreview" class="retry-preview" type="button">Повторити</button></div></div>
+          <div id="workflowMarkers" class="image-frame"><span id="zoomValue" class="zoom-value" style="display:none" aria-live="polite" title="Масштаб фото">100%</span><img id="photoImage" alt="Попередній перегляд відкритого фото"><img id="workflowOverlay" alt="Маска людей" style="display:none"><div id="maskLayer" class="mask-layer"></div><span id="faceChips" class="face-chips" style="display:none" title="Обличчя на фото: клік — вибрати для ретуші лише це обличчя"></span><div id="loading" class="loading"><span id="loadingText">Підвантажую прев’ю фото…</span><button id="retryPreview" class="retry-preview" type="button">Повторити</button></div></div>
 
         </section>
         <aside class="settings">
           <section id="peopleWorkflow" class="group">
-            <h2>Люди · новий процес 2.0.13</h2>
+            <h2>Люди · новий процес 2.0.14</h2>
             <p id="workflowStatus">Завантажую фото…</p>
             <button id="workflowResume" class="tool" style="display:none">Продовжити очікування завдання</button>
             <button id="workflowSeparate" class="tool" style="display:none">Разділити людей</button>
@@ -88,7 +88,7 @@
           </div></section>
         </aside>
       </div>
-      <div class="bottom-bar"><span id="canvasMessage" class="canvas-message">Оберіть людину на фото</span><span id="resolutionInfo">Фото не змінено</span><span class="spacer"></span><button id="cutoutLayerButton" class="tool" disabled title="Створити окремий шар із пікселями вибраної людини та прозорим фоном">Шар виділеного</button><button id="cancelButton" class="tool" title="Скинути маску й ручні правки поточного сеансу, повернутися до початку">Скасувати всі дії</button><button id="applyButton" class="apply" style="background-color:transparent;border-width:0;box-shadow:none" title="Застосувати ретуш обранної людини">Применить ретуш</button></div>
+      <div class="bottom-bar"><span id="canvasMessage" class="canvas-message">Оберіть людину на фото</span><span id="resolutionInfo">Фото не змінено</span><span class="spacer"></span><button id="cutoutLayerButton" class="tool" disabled title="Створити окремий шар із пікселями вибраної людини та прозорим фоном">Шар виділеного</button><button id="cancelButton" class="tool" title="Скинути маску й ручні правки поточного сеансу, повернутися до початку">Скасувати всі дії</button><button id="applyButton" class="apply" style="background-color:transparent;border-width:0;box-shadow:none" title="Ефекти ретуші ще не підключено до маски людини">Ретуш ще не підключено</button></div>
       <div id="settingsDrawer" class="log-drawer">
         <div class="log-drawer-head"><span>Налаштування</span><span class="spacer"></span><button id="closeSettingsButton" class="tool">Закрити</button></div>
         <div class="settings-drawer-body">

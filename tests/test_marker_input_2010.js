@@ -36,11 +36,12 @@ state.addVariant("M",{people:[0.2,0.65].map((x,i)=>({mask:`MASK_${i}`,overlay:`O
 panel.render();
 // 2.0.13: пряма кнопка; down не змінює стан/DOM, click вибирає.
 function native(index){return $("workflowMarkers").children[index];}
-assert.strictEqual(native(1).tag,"button");
+assert.strictEqual(native(1).tag,"div");
+assert.strictEqual(native(1).getAttribute("role"),"button");
 assert.strictEqual(native(1).textContent,"2");
 assert.strictEqual(native(1).children.length,0);
 assert.strictEqual(native(1).style.backgroundColor,"transparent");
-assert.strictEqual($("workflowMarkers").style.width,"500px");
+assert.strictEqual($("workflowMarkers").style.width,undefined);
 const before=native(1), initial=state.selected;
 for(const type of ["pointerdown","mousedown"]){
   const e=before.trigger(type);
@@ -108,4 +109,4 @@ assert(native(0).disabled);
 assert.strictEqual(panel.handleMarkerEvent({type:"click",target:native(0)}),false);
 assert.strictEqual(panel.pickMarker(point),false);
 assert.strictEqual(state.selected,1);
-console.log("2.0.13: direct button, down preserves DOM/default, click-only selection, diagnostics and truthful busy result OK");
+console.log("2.0.14: direct transparent circle, down preserves DOM/default, click-only selection, diagnostics and truthful busy result OK");

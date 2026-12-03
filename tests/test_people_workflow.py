@@ -301,8 +301,10 @@ def test_execute_uses_pipes_and_explicit_cpu_worker():
              b"RS_WORKFLOW_RESULT:{\"cancelled\":true}\n"]
     lines_iter = iter(lines + [b""])
     fake_stdout = Mock()
-    fake_stdout.readline = Mock(side_effect=lambda: next(lines_iter))
-    fake_process = Mock(returncode=0, stdout=fake_stdout, stderr=b"")
+    fake_stdout.readline = Mock(side_effect=lambda *args: next(lines_iter))
+    import io
+    fake_process = Mock(returncode=0, stdout=fake_stdout, stderr=io.BytesIO())
+    fake_process.poll = Mock(return_value=0)
     fake_process.wait = Mock(return_value=0)
     with patch.object(bridge, "discover_python", return_value=Path("python")), \
             patch.object(bridge.subprocess, "Popen", return_value=fake_process) as popen:
@@ -403,31 +405,24 @@ def test_http_security_and_workflow_routes():
         thread.join(2)
 
 
-def test_release_archives_202_structure_and_versions():
+def test_current_release_archives_structure_and_versions():
     import zipfile
-    ccx = ROOT / "Retouch_Studio" / "Retouch_Studio_2.0.4.ccx"
-    pkg = ROOT / "Retouch_Studio_2.0.4.zip"
+    version = json.loads((ENGINE / "manifest.json").read_text())["version"]
+    ccx = ROOT / "Retouch_Studio" / f"Retouch_Studio_{version}.ccx"
+    pkg = ROOT / f"Retouch_Studio_{version}.zip"
     assert ccx.is_file() and pkg.is_file()
-    assert not (ROOT / "Retouch_Studio" / "Retouch_Studio_1.7.1.ccx").exists()
-    with zipfile.ZipFile(ccx) as zf:
-        names = set(zf.namelist())
-        assert {"index.html", "styles.css", "manifest.json", "main.js", "workflow_panel.js", "workflow_state.js"} <= names
-        assert json.loads(zf.read("manifest.json"))["version"] == "2.0.4"
-    with zipfile.ZipFile(pkg) as zf:
-        names = set(zf.namelist())
-        expected = {
-            "local_engine/server.py", "local_engine/people_workflow.py", "local_engine/people_worker.py",
-            "local_engine/index.html", "local_engine/main.js", "local_engine/manifest.json",
-            "local_engine/styles.css", "local_engine/workflow_panel.js", "local_engine/workflow_state.js",
-            "local_engine/START_LOCAL_ENGINE.bat", "local_engine/STOP_LOCAL_ENGINE.bat",
-            "local_engine/REGISTER_START_BUTTON.bat",
-            "Retouch_Studio_2.0.4.ccx", "ПРОЧИТАЙТЕ_МЕНЕ.txt",
-        }
-        assert names == expected
-        for entry in expected:
-            if entry.startswith("local_engine/"):
-                rel = entry.split("/", 1)[1]
-                assert zf.read(entry) == (ENGINE / rel).read_bytes()
+    assert pkg.read_bytes() == (ROOT / f"Retouch_Studio_{version}_full.zip").read_bytes()
+    assert list((ROOT / "Retouch_Studio").glob("*.ccx")) == [ccx]
+    with zipfile.ZipFile(ccx) as archive:
+        assert archive.testzip() is None
+        assert json.loads(archive.read("manifest.json"))["version"] == version
+        for name in archive.namelist():
+            assert archive.read(name) == (ENGINE / name).read_bytes()
+    with zipfile.ZipFile(pkg) as archive:
+        assert {"local_engine/engine_control.ps1", f"Retouch_Studio_{version}.ccx", "ПРОЧИТАЙТЕ_МЕНЕ.txt"} <= set(archive.namelist())
+        for name in archive.namelist():
+            if name.startswith("local_engine/"):
+                assert archive.read(name) == (ENGINE / name.split("/",1)[1]).read_bytes()
 
 
 def test_auto_preset_far_for_full_body():

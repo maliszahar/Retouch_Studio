@@ -24,11 +24,11 @@ let currentDocument = null;
 let previewImage = null;          // {width, height} джерела прев’ю
 /* НОМЕР ЗБІРКИ: виден у заголовку вікна і в чіпі рушія — щоб завжди було
    видно, яка збірка встановлена (легко перевірити перед відкатом на стару). */
-const BUILD_VERSION = "2.0.13";
+const BUILD_VERSION = "2.0.14";
 let peoplePanel = null;
 let previewDocId = null;
 // Новий протокол масок потребує відповідного рушія.
-const COMPATIBLE_ENGINE_BUILDS = ["2.0.13"];
+const COMPATIBLE_ENGINE_BUILDS = ["2.0.14"];
 let originalPreviewURI = null;    // dataURI/BlobURL оригіналу (ДО ретуші)
 let retouchedPreviewURI = null;   // dataURI композита з шарами ретуші (ПІСЛЯ)
 let previewIsRetouched = false;   // що зараз показано у вікні плагіна
@@ -362,11 +362,11 @@ function updateEngineUi() {
     apply.disabled = false;
     const s = peoplePanel && peoplePanel.getState ? peoplePanel.getState() : null;
     const ready = localEngineReady && !!s && s.canRetouch();
-    apply.textContent = localEngineReady ? "Применить ретуш" : "Перевірити рушій";
+    apply.textContent = localEngineReady ? "Ретуш ще не підключено" : "Перевірити рушій";
     apply.title = ready
-      ? "Застосувати ретуш обранної людини до оригіналу Photoshop."
+      ? "Маску підтверджено; ретуш шкіри ще не підключено. Можна створити шар виділеного."
       : (localEngineReady
-          ? "Ретуш ще не готова: оберіть цифру людини, підтвердіть її та профіль — потім кнопка застосує ретуш."
+          ? "Ретуш шкіри ще не підключено. Для окремого прозорого шару натисніть «Шар виділеного»."
           : "Рушій не відповідає. НАЖМИ — перевірю ще раз і підкажу, як перезапустити без перезавантаження Photoshop.");
   }
   const testBtn = $("testDocButton");
@@ -383,7 +383,7 @@ function updateEngineUi() {
     if (engineDevice && engineDevice.type === "gpu" && engineDevice.name) {
       deviceText = String(engineDevice.name).replace(/\bNVIDIA\b/gi, " ").replace(/\bGeForce\b/gi, " ").replace(/\s+/g, " ").trim() || engineDevice.name;
     }
-    $("engineChipText").textContent = localEngineReady ? deviceText : engineStartupText;
+    $("engineChipText").textContent = localEngineReady ? "Маски: CPU" : engineStartupText;
     setWorkspaceActivity("engine", localEngineReady ? null : (engineStartupText === "Запуск…" ? "Запуск рушія…" : engineStartupText));
     chip.title = localEngineReady
       ? `Рушій працює через ${engineUrl} · рушій ${engineBuild || "невідома"} · панель ${BUILD_VERSION} · карта визначена; моделі масок цієї збірки працюють на CPU`
@@ -1614,7 +1614,7 @@ function gatherPaintedZones() {
    інших людей. Поки немає перевіреної маски людини, пікселі не записуємо. */
 async function retouchSkinTest() {
   diag("РЕТУШ ЗУПИНЕНО: очікуємо на точне виділення людини замість прямокутної області.");
-  toast("Ретуш тимчасово недоступна: потрібне точне виділення людини.");
+  toast("Ретуш тимчасово недоступна: підключення ефектів до маски людини ще не завершено. Можна створити шар виділеного.");
 }
 
 /* ---------- До / Після: показати або приховати шар результату ---------- */
@@ -1818,11 +1818,11 @@ setInterval(() => {
 window.addEventListener("resize", syncWorkspaceSize);
 const closeWindowBtn = $("closeWindow");
 if (closeWindowBtn) closeWindowBtn.addEventListener("click", closeWorkspacePanel);   /* хрестик прибрано: закриття — рідний × Photoshop на панелі */
-$("cancelButton").addEventListener("click", () => {
+$("cancelButton").addEventListener("click", async () => {
   /* 2.0.3: «Скасувати всі дії» — чисте скидання сеансу, вікно залишається.
      Закриття вікна — лише через хрестик × у шапці (він теж скидає). */
-  if (peoplePanel && peoplePanel.resetAll) peoplePanel.resetAll();
-  toast("Все скасовено — можна почати з нуля.");
+  if (peoplePanel && peoplePanel.resetAll) await peoplePanel.resetAll();
+  toast("Поточний сеанс очищено — можна почати з нуля.");
 });
 function updatePresetTitle() {
   const select = $("presetSelect");
@@ -1898,7 +1898,7 @@ try {
   diag(`Коліщатко недоступне (${errorText(error)}) — масштабуйте гарячими клавішами Ctrl+- / Ctrl+`);
 }
 
-/* 2.0.13: основний шлях — click на самій native-кнопці, як у 2.0.4.
+/* 2.0.14: основний шлях — click на стабільному прозорому колі у фреймі фото.
    Немає document capture або вибору на down; запасний hit-test лише на click. */
 function handlePersonMarkerEvent(event) {
   if (event.type !== "click" || !peoplePanel || !isWorkspaceOpen()) return false;
@@ -2019,7 +2019,7 @@ $("findFacesButton").addEventListener("click", () => {
     return;
   }
   // Кнопка пошуку прибрана — авто-пошук викличемо напряму.
-  if (peoplePanel && peoplePanel.autoDetect) peoplePanel.autoDetect();
+  if (peoplePanel && peoplePanel.autoDetect) peoplePanel.autoDetect(true);
 });
 $("applyButton").addEventListener("click", () => {
   if (peoplePanel && peoplePanel.isBusy()) { toast("Дочекайтеся завершення поточної операції."); return; }
@@ -2030,7 +2030,7 @@ $("applyButton").addEventListener("click", () => {
     if (!s || !s.people().length) {
       toast("Спершу знайдіть людей: відкрийте фото, потім оберіть цифру людини.");
     } else {
-      toast("Оберіть цифру людини, підтвердіть її та профіль — потім кнопка застосує ретуш.");
+      toast("Ретуш шкіри ще не підключено. Доступне створення шару виділеного.");
     }
     openLogDrawer();
     return;
@@ -2061,7 +2061,7 @@ async function ensureEngineReady() {
     // request failed» без пояснення. Тому блокуємо виклик із зрозумілою
     // повідомленням, якщо версія не супадає.
     if (engineBuild && COMPATIBLE_ENGINE_BUILDS.indexOf(engineBuild) === -1) {
-      throw new Error(`Рушій на порту 8765 — версія ${engineBuild}, а потрібна ${COMPATIBLE_ENGINE_BUILDS[0]}. Запустіть новий рушій: кілька разів натисніть STOP_LOCAL_ENGINE.bat, потім START_LOCAL_ENGINE.bat з папки 2.0.13 (або вимкніть старий автостарт і перезапустіть START).`);
+      throw new Error(`Рушій на порту 8765 — версія ${engineBuild}, а потрібна ${COMPATIBLE_ENGINE_BUILDS[0]}. Запустіть новий рушій: кілька разів натисніть STOP_LOCAL_ENGINE.bat, потім START_LOCAL_ENGINE.bat з папки 2.0.14 (або вимкніть старий автостарт і перезапустіть START).`);
     }
     return;
   }
@@ -2070,7 +2070,7 @@ async function ensureEngineReady() {
     throw new Error("рушій не запущений — один раз запустіть REGISTER_START_BUTTON.bat (автостарт при вході Windows), зараз можна й START_LOCAL_ENGINE.bat у папці рушія");
   }
   if (engineBuild && COMPATIBLE_ENGINE_BUILDS.indexOf(engineBuild) === -1) {
-    throw new Error(`Рушій на порту 8765 — версія ${engineBuild}, а потрібна ${COMPATIBLE_ENGINE_BUILDS[0]}. Запустіть новий рушій: кілька разів натисніть STOP_LOCAL_ENGINE.bat, потім START_LOCAL_ENGINE.bat з папки 2.0.13 (або вимкніть старий автостарт і перезапустіть START).`);
+    throw new Error(`Рушій на порту 8765 — версія ${engineBuild}, а потрібна ${COMPATIBLE_ENGINE_BUILDS[0]}. Запустіть новий рушій: кілька разів натисніть STOP_LOCAL_ENGINE.bat, потім START_LOCAL_ENGINE.bat з папки 2.0.14 (або вимкніть старий автостарт і перезапустіть START).`);
   }
 }
 function collectSettingsSnapshot() {
@@ -2353,6 +2353,8 @@ try {
 /* 2.0.3: окремий модуль процесу; старе ласо та пензель не замінюємо. */
 peoplePanel = require("./workflow_panel.js").createPeoplePanel({
   $, doc:getDocument, clear:hardClearChildren, notify:toast, log:diag,
+  workspaceOpen:isWorkspaceOpen,
+  documentIds:() => Array.from(app.documents).map(document => document.id),
   rect:() => lastPhotoRect, viewport:frameSize, positions:faceChipPositions,
   ready:ensureEngineReady, endpoint:() => engineUrl, snapshot:collectSettingsSnapshot,
   restore:applySettingsSnapshot, timeout:withTimeout,
@@ -2365,6 +2367,8 @@ peoplePanel = require("./workflow_panel.js").createPeoplePanel({
     try {
       return await ensureModal(async () => {
         if (!getDocument() || getDocument().id !== docId) throw new Error("Документ змінився. Повторіть дію.");
+        const document = getDocument();
+        if (Number(document.width) * Number(document.height) > 40000000) throw new Error("Ліміт цієї збірки — 40 Мп.");
         // Повний растр лише в пам'яті, щоб ласо мало справжні пікселі при зумі.
         const result = await imaging.getPixels({documentID:docId, colorSpace:"RGB", componentSize:8, applyAlpha:true});
         image = result.imageData;
@@ -2382,5 +2386,5 @@ peoplePanel = require("./workflow_panel.js").createPeoplePanel({
 $("findFacesButton").textContent = "1 · Загальна маска";
 $("autoPresetToggle").checked = false;
 $("autoPresetToggle").disabled = true;
-$("autoPresetToggle").title = "У 2.0.13 стартовий пресет задається профілем вибраної людини; авто-пресет працює під кадр (дальній план = верх голови і пальці ніг у кадрі).";
+$("autoPresetToggle").title = "У 2.0.14 стартовий пресет задається профілем вибраної людини; авто-пресет працює під кадр (дальній план = верх голови і пальці ніг у кадрі).";
 peoplePanel.render();

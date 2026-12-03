@@ -51,6 +51,8 @@ import glob
 import hashlib
 import json
 import math
+import re
+import tempfile
 import os
 import struct
 import sys
@@ -70,6 +72,8 @@ except ImportError:
 
 HOST = os.environ.get("RS_HOST", "127.0.0.1")
 PORT = int(os.environ.get("RS_PORT", "8765"))
+if HOST not in ("127.0.0.1", "localhost"):
+    raise ValueError("RS_HOST дозволяє лише loopback 127.0.0.1 / localhost")
 MODEL_PATH = os.environ.get("RS_MODEL_PATH") or r"D:\model AI fotoshop\face_landmarker.task"
 OFFICIAL_MODEL_SIZE = 3758596
 ENGINE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -144,7 +148,7 @@ def _engine_alive():
 def _open_server(quiet=False):
     """Спробувати відкрити порт. Повертає (server|None, already_running)."""
     try:
-        return ThreadingHTTPServer((HOST, PORT), Handler), False
+        return BoundedHTTPServer((HOST, PORT), Handler), False
     except OSError as e:
         if _engine_alive():
             return None, True
@@ -254,31 +258,44 @@ def model_idle_unloader():
 SETTINGS_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "settings.json")
 
 
+SETTINGS_LOCK = threading.Lock()
+SETTING_SLIDERS = {"smoothingOut", "wrinklesOut", "blemishOut", "molesOut", "rednessOut", "dodgeOut",
+                   "burnOut", "textureOut", "sharpOut", "eyesOut", "eyeGlowOut", "teethOut", "mattifyOut", "volumeOut", "chinOut"}
+SETTING_ZONES = {"skinAllOn", "faceOn", "neckOn", "handsOn", "legsOn"}
+
 def handle_settings(query, raw):
-    """GET /settings — повернути збережені налаштування повзунків;
-    POST /settings (тіло JSON у raw) — зберегти. Файл лежить у папці рушія,
-    тож ПЕРЕУСТАНОВКА плагіна його не чіпає (бекап/відновити)."""
-    if query == "POST":
-        data = json.loads(raw.decode("utf-8", "replace"))
-        if not isinstance(data, dict):
-            raise ValueError("налаштування мають бути JSON-об'єктом")
-        for k, val in (data.get("sliders") or {}).items():
-            if not isinstance(val, (int, float)) or not (0 <= val <= 100):
-                raise ValueError(f"повзунок {k}: значення має бути числом 0..100")
-        for k, val in (data.get("zones") or {}).items():
-            if not isinstance(val, bool):
-                raise ValueError(f"зона {k}: має бути true/false")
-        with open(SETTINGS_PATH, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=1)
-        log("Налаштування повзунків збережено →", SETTINGS_PATH)
-        return {"ok": True, "saved": True, "path": SETTINGS_PATH}
-    if os.path.isfile(SETTINGS_PATH):
-        try:
-            with open(SETTINGS_PATH, encoding="utf-8") as f:
-                return {"ok": True, "settings": json.load(f)}
-        except Exception as e:
-            log("settings.json пошкоджений:", repr(e))
-    return {"ok": True, "settings": None}
+    with SETTINGS_LOCK:
+        if query == "POST":
+            data = json.loads(raw.decode("utf-8"))
+            if not isinstance(data, dict) or not isinstance(data.get("sliders", {}), dict) or not isinstance(data.get("zones", {}), dict):
+                raise ValueError("Невірна структура налаштувань")
+            for key, val in data.get("sliders", {}).items():
+                if key not in SETTING_SLIDERS or type(val) not in (int, float) or not math.isfinite(val) or not 0 <= val <= 100:
+                    raise ValueError("Невірне значення повзунка")
+            if any(key not in SETTING_ZONES or type(val) is not bool for key, val in data.get("zones", {}).items()):
+                raise ValueError("Невірне значення зони")
+            if "mix" in data and (type(data["mix"]) not in (int, float) or not math.isfinite(data["mix"]) or not 0 <= data["mix"] <= 100):
+                raise ValueError("Невірне значення mix")
+            allowed = {"contract", "saved_at", "sliders", "zones", "mix"}
+            data = {k:v for k,v in data.items() if k in allowed}
+            fd, name = tempfile.mkstemp(prefix=".settings-", suffix=".json", dir=os.path.dirname(SETTINGS_PATH))
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as out:
+                    json.dump(data, out, ensure_ascii=False, allow_nan=False)
+                    out.flush()
+                    os.fsync(out.fileno())
+                os.replace(name, SETTINGS_PATH)
+            finally:
+                if os.path.exists(name):
+                    os.unlink(name)
+            return {"ok": True, "saved": True, "path": SETTINGS_PATH}
+        if os.path.isfile(SETTINGS_PATH):
+            try:
+                with open(SETTINGS_PATH, encoding="utf-8") as source:
+                    return {"ok": True, "settings": json.load(source)}
+            except (OSError, ValueError):
+                pass
+        return {"ok": True, "settings": None}
 
 
 def fnum(value):
@@ -821,8 +838,8 @@ def retouch_skin(pixels, width, height, faces_in, strength=35):
 # Photoshop кожен повзунок керував opacity свого шару (див. main.js).
 # moles=0 ЗА ЗАМОВЧУВАННЯМ → родинки ЗАЛИШАЮТЬСЯ (користувач сам вмикає їх прибирання).
 
-ENGINE_VERSION = "1.0.0-beta"
-ENGINE_BUILD = "2.0.13"   # мітка збірки: панель звіряє її зі своєю (build-версія)
+ENGINE_VERSION = "2.0.14"
+ENGINE_BUILD = "2.0.14"   # мітка збірки: панель звіряє її зі своєю (build-версія)
 DEBUG_DUMP = os.environ.get("RS_DEBUG_DUMP", "") == "1"   # дамп фото на диск ТІЛЬКИ за явним дозволом
 PIPELINE_LOCK = threading.Lock()   # 1.6.7: ThreadingHTTPServer + спільні моделі → серіалізуємо важкі запити
 _MP_TASK_DET = None                # кеш mediapipe task-детектора (створюється один раз)
@@ -1404,7 +1421,7 @@ def auto_preset_reply(data):
     темність фону (середня яскравість прев'ю) + площі/висоти обличчя
     (нормалізовані w*h, h, y) → ближній/середній/дальній план і темний ключ.
 
-    2.0.13: «дальній план» = у кадрі є верх голови і пальці ніг (повної
+    2.0.14: «дальній план» = у кадрі є верх голови і пальці ніг (повної
     постать). Такий кадр майже завжди має маленьке обличчя, що стоїть
     блиску до верху кадру і не сягає нижче середини — це саме та
     ознака, яку розвідка робить з нормалізованих рамок обличчя."""
@@ -1488,8 +1505,29 @@ def mask_pixels_reply(payload):
     return struct.pack("<II", width, height) + mask.tobytes()
 
 
+class BoundedHTTPServer(ThreadingHTTPServer):
+    daemon_threads = True
+    def __init__(self, *args, **kwargs):
+        self.slots = threading.BoundedSemaphore(16)
+        super().__init__(*args, **kwargs)
+    def process_request(self, request, address):
+        if not self.slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, address)
+        except Exception:
+            self.slots.release()
+            raise
+    def process_request_thread(self, request, address):
+        try:
+            super().process_request_thread(request, address)
+        finally:
+            self.slots.release()
+
+
 class Handler(BaseHTTPRequestHandler):
-    server_version = "RetouchStudioLocalEngine/1.0.0-beta"
+    server_version = "RetouchStudioLocalEngine/2.0.14"
     # HTTP/1.1 із keep-alive: без цього другий запит підряд від UXP fetch
     # падає з «Network request failed» (з'єднання вже закрито сервером).
     protocol_version = "HTTP/1.1"
@@ -1502,9 +1540,11 @@ class Handler(BaseHTTPRequestHandler):
         # UXP-панель не шле Origin/Sec-Fetch-* — її це не зачіпає.
         host = (self.headers.get("Host") or "").strip().lower()
         if host not in ("localhost:8765", "127.0.0.1:8765", ""):
+            self.close_connection = True
             self._json(403, {"ok": False, "error": "дозволені тільки localhost-запити"})
             return False
         if "Origin" in self.headers or "Sec-Fetch-Site" in self.headers:
+            self.close_connection = True
             self._json(403, {"ok": False, "error": "браузерні запити не приймаються (тільки панель Photoshop)"})
             return False
         return True
@@ -1541,6 +1581,8 @@ class Handler(BaseHTTPRequestHandler):
                 "service": "retouch-studio-local-engine",
                 "version": ENGINE_VERSION,
                 "engine_build": ENGINE_BUILD,
+                "engine_dir": ENGINE_DIR,
+                "pid": os.getpid(),
                 # Живий HTTP-порт ще не означає завершення запуску/визначення пристрою.
                 "ready": DEVICE_READY and np is not None and cv2 is not None,
                 "startup_state": "ready" if DEVICE_READY and np is not None and cv2 is not None else "starting",
@@ -1577,38 +1619,50 @@ class Handler(BaseHTTPRequestHandler):
     MAX_BODY = 64 * 1024 * 1024   # 1.6.7: ліміт тіла запиту (захист від сміттєвих запитів)
 
     def _drain(self, length):
-        """Витягнути тело запиту повністю, навіть перед помилкою.
-
-        Без цього Windows/Winsock скидає з'єднання (RST), і UXP повертає
-        непідробно «Network request failed» замість нашого повідомлення."""
-        remaining = length
-        while remaining > 0:
-            part = self.rfile.read(min(remaining, 65536))
-            if not part:
-                break
-            remaining -= len(part)
+        # The body has already been bounded and read once. Never drain an untrusted size.
+        return
 
     def do_POST(self):
         path = self.path.split("?")[0]
         if not self._security_check():
             return
-        length = 0
+        values = self.headers.get_all("Content-Length", [])
+        limit = 16384 if path == "/settings" else self.MAX_BODY
+        if "Transfer-Encoding" in self.headers or len(values) != 1 or not re.fullmatch(r"[0-9]{1,12}", values[0].strip()):
+            self.close_connection = True
+            self._json(400, {"ok": False, "error": "Невірний Content-Length або Transfer-Encoding"})
+            return
+        length = int(values[0])
+        if length > limit:
+            self.close_connection = True
+            self._json(413, {"ok": False, "error": "Запит перевищує ліміт"})
+            return
+        # Absolute read deadline: trickled bytes cannot keep a request alive forever.
+        end = time.monotonic() + 30
+        chunks, remaining = [], length
         try:
-            length = int(self.headers.get("Content-Length") or 0)
-        except ValueError:
-            pass
-        try:
-            if length > self.MAX_BODY:
-                self._drain(length)
-                self._json(413, {"ok": False, "error": "запит надто великий (ліміт 64 МБ)"})
-                return
-        except Exception:
-            pass
+            while remaining:
+                seconds = end - time.monotonic()
+                if seconds <= 0:
+                    raise TimeoutError()
+                self.connection.settimeout(seconds)
+                part = self.rfile.read1(min(65536, remaining))
+                if not part:
+                    raise ValueError("Обрізане тіло запиту")
+                chunks.append(part)
+                remaining -= len(part)
+            self._request_body = b"".join(chunks)
+        except (OSError, ValueError, TimeoutError):
+            self.close_connection = True
+            self._json(400, {"ok": False, "error": "Не отримано повне тіло запиту за 30 с"})
+            return
+        finally:
+            self.connection.settimeout(self.timeout)
         if path == "/workflow/mask_pixels":
             try:
                 if length <= 0 or length > self.MAX_BODY:
                     raise ValueError("Невірний розмір маски")
-                payload = json.loads(self.rfile.read(length).decode("utf-8"))
+                payload = json.loads(self._request_body.decode("utf-8"))
                 body = mask_pixels_reply(payload)
                 self.send_response(200)
                 self.send_header("Content-Type", "application/octet-stream")
@@ -1622,20 +1676,28 @@ class Handler(BaseHTTPRequestHandler):
                 log("ПОМИЛКА читання маски:", type(error).__name__)
                 self._json(500, {"ok": False, "error": "Не вдалося прочитати маску для шару"})
             return
-        if path in ("/workflow/photo_chunk", "/workflow/start", "/workflow/poll"):
+        if path in ("/workflow/photo_chunk", "/workflow/start", "/workflow/poll", "/workflow/release", "/workflow/photo_status"):
             try:
-                from people_workflow import JOBS
+                from people_workflow import JOBS, PhotoMissingError
                 length = int(self.headers.get("Content-Length") or 0)
                 if length <= 0 or length > self.MAX_BODY:
                     raise ValueError("Невірний розмір запиту")
-                data = json.loads(self.rfile.read(length).decode("utf-8"))
+                data = json.loads(self._request_body.decode("utf-8"))
                 if not isinstance(data, dict):
                     raise ValueError("Очікується об'єкт JSON")
                 if path.endswith("/photo_chunk"):
                     self._json(200, JOBS.upload_photo_chunk(data))
                     return
+                if path.endswith("/release"):
+                    self._json(200, JOBS.release(data.get("job_id"), data.get("photo_id")))
+                    return
+                if path.endswith("/photo_status"):
+                    self._json(200, JOBS.photo_status(data.get("photo_id")))
+                    return
                 result = JOBS.start(data) if path.endswith("/start") else JOBS.poll(data.get("job_id"))
                 self._json(200, result)
+            except PhotoMissingError:
+                self._json(409, {"ok": False, "error": "Фото відсутнє в пам’яті рушія", "code": "PHOTO_MISSING"})
             except (ValueError, TypeError) as error:
                 self._json(400, {"ok": False, "error": str(error)})
             except Exception as error:
@@ -1651,15 +1713,17 @@ class Handler(BaseHTTPRequestHandler):
                     self._drain(length)
                     self._json(413, {"ok": False, "error": "налаштування надто великі (ліміт 16 КБ)"})
                     return
-                raw = self.rfile.read(length) if length else b""
+                raw = self._request_body if length else b""
                 self._json(200, handle_settings("POST", raw))
+            except (ValueError, TypeError) as error:
+                self._json(400, {"ok": False, "error": str(error)})
             except Exception as error:
                 log("ПОМИЛКА /settings:", repr(error))
                 self._json(500, {"ok": False, "error": str(error)})
             return
         if path == "/auto_preset":
             try:
-                raw = self.rfile.read(length) if length else b"{}"
+                raw = self._request_body if length else b"{}"
                 data = json.loads(raw.decode("utf-8", "replace"))
                 self._json(200, auto_preset_reply(data))
             except Exception as error:
@@ -1671,7 +1735,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json(404, {"ok": False, "error": f"Невідомий шлях {path}"})
             return
         try:
-            raw = self.rfile.read(length)
+            raw = self._request_body
             log(f"POST /detect · Content-Type={self.headers.get('Content-Type')} · {length} байт тіла")
             payload = json.loads(raw.decode("utf-8", "replace"))
             width = int(payload["width"])
@@ -1705,7 +1769,7 @@ class Handler(BaseHTTPRequestHandler):
     def _handle_retouch(self):
         try:
             length = int(self.headers.get("Content-Length") or 0)
-            raw = self.rfile.read(length)
+            raw = self._request_body
             log(f"POST /retouch-skin · {length} байт тіла")
             payload = json.loads(raw.decode("utf-8", "replace"))
             width = int(payload["width"])
@@ -1719,7 +1783,7 @@ class Handler(BaseHTTPRequestHandler):
             skin_ref = payload.get("skin_ref")
             person_token = payload.get("person_token")
             subject = payload.get("subject") or "auto"
-            log(f"РЕТУШ v1.0.0-beta: {width}×{height}, облич: {len(faces_in)}, "
+            log(f"РЕТУШ {ENGINE_BUILD}: {width}×{height}, облич: {len(faces_in)}, "
                 f"хто: {subject}, "
                 f"параметри: " + ", ".join(f"{k}={params.get(k, EFFECT_DEFAULTS[k])}" for k in EFFECT_DEFAULTS))
             t0 = time.time()
@@ -1784,7 +1848,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    log(f"Запуск локального рушія Retouch Studio 1.0.0-beta (збірка {ENGINE_BUILD}) · python {sys.version.split()[0]}")
+    log(f"Запуск локального рушія Retouch Studio {ENGINE_BUILD} · python {sys.version.split()[0]}")
     info = model_info()
     if "size" in info:
         log(f"Модель (тільки читання): {info['path']} · {info['size']} байт · sha1 {info['sha1_8']} · "
@@ -1831,6 +1895,12 @@ def main():
         log(f"Модель автоматично вигружається після {MODEL_IDLE_UNLOAD_SEC} c простою (економія пам'яті).")
     except Exception as e:
         log("Не вдалось запустити вивантаження моделі:", repr(e))
+    def sweep_workflow():
+        from people_workflow import JOBS
+        while True:
+            time.sleep(60)
+            JOBS.sweep()
+    threading.Thread(target=sweep_workflow, daemon=True).start()
     threading.Thread(target=detect_device, daemon=True).start()   # GPU/CPU для чіпа панелі
     log(f"Local face-preview engine listening on http://{HOST}:{PORT}")
     # САМОЗЦІЛЕННЯ: неочікуваний збій serve_forever більше НЕ вбиває рушій —

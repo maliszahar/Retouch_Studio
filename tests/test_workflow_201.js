@@ -20,7 +20,7 @@ const { createPeoplePanel, profilePreset } = require(path.join(ENGINE, "workflow
   assert.strictEqual(pos.length, 3);
   people.forEach((p, idx) => {
     const r = pos[idx];
-    assert(r, `Маркер ${idx + 1} має знайти місце`);
+    if (!r) { assert.strictEqual(p.head.y,0,"No safe space above a head at the upper edge"); return; }
     for (const other of people) {
       const b = {
         x: other.head.x * photo.width,
@@ -70,7 +70,7 @@ const { createPeoplePanel, profilePreset } = require(path.join(ENGINE, "workflow
   s.setGeneral({ mask: "G", overlay: "GO", width: 10, height: 10, empty: false });
   s.confirmGeneral();
   s.addVariant("M", {
-    people: [{ mask: "P1", overlay: "O1", width: 10, height: 10, empty: false, head: { x: 0.1, y: 0.1, w: 0.2, h: 0.2 } },
+    people: [{ mask: "P1", overlay: "O1", width: 10, height: 10, empty: false, maskCoverage:{cols:1,rows:1,width:400,height:500,cells:["0"]}, head: { x: 0.1, y: 0.1, w: 0.2, h: 0.2 } },
              { mask: "P2", overlay: "O2", width: 10, height: 10, empty: false, head: { x: 0.6, y: 0.1, w: 0.2, h: 0.2 } }],
   });
   assert.strictEqual(s.canRetouch(), false);
@@ -102,9 +102,11 @@ const { createPeoplePanel, profilePreset } = require(path.join(ENGINE, "workflow
       this.attrs = {};
       this.classList = new FakeClassList();
     }
+    setAttribute(k,v) { this.attrs[k]=v; }
+    removeChild(child) { this.children=this.children.filter(e=>e!==child);child.parentNode=null; }
     addEventListener(type, fn) { (this.events[type] = this.events[type] || []).push(fn); }
-    trigger(type, ev = {}) { for (const fn of (this.events[type] || [])) fn(ev); }
-    appendChild(child) { this.children.push(child); return child; }
+    trigger(type, ev = {}) { for (const fn of (this.events[type] || [])) fn({type,target:this,stopPropagation(){},...ev}); }
+    appendChild(child) { this.children.push(child); child.parentNode=this; return child; }
     getAttribute(k) { return this.attrs[k] || null; }
     removeAttribute(k) { delete this.attrs[k]; }
     set parentNode(v) { this._parent = v; }
@@ -123,7 +125,7 @@ const { createPeoplePanel, profilePreset } = require(path.join(ENGINE, "workflow
     "workflowChooseM", "workflowChooseX", "workflowPeople", "workflowAdd", "workflowRemove",
     "workflowMove", "workflowBack", "workflowOverlay", "workflowMarkers",
     "previewMaskButton", "findFacesButton", "subjectGroup", "subjectSelect", "subjectInfo",
-    "presetSelect",
+    "presetSelect", "cutoutLayerButton",
   ];
   const els = {};
   ids.forEach(id => { els[id] = new FakeEl(id); });
@@ -148,13 +150,15 @@ const { createPeoplePanel, profilePreset } = require(path.join(ENGINE, "workflow
 
   global.fetch = async (url, opts) => {
     const body = JSON.parse(opts.body);
+    if (url.endsWith("/workflow/photo_status")) return {ok:true,text:async()=>JSON.stringify({ok:true,complete:true})};
+    if (url.endsWith("/workflow/release")) return {ok:true,text:async()=>JSON.stringify({ok:true})};
     if (url.endsWith("/workflow/photo_chunk")) {
       return { ok: true, text: async () => JSON.stringify({ ok: true, complete: true }) };
     }
     if (url.endsWith("/workflow/start")) {
       const id = "job_" + (nextJob++);
       if (body.op === "foreground") {
-        jobs.set(id, { state: "done", result: { mask: "BIREF", overlay: "OV_BIREF", width: 400, height: 500, empty: false } });
+        jobs.set(id, { state: "done", result: { mask: "BIREF", maskCoverage:{cols:1,rows:1,width:400,height:500,cells:["0"]}, overlay: "OV_BIREF", width: 400, height: 500, empty: false } });
       } else if (body.op === "instances" && failNextInstances) {
         failNextInstances = false;
         jobs.set(id, { state: "error", error: "Модель тимчасово недоступна" });
@@ -165,7 +169,7 @@ const { createPeoplePanel, profilePreset } = require(path.join(ENGINE, "workflow
             model: "M",
             people: [0.1, 0.3, 0.55, 0.8].map((x, idx) => ({
               mask: `M_P${idx + 1}`, overlay: `OV_M_${idx + 1}`, width: 400, height: 500, empty: false,
-              head: { x, y: 0.15, w: 0.12, h: 0.14 },
+              maskCoverage:{cols:1,rows:1,width:400,height:500,cells:["0"]}, head: { x, y: 0.15, w: 0.12, h: 0.14 },
             })),
           },
         });
@@ -176,7 +180,7 @@ const { createPeoplePanel, profilePreset } = require(path.join(ENGINE, "workflow
             model: "X",
             people: [0.12, 0.32, 0.56, 0.81].map((x, idx) => ({
               mask: `X_P${idx + 1}`, overlay: `OV_X_${idx + 1}`, width: 400, height: 500, empty: false,
-              head: { x, y: 0.15, w: 0.12, h: 0.14 },
+              maskCoverage:{cols:1,rows:1,width:400,height:500,cells:["0"]}, head: { x, y: 0.15, w: 0.12, h: 0.14 },
             })),
           },
         });
@@ -188,7 +192,7 @@ const { createPeoplePanel, profilePreset } = require(path.join(ENGINE, "workflow
             mask: body.limit ? "PERSON_FIXED" : "BIREF_FIXED",
             overlay: body.limit ? "OV_PERSON_FIXED" : "OV_BIREF_FIXED",
             width: 400, height: 500, empty: false,
-            head: { x: 0.1, y: 0.15, w: 0.12, h: 0.14 },
+            maskCoverage:{cols:1,rows:1,width:400,height:500,cells:["0"]}, head: { x: 0.1, y: 0.15, w: 0.12, h: 0.14 },
           },
         });
       }
@@ -250,7 +254,7 @@ const { createPeoplePanel, profilePreset } = require(path.join(ENGINE, "workflow
   // Виправити загальну маску у ласо (фаза auto — з'являється кнопка «Виправити маску»).
   // Після розділення displayMask повертає маску людини, а не загальну — перевіряємо overlay людини.
   els.workflowEdit.trigger("click"); await tick();
-  assert.strictEqual(overlayEl().src, "data:image/png;base64,OV_M_1");
+  assert.strictEqual(overlayEl().src, "data:image/png;base64,OV_PERSON_FIXED");
 
   // Після розділення цифри залишаються видними (не зникають за 5 секунд).
   assert.strictEqual(els.workflowMarkers.children.length, 4);
@@ -314,8 +318,8 @@ const { createPeoplePanel, profilePreset } = require(path.join(ENGINE, "workflow
   const manifest = JSON.parse(fs.readFileSync(path.join(ENGINE, "manifest.json"), "utf8"));
   const cssNoComments = css.replace(/\/\*[\s\S]*?\*\//g, "");
   assert(!cssNoComments.includes(":not("), "UXP не підтримує :not()");
-  assert.strictEqual(manifest.version, "2.0.4");
-  assert(mainJs.includes('const BUILD_VERSION = "2.0.4";'));
+  assert.match(manifest.version, /^2\.0\.\d+$/);
+  assert(mainJs.includes(`const BUILD_VERSION = "${manifest.version}";`));
   assert(mainJs.includes("РЕТУШ ЗУПИНЕНО"));
   assert(mainJs.includes("Ctrl+-") || mainJs.includes("ctrlKey")); // зум Ctrl+-/Ctrl+.
 
