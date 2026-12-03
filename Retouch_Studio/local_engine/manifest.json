@@ -2,7 +2,7 @@
   "manifestVersion": 5,
   "id": "ua.agentmode.retouchstudio",
   "name": "Retouch Studio",
-  "version": "2.0.9",
+  "version": "2.0.10",
   "main": "index.html",
   "requiredPermissions": {
     "network": {
@@ -58,7 +58,7 @@
       "type": "panel",
       "id": "retouchStudioPanel",
       "label": {
-        "default": "Retouch Studio 2.0.9"
+        "default": "Retouch Studio 2.0.10"
       },
       "icons": [
         {

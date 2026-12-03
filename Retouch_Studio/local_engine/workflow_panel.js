@@ -1,4 +1,4 @@
-/* 2.0.9 — контекстно-залежна панель перевірки масок.
+/* 2.0.10 — контекстно-залежна панель перевірки масок.
    Жодна «глуха» кнопка: кнопки з'являються/прибираються за станом.
    Ні запису пікселів, ні прямокутних зон. */
 const { WorkflowState, personMarkerPositions, markerHitsHead, markerTouchesMasks } = require("./workflow_state.js");
@@ -23,6 +23,7 @@ function createPeoplePanel(api) {
   let busy = false, moving = false, shownDoc = null, resetFor = null;
   let pendingJob = null;
   let overlaySource = null, overlayNode = null;
+  let markerTargets = [];
 
   function state() {
     const d = doc();
@@ -144,6 +145,7 @@ function createPeoplePanel(api) {
   function renderMarkers() {
     const s = state(), area = $("workflowMarkers"), r = rect();
     clear(area);
+    markerTargets = [];
     if (!s || !r) return;
     if (s.phase === "auto" && !s.people().length) return;
     if (!s.people().length) return;
@@ -151,14 +153,25 @@ function createPeoplePanel(api) {
     s.people().forEach((p, i) => {
       const pos = points[i];
       if (!pos) return; // якщо немає місця поза головою — цифра доступна у списку
-      // Не native button: UXP може малювати сіру системну заливку кнопки.
+      // Видиме коло окреме від native-кнопки. Кнопка прозора через opacity,
+      // тому UXP може обробляти справжній click, але не малює сіру підкладку.
       const b = document.createElement("div");
-      b.setAttribute("role", "button");
-      b.setAttribute("aria-label", `Людина ${i + 1}`);
-      b.tabIndex = busy ? -1 : 0;
+      b.setAttribute("data-person-index", String(i));
+      b.setAttribute("data-marker-doc", String(s.docId));
       b.className = "person-marker" + (s.selected === i ? " selected" : "");
       b.textContent = String(i + 1);
       b.title = `Людина ${i + 1}${PROFILE_LABELS[p.profile] ? " · " + PROFILE_LABELS[p.profile] : ""}`;
+      const hit = document.createElement("button");
+      hit.type = "button";
+      hit.className = "person-marker-hit";
+      hit.textContent = String(i + 1);
+      hit.title = b.title;
+      hit.setAttribute("aria-label", b.title);
+      hit.setAttribute("data-person-index", String(i));
+      hit.setAttribute("data-marker-doc", String(s.docId));
+      hit.tabIndex = busy ? -1 : 0;
+      hit.style.opacity = "0";
+      b.appendChild(hit);
       b.style.left = `${Math.round(r.left + pos.x)}px`;
       b.style.top = `${Math.round(r.top + pos.y)}px`;
       // Власний стиль замість сірої системної кнопки UXP.
@@ -168,16 +181,21 @@ function createPeoplePanel(api) {
       b.style.borderColor = s.selected === i ? "#7ee787" : "#cfd4dd";
       b.style.outline = "none";
       b.style.boxShadow = "none";
-      // У UXP click може загубитися після перерахунку DOM: вибір уже на натисканні.
-      ["pointerdown", "mousedown"].forEach(e => b.addEventListener(e, event => {
-        event.stopPropagation();
+      const activate = event => {
+        if (event.stopPropagation) event.stopPropagation();
         if (event.preventDefault) event.preventDefault();
         select(i);
-      }));
-      b.addEventListener("click", () => select(i));
-      b.addEventListener("keydown", event => {
-        if (event.key === "Enter" || event.key === " ") { event.preventDefault(); select(i); }
+      };
+      // Прямий обробник native-кнопки теж потрібний: UXP може не підняти
+      // її подію до div / фрейму / capture-обробника документа.
+      [b, hit].forEach(node => {
+        ["pointerdown", "mousedown", "click"].forEach(type => node.addEventListener(type, activate));
+        node.addEventListener("keydown", event => {
+          if (event.key === "Enter" || event.key === " ") activate(event);
+        });
       });
+      markerTargets.push({index:i, docId:s.docId, x:Math.round(r.left+pos.x),
+        y:Math.round(r.top+pos.y), w:28, h:28});
       area.appendChild(b);
     });
   }
@@ -346,17 +364,24 @@ function createPeoplePanel(api) {
   }
 
   function select(i) {
-    if (busy) return;
+    if (busy || pendingJob) {
+      log("ВИБІР ЛЮДИНИ: очікування завершення поточного завдання");
+      notify("Дочекайтеся завершення поточного завдання або закрийте ласо.");
+      return false;
+    }
     const s = state();
-    if (!s || !s.people()[i]) return;
-    if (s.selected === i && s.phase === "select" && s.visible) return;
-    saveSettings();
+    if (!s || !s.people()[i]) return false;
+    if (s.selected === i && s.phase === "select" && s.visible) return true;
+    // Збій читання повзунків не повинен блокувати сам вибір людини.
+    try { saveSettings(); } catch (error) { log("ЗБЕРЕЖЕННЯ НАЛАШТУВАНЬ: " + error.message); }
     s.select(i);
     s.visible = true; // клік по номеру має показати маску саме цієї людини
     render();
     try { Promise.resolve(syncSlidersForPerson(s.person())).catch(error => log("НАЛАШТУВАННЯ: " + error.message)); }
     catch (error) { log("НАЛАШТУВАННЯ: " + error.message); }
-    log(`ВИБРАНО ЛЮДИНУ ${i + 1} · ${s.model}`);
+    log(`ВИБРАНО ЛЮДИНУ ${i + 1} · ${s.model} · маску перемкнено`);
+    notify(`Обрано людину ${i + 1}`);
+    return true;
   }
 
   function bind(id, fn) { $(id).addEventListener("click", () => action(fn)); }
@@ -534,21 +559,36 @@ function createPeoplePanel(api) {
     render, layout, showProfile, autoDetect, showMarkers,
     getState: () => state(),
     isBusy: () => busy || !!pendingJob,
-    // Запасний hit-test у координатах фото: незалежний від native click / pointer-events UXP.
+    // Вибір за target працює і з клавіатурою / native-click без clientX.
+    handleMarkerEvent(event) {
+      const s = state();
+      if (!s) return false;
+      for (let node = event.target; node; node = node.parentNode) {
+        if (typeof node.getAttribute !== "function") continue;
+        const index = node.getAttribute("data-person-index");
+        if (index === null || index === undefined) continue;
+        if (node.getAttribute("data-marker-doc") !== String(s.docId) || !/^\d+$/.test(index) ||
+            !s.people()[Number(index)]) return false;
+        moving = false;
+        select(Number(index));
+        return true;
+      }
+      return false;
+    },
+    // Запасний hit-test тільки за фактично намальованими колами.
     pickMarker(point) {
-      if (moving) return false;
-      const s = state(), r = rect();
-      if (!s || !r) return false;
-      const positions = personMarkerPositions(s.people(), r, viewport(), 28, s.general ? [s.general] : []);
-      const i = positions.findIndex(p => p && point.x >= r.left+p.x && point.x <= r.left+p.x+p.w &&
-        point.y >= r.top+p.y && point.y <= r.top+p.y+p.h);
-      if (i < 0) return false;
-      select(i);
+      if (moving || !point) return false;
+      const s = state();
+      if (!s) return false;
+      const target = markerTargets.find(p => p.docId === s.docId && point.x >= p.x && point.x <= p.x+p.w &&
+        point.y >= p.y && point.y <= p.y+p.h);
+      if (!target) return false;
+      select(target.index);
       return true;
     },
     hasSessionMask() { const s = state(); return !!(s && s.general); },
     resetAll() {
-      // 2.0.9: закриття × або «Скасувати всі дії» — чисте скидання сеансу.
+      // 2.0.10: закриття × або «Скасувати всі дії» — чисте скидання сеансу.
       sessions.forEach((s, id) => sessions.set(id, new WorkflowState(id)));
       resetFor = null; moving = false; pendingJob = null;
       hideProgress();

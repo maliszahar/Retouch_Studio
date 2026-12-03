@@ -143,9 +143,9 @@ output.show{opacity:1}
 #applyButton:active{background-color:transparent;background:transparent;border:0;outline:0;box-shadow:none}
 #applyButton:disabled{background-color:transparent;background:transparent;border:0;color:#999}
 
-/* 2.0.9: прозорі кола з цифрами над головами, без сірої заливки. */
+/* 2.0.10: прозорі кола з цифрами над головами, без сірої заливки. */
 #workflowOverlay{position:absolute;max-width:none;max-height:none;pointer-events:none;z-index:1;object-fit:fill}
-#workflowMarkers{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;z-index:3}
+#workflowMarkers{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:auto;z-index:3}
 #workflowMarkers .person-marker{pointer-events:auto;position:absolute;box-sizing:border-box;appearance:none;background-color:transparent;background:transparent;border:1px solid #cfd4dd;outline:0;box-shadow:none;color:#cfd4dd;border-radius:50%;width:28px;min-width:28px;height:28px;padding:0;line-height:26px;font-weight:700;font-size:14px;text-align:center;cursor:pointer}
 #workflowMarkers .person-marker:hover{background-color:transparent;background:transparent;box-shadow:none}
 #workflowMarkers .person-marker:focus{background-color:transparent;background:transparent;box-shadow:none}
@@ -172,7 +172,7 @@ output.show{opacity:1}
 #workflowCancelReset{border:0;outline:0;box-shadow:none}
 #workflowResume{border:0;outline:0;box-shadow:none}
 
-/* 2.0.9: зрозуміла поточна дія посередині шапки, навпроти назви фото. */
+/* 2.0.10: зрозуміла поточна дія посередині шапки, навпроти назви фото. */
 #workspaceActivity{position:absolute;left:35%;right:23%;top:0;height:36px;display:flex;align-items:center;justify-content:center;gap:8px;pointer-events:none;color:#e8d9b0;font-size:11px}
 #workspaceActivityText{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #workspaceProgress{flex-shrink:0;margin-left:0}
@@ -181,3 +181,8 @@ output.show{opacity:1}
 #workspaceDocName{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #cutoutLayerButton{background-color:transparent;background:transparent;border:0;outline:0;box-shadow:none;color:#eee}
 #cutoutLayerButton:disabled{color:#999}
+
+/* Native hit-кнопка невидима; цифру і прозоре коло малює її батьківський div. */
+#workflowMarkers .person-marker-hit{position:absolute;left:0;top:0;width:100%;height:100%;margin:0;padding:0;opacity:0;pointer-events:auto;border:0;outline:0;box-shadow:none;cursor:pointer}
+/* Повноекранний прозорий контейнер маркерів не має перекривати повтор читання фото. */
+.image-frame .loading{z-index:5}
