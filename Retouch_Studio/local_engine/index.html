@@ -2,7 +2,7 @@
 <html lang="uk">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Retouch Studio 2.0.4</title><link rel="stylesheet" href="styles.css">
+<title>Retouch Studio 2.0.5</title><link rel="stylesheet" href="styles.css">
 </head>
 <body>
   <main class="launcher launcher-mini">
@@ -35,7 +35,11 @@
           <option value="dark-medium">Темний ключ · середній план</option><option value="dark-close">Темний ключ · ближній план</option><option value="dark-far">Темний ключ · дальній план</option>
         </select><label class="auto-preset" title="Авто: підбирати пресет під кадр — за темністю фону та планом (розміром обличчя)"><input type="checkbox" id="autoPresetToggle" checked>Авто</label></span>
         <button id="settingsButton" class="tool icon-only" title="Налаштування — бекап і відновлення повзунків">⚙</button>
-        <span id="zoomValue" class="zoom-value" title="Масштаб: змінюйте коліщатком миші або Ctrl+- / Ctrl+">100%</span>
+        <div id="zoomControls" role="group" aria-label="Масштаб фото">
+          <button id="zoomOutButton" type="button" title="Зменшити масштаб (Ctrl+-)" aria-label="Зменшити масштаб">−</button>
+          <span id="zoomValue" class="zoom-value" title="Масштаб фото">100%</span>
+          <button id="zoomInButton" type="button" title="Збільшити масштаб (Ctrl+=)" aria-label="Збільшити масштаб">+</button>
+        </div>
       </div>
       <div id="stepsPill" class="steps-pill">Крок 1 · натисніть «1 · Знайти обличчя»</div>
       <div class="body-grid">
@@ -45,7 +49,7 @@
         </section>
         <aside class="settings">
           <section id="peopleWorkflow" class="group">
-            <h2>Люди · новий процес 2.0.4</h2>
+            <h2>Люди · новий процес 2.0.5</h2>
             <p id="workflowStatus">Завантажую фото…</p>
             <button id="workflowResume" class="tool" style="display:none">Продовжити очікування завдання</button>
             <button id="workflowSeparate" class="tool" style="display:none">Разділити людей</button>
@@ -59,11 +63,11 @@
             <div id="workflowPeople"></div>
             <button id="workflowAdd" class="tool" style="display:none">Додати пропущену людину · ласо</button>
             <button id="workflowRemove" class="tool" style="display:none">Прибрати зайве виявлення</button>
-            <button id="workflowMove" class="tool" style="display:none">Переставити цифру · клік поза головою</button>
+            <button id="workflowMove" class="tool" style="display:none">Переставити цифру · клік над головою</button>
             <button id="workflowBack" class="tool" style="display:none">Повернутися до перевірки кількості</button>
             <button id="workflowReset" class="tool">Скасувати всі дії</button>
             <button id="workflowCancelReset" class="tool" style="display:none">Скасувати скидання</button>
-            <p class="hint">Кнопки з'являються за станом — жодна не «глуха». Клік по цифрі біля голови вибирає людину. Підтвердивши людину, з'являться повзунки ретуші і кнопка «Применити». Маски M/X і правки зберігаються окремо в пам'яті до закриття панелі.</p>
+            <p class="hint">Кнопки з'являються за станом — жодна не «глуха». Клік по цифрі над головою вибирає людину. Підтвердивши людину, з'являться повзунки ретуші і кнопка «Применити». Маски M/X і правки зберігаються окремо в пам'яті до закриття панелі.</p>
           </section>
           <h1>Налаштування ретуші</h1>
           <p class="intro">Попередній перегляд змінюється окремо від оригіналу</p>

@@ -143,12 +143,20 @@ output.show{opacity:1}
 #applyButton:active{background-color:transparent;background:transparent;border:0;outline:0;box-shadow:none}
 #applyButton:disabled{background-color:transparent;background:transparent;border:0;color:#999}
 
-/* 2.0.3: накладання лише маски, цифри без кольорових обводок і без рамок людей. */
+/* 2.0.5: прозорі кола з цифрами над головами, без сірої заливки. */
 #workflowOverlay{position:absolute;max-width:none;max-height:none;pointer-events:none;z-index:1;object-fit:fill}
 #workflowMarkers{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;z-index:3}
-#workflowMarkers button{pointer-events:auto;border:0;outline:0;box-shadow:none}
-#workflowMarkers button{background:#8a8f98;color:#fff;border-radius:50%;width:28px;height:28px;line-height:28px;font-weight:700;font-size:14px;text-align:center;cursor:pointer}
-#workflowMarkers button:hover{background:#a7adb6}
+#workflowMarkers button{pointer-events:auto;position:absolute;box-sizing:border-box;appearance:none;background-color:transparent;background:transparent;border:1px solid #cfd4dd;outline:0;box-shadow:none;color:#cfd4dd;border-radius:50%;width:28px;min-width:28px;height:28px;padding:0;line-height:26px;font-weight:700;font-size:14px;text-align:center;cursor:pointer}
+#workflowMarkers button:hover{background-color:transparent;background:transparent;box-shadow:none}
+#workflowMarkers button:focus{background-color:transparent;background:transparent;box-shadow:none}
+#workflowMarkers button:active{background-color:transparent;background:transparent;box-shadow:none}
+
+/* Зум — лише у верхній панелі, без окремої підкладки та обводок. */
+#zoomControls{display:flex;align-items:center;flex-shrink:0;gap:4px;background-color:transparent;border:0;padding:0}
+#zoomValue{position:static;background-color:transparent;background:transparent;border:0;outline:0;box-shadow:none;padding:0}
+#zoomOutButton,#zoomInButton{appearance:none;position:static;width:26px;min-width:26px;height:28px;padding:0;border:0;outline:0;box-shadow:none;background-color:transparent;background:transparent;color:#eee;font-size:20px;cursor:pointer}
+#zoomOutButton:hover,#zoomInButton:hover{background-color:transparent;background:transparent;border:0;outline:0;box-shadow:none;color:#7ee787}
+#zoomOutButton:focus,#zoomInButton:focus,#zoomOutButton:active,#zoomInButton:active{background-color:transparent;background:transparent;border:0;outline:0;box-shadow:none}
 #peopleWorkflow button{width:100%;margin:3px 0;white-space:normal;text-align:left;border:0;outline:0;box-shadow:none}
 #workflowStatus{font-size:11px;line-height:1.5;color:#eee}
 #workflowPeople{display:flex;flex-wrap:wrap;gap:4px}

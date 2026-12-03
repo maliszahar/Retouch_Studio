@@ -1,4 +1,4 @@
-/* 2.0.4 — незалежний від DOM стан. Контекстно-залежний сценарій:
+/* 2.0.5 — незалежний від DOM стан. Контекстно-залежний сценарій:
    auto → виявлені люди з загальною масок (зеленою) + цифри → select
    (обранна людина) → retouch (рetouch можливий). Маски M/X і правки
    зберігаються окремо. Жодна «глуха» кнопка: кнопки з'являються за станом. */
@@ -8,9 +8,9 @@ function intersects(a, b, pad = 0) {
          a.y < b.y + b.h + pad && a.y + a.h + pad > b.y;
 }
 
-/* Положення цифри поза головою: спробуємо зверху, зліва, справа, потім
-   у кутках. Термін «поза головою» — не на обличчі/голові. */
-function personMarkerPositions(people, photo, viewport, size = 26) {
+/* Цифри лише над головами. Якщо зверху немає місця у видимій області,
+   не накладаємо коло на людину: її можна вибрати у списку панелі. */
+function personMarkerPositions(people, photo, viewport, size = 28) {
   const gap = 6, placed = [], result = new Array(people.length).fill(null);
   const bounds = {x: -photo.left, y: -photo.top, w: viewport.w, h: viewport.h};
   const boxes = people.map(p => ({
@@ -22,8 +22,8 @@ function personMarkerPositions(people, photo, viewport, size = 26) {
   people.forEach((p, i) => {
     if (!p.marker) return;
     const r = {x: p.marker.x * photo.width - size / 2, y: p.marker.y * photo.height - size / 2, w: size, h: size};
-    if (r.x >= bounds.x && r.y >= bounds.y && r.x + size <= bounds.x + bounds.w && r.y + size <= bounds.y + bounds.h &&
-        !boxes.some(b => intersects(r, b, 2))) {
+    if (r.y + size + gap <= boxes[i].y && r.x >= bounds.x && r.y >= bounds.y && r.x + size <= bounds.x + bounds.w && r.y + size <= bounds.y + bounds.h &&
+        !boxes.some(b => intersects(r, b, 2)) && !placed.some(b => intersects(r, b, 2))) {
       result[i] = r;
       placed.push(r);
     }
@@ -31,14 +31,12 @@ function personMarkerPositions(people, photo, viewport, size = 26) {
   boxes.forEach((box, i) => {
     if (result[i]) return;
     const cx = box.x + box.w / 2 - size / 2;
-    const sideY = box.y + Math.min(box.h * 0.3, 22);
-    const candidates = [
-      {x: cx, y: box.y - size - gap},
-      {x: box.x - size - gap, y: sideY},
-      {x: box.x + box.w + gap, y: sideY},
-      {x: box.x - size - gap, y: box.y - size - gap},
-      {x: box.x + box.w + gap, y: box.y - size - gap},
-    ];
+    // Спершу прямо над головою; за потреби трохи вище/вбік, але не на голову.
+    const candidates = [];
+    for (let row = 0; row < people.length + 1; row++) {
+      const y = box.y - size - gap - row * (size + gap);
+      for (const dx of [0, -(size + gap), size + gap]) candidates.push({x: cx + dx, y});
+    }
     for (const c of candidates) {
       const r = {x: c.x, y: c.y, w: size, h: size};
       if (r.x < bounds.x || r.y < bounds.y || r.x + size > bounds.x + bounds.w || r.y + size > bounds.y + bounds.h) continue;
@@ -51,7 +49,7 @@ function personMarkerPositions(people, photo, viewport, size = 26) {
   return result;
 }
 
-function markerHitsHead(point, people, photo, size = 26) {
+function markerHitsHead(point, people, photo, size = 28) {
   const r = {x: point.x - photo.left - size / 2, y: point.y - photo.top - size / 2, w: size, h: size};
   return people.some(p => intersects(r, {
     x: p.head.x * photo.width,

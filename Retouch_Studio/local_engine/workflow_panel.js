@@ -1,4 +1,4 @@
-/* 2.0.4 — контекстно-залежна панель перевірки масок.
+/* 2.0.5 — контекстно-залежна панель перевірки масок.
    Жодна «глуха» кнопка: кнопки з'являються/прибираються за станом.
    Ні запису пікселів, ні прямокутних зон. */
 const { WorkflowState, personMarkerPositions, markerHitsHead } = require("./workflow_state.js");
@@ -146,7 +146,7 @@ function createPeoplePanel(api) {
     clear(area);
     if (s.phase === "auto" && !s.people().length) return;
     if (!s.people().length) return;
-    const points = personMarkerPositions(s.people(), r, viewport(), 26);
+    const points = personMarkerPositions(s.people(), r, viewport(), 28);
     s.people().forEach((p, i) => {
       const pos = points[i];
       if (!pos) return; // якщо немає місця поза головою — цифра доступна у списку
@@ -157,7 +157,11 @@ function createPeoplePanel(api) {
       b.title = `Людина ${i + 1}${PROFILE_LABELS[p.profile] ? " · " + PROFILE_LABELS[p.profile] : ""}`;
       b.style.left = `${Math.round(r.left + pos.x)}px`;
       b.style.top = `${Math.round(r.top + pos.y)}px`;
-      b.style.borderWidth = "0";
+      // Власний стиль замість сірої системної кнопки UXP.
+      b.style.backgroundColor = "transparent";
+      b.style.border = "1px solid #cfd4dd";
+      b.style.color = s.selected === i ? "#7ee787" : "#cfd4dd";
+      b.style.borderColor = s.selected === i ? "#7ee787" : "#cfd4dd";
       b.style.outline = "none";
       b.style.boxShadow = "none";
       ["pointerdown", "mousedown"].forEach(e => b.addEventListener(e, event => event.stopPropagation()));
@@ -294,7 +298,7 @@ function createPeoplePanel(api) {
     // Список людей (альтернатива цифрам, якщо цифри не вмітилися)
     const list = $("workflowPeople");
     clear(list);
-    if (s && phase !== "auto" && people.length) {
+    if (s && people.length) {
       people.forEach((person, i) => {
         const button = document.createElement("button");
         button.type = "button";
@@ -515,7 +519,7 @@ function createPeoplePanel(api) {
     getState: () => state(),
     hasSessionMask() { const s = state(); return !!(s && s.general); },
     resetAll() {
-      // 2.0.4: закриття × або «Скасувати всі дії» — чисте скидання сеансу.
+      // 2.0.5: закриття × або «Скасувати всі дії» — чисте скидання сеансу.
       sessions.forEach((s, id) => sessions.set(id, new WorkflowState(id)));
       resetFor = null; moving = false; pendingJob = null;
       hideProgress();
@@ -538,9 +542,9 @@ function createPeoplePanel(api) {
       if (!moving || busy) return false;
       const s = state(), r = rect(), vp = viewport();
       if (!s || !s.person() || !r || !vp) return false;
-      if (point.x < 13 || point.x > vp.w - 13 || point.y < 13 || point.y > vp.h - 13) return true;
-      if (markerHitsHead(point, s.people(), r, 26)) {
-        notify("Не ставте цифру на голову чи обличчя — клацніть трохи вище або збоку.");
+      if (point.x < 14 || point.x > vp.w - 14 || point.y < 14 || point.y > vp.h - 14) return true;
+      if (point.y + 14 + 6 > r.top + s.person().head.y * r.height || markerHitsHead(point, s.people(), r, 28)) {
+        notify("Клацніть над головою: усе коло має бути вище волосся, з невеликим відступом.");
         return true;
       }
       s.person().marker = {x:(point.x - r.left) / r.width, y:(point.y - r.top) / r.height};
