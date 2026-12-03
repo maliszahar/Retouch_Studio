@@ -127,7 +127,6 @@ def report_progress(value):
 def foreground(rgb):
     report_progress(5)
     sess = session("birefnet_portrait.onnx")
-<<<<<<< HEAD
     report_progress(15)
     height, width = rgb.shape[:2]
     image = cv2.resize(rgb, (1024, 1024)).astype(np.float32) / 255
@@ -137,15 +136,6 @@ def foreground(rgb):
     if arr.shape != (1, 1, 1024, 1024) or not np.isfinite(arr).all():
         raise ValueError("Неочікуваний вихід BiRefNet")
     report_progress(60)
-=======
-    height, width = rgb.shape[:2]
-    image = cv2.resize(rgb, (1024, 1024)).astype(np.float32) / 255
-    image = (image - np.array([.485, .456, .406], np.float32)) / np.array([.229, .224, .225], np.float32)
-    arr = np.asarray(sess.run(None, {sess.get_inputs()[0].name: np.ascontiguousarray(image.transpose(2, 0, 1)[None])})[0])
-    if arr.shape != (1, 1, 1024, 1024) or not np.isfinite(arr).all():
-        raise ValueError("Неочікуваний вихід BiRefNet")
-    report_progress(50)
->>>>>>> origin/arena/43e52c3c-retouch-studio
     arr = arr[0, 0]
     if arr.min() < 0 or arr.max() > 1:
         arr = 1 / (1 + np.exp(-np.clip(arr, -80, 80)))
@@ -160,10 +150,7 @@ def instances(rgb, general, model):
         raise ValueError("Виберіть M або X")
     report_progress(10)
     sess = session(MODEL_FILES[model])
-<<<<<<< HEAD
     report_progress(20)
-=======
->>>>>>> origin/arena/43e52c3c-retouch-studio
     height, width = rgb.shape[:2]
     scale = min(640 / width, 640 / height)
     nw, nh = max(1, round(width * scale)), max(1, round(height * scale))
@@ -194,10 +181,7 @@ def instances(rgb, general, model):
             raise ValueError("Понад 20 людей: потрібна окрема підтримка великих груп")
         report_progress(40 + int(45 * (index + 1) / total))
     found.sort(key=lambda p: p["head"]["x"])
-<<<<<<< HEAD
     report_progress(95)
-=======
->>>>>>> origin/arena/43e52c3c-retouch-studio
     return {"people": found, "model": model, "device": "CPU",
             "note": "640×640 усередині моделі; цифри приблизні, кількість і маски перевірте вручну."}
 
