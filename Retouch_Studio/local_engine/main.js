@@ -358,6 +358,17 @@ function updateEngineUi() {
           ? "Ретуш ще не готова: оберіть цифру людини, підтвердіть її та профіль — потім кнопка застосує ретуш."
           : "Рушій не відповідає. НАЖМИ — перевірю ще раз і підкажу, як перезапустити без перезавантаження Photoshop.");
   }
+  /* 2.0.4: «Слой виділеного» — доступна, коли є рушій, документ і
+     обранна людина з маску (може створити новий шар). */
+  const maskBtn = $("maskLayerButton");
+  if (maskBtn) {
+    const person = peoplePanel && peoplePanel.getState ? peoplePanel.getState() : null;
+    const p = person && person.person ? person.person() : null;
+    maskBtn.disabled = retouchBusy || !localEngineReady || !currentDocument || !(p && p.mask);
+    maskBtn.title = localEngineReady && p && p.mask
+      ? "Створити новий шар у Photoshop із зеленою маску обранної людини (виділений об'єкт на окремому шарі)."
+      : "Спершу відкрийте фото, знайдіть людину з маску та оберіть її — потім кнопка створює шар.";
+  }
   const testBtn = $("testDocButton");
   if (testBtn) testBtn.disabled = !currentDocument;
   const chip = $("engineChip");
@@ -1872,6 +1883,70 @@ $("applyButton").addEventListener("click", () => {
   }
   retouchSkinTest();
 });
+/* 2.0.4: «Слой виділеного» — створює новий шар Photoshop із зеленою маску
+   обранної людини. Маска надходить з рушія як raw grayscale, плагін
+   збирає RGBA (зелений, альфа = маска) і записує у новий шар. */
+$("maskLayerButton").addEventListener("click", () => createMaskLayer());
+async function createMaskLayer() {
+  if (!localEngineReady) { recoverEngine(); return; }
+  const doc0 = getDocument();
+  if (!doc0) { toast("Спершу відкрийте фото у Photoshop."); return; }
+  const s = peoplePanel && peoplePanel.getState ? peoplePanel.getState() : null;
+  const person = s && s.person ? s.person() : null;
+  if (!s || !person || !person.mask) {
+    toast("Спершу оберіть людину з маску: знайдіть обличчя, розділіть, оберіть цифру.");
+    openLogDrawer();
+    return;
+  }
+  try {
+    diag("СЛОЙ ВИДІЛЕНОГО: запит до рушія (mask_to_gray)…");
+    const start = await fetch(`${engineUrl}/workflow/start`, {
+      method: "POST", headers: {"Content-Type": "text/plain"},
+      body: JSON.stringify({op: "mask_to_gray", mask: person.mask})
+    });
+    const startData = await start.json().catch(() => ({}));
+    if (!start.ok || !startData.ok) throw new Error(startData.error || "Рушій відхилив запит");
+    const jobId = startData.job_id;
+    let result = null;
+    const deadline = Date.now() + 120000;
+    while (Date.now() < deadline) {
+      const poll = await fetch(`${engineUrl}/workflow/poll`, {
+        method: "POST", headers: {"Content-Type": "text/plain"},
+        body: JSON.stringify({job_id: jobId})
+      });
+      const data = await poll.json().catch(() => ({}));
+      if (!poll.ok || !data.ok) throw new Error(data.error || "Опитування відхилено");
+      if (data.state === "error") throw new Error(data.error || "Рушій помилився");
+      if (data.state === "done") { result = data.result; break; }
+      await new Promise(r => setTimeout(r, 700));
+    }
+    if (!result) throw new Error("Не дочекались відповіді рушія (таймаут 2 хв)");
+    const {gray, width, height} = result;
+    const bin = atob(gray);
+    const rgba = new Uint8Array(width * height * 4);
+    for (let i = 0, j = 0; i < bin.length; i++, j += 4) {
+      rgba[j] = 0; rgba[j + 1] = 255; rgba[j + 2] = 0; rgba[j + 3] = bin.charCodeAt(i);
+    }
+    const layerName = `Виділений об'єкт${s.selected != null ? " · людина " + (s.selected + 1) : ""}`;
+    const layer = await ensureModal(async () => {
+      const newLayer = await createPixelLayer(doc0, layerName);
+      const imageData = await imaging.createImageDataFromBuffer(rgba, {
+        width, height, components: 4, colorSpace: "RGB",
+        colorProfile: "sRGB IEC61966-2.1"
+      });
+      try {
+        await imaging.putPixels({layerID: newLayer.id, imageData, documentID: doc0.id, replace: false});
+      } finally { imageData.dispose(); }
+      diag(`СЛОЙ ВИДІЛЕНОГО: новий шар id=${newLayer.id} «${layerName}» ${width}×${height} записано.`);
+      return newLayer;
+    }, "Retouch Studio: шар виділеного об'єкту");
+    toast(`Новый шар створено: «${layer.name || layerName}» — виділений об'єкт на окремому шарі.`);
+  } catch (error) {
+    diag(`СЛОЙ ВИДІЛЕНОГО помилка: ${errorText(error)}`);
+    toast(`Не вдалося створити шар: ${errorText(error)}`);
+    openLogDrawer();
+  }
+}
 /* 2.0.3: збільшення/зменшення з ярукою, як у Photoshop — Ctrl+- і Ctrl+. (Ctrl+=). */
 document.addEventListener("keydown", (event) => {
   try {

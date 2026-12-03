@@ -77,7 +77,7 @@ def worker_env():
 
 def execute(payload, progress=None):
     op = payload.get("op")
-    if op not in ("foreground", "instances", "edit"):
+    if op not in ("foreground", "instances", "edit", "mask_to_gray"):
         raise ValueError("Невідома операція")
     python = discover_python("edit" if op == "edit" else "model")
     # stdin/stdout — тільки пам'ять, без тимчасового JPEG і без журналу з фото.
@@ -171,14 +171,14 @@ class Jobs:
             return {"ok": True, "complete": complete}
 
     def start(self, payload):
-        if payload.get("op") not in ("foreground", "instances", "edit"):
+        if payload.get("op") not in ("foreground", "instances", "edit", "mask_to_gray"):
             raise ValueError("Невідома операція")
         work = dict(payload)
         with self.lock:
             self._expire()
             if any(v["state"] == "running" for v in self.jobs.values()):
                 raise ValueError("Попереднє завдання ще працює. Закрийте ласо або дочекайтеся моделі.")
-            if not work.get("jpeg"):
+            if payload.get("op") != "mask_to_gray" and not work.get("jpeg"):
                 photo_id = str(work.get("photo_id") or "")
                 entry = self.photos.get(photo_id)
                 if not entry or "jpeg" not in entry:

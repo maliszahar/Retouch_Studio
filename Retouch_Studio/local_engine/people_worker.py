@@ -290,9 +290,23 @@ def edit(rgb, mask, blank=False):
     return answer
 
 
+def mask_to_gray(payload):
+    """«Слой виділеного»: перетворює маску людини на raw grayscale пікселі.
+    Плагін створює новий шар Photoshop і записує зелені RGBA пікселі
+    (R=0, G=255, B=0, A=маска), щоб виділений об'єкт лежав на окремому шарі."""
+    mask = decode(payload["mask"], "L")
+    height, width = mask.shape
+    return {"gray": base64.b64encode(mask.tobytes()).decode("ascii"),
+            "width": width, "height": height}
+
+
 def run(payload):
-    rgb = decode(payload["jpeg"], "RGB")
     op = payload["op"]
+    if op == "mask_to_gray":
+        result = mask_to_gray(payload)
+        report_progress(100)
+        return result
+    rgb = decode(payload["jpeg"], "RGB")
     if op == "foreground":
         result = foreground(rgb)
     elif op == "instances":

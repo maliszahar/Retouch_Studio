@@ -1,6 +1,7 @@
 """Синтетичні тести 2.0.1. Жодних приватних фото чи реальних ваг."""
 from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
+import base64
 import importlib.util
 import json
 from pathlib import Path
@@ -43,6 +44,20 @@ def test_png_roundtrip_and_overlay():
     assert (overlay[:, :, 3][mask == 0] == 0).all()
     assert (overlay[:, :, 3][mask > 0] > 0).all()
     assert not result["empty"]
+
+
+def test_mask_to_gray_op_for_selected_person_layer():
+    # «Слой виділеного»: op mask_to_gray повертає raw grayscale пікселі
+    # обранної людини — плагін створює новий шар Photoshop із зеленим RGBA.
+    mask = np.zeros((24, 40), np.uint8)
+    mask[5:15, 8:22] = 255
+    mask_png = worker.mask_reply(mask)["mask"]
+    result = worker.run({"op": "mask_to_gray", "mask": mask_png})
+    assert set(result) == {"gray", "width", "height"}
+    assert result["width"] == 40 and result["height"] == 24
+    raw = base64.b64decode(result["gray"])
+    assert len(raw) == 40 * 24
+    assert np.array_equal(np.frombuffer(raw, np.uint8).reshape(24, 40), mask)
 
 
 def test_worker_does_not_require_pil_for_model_ops():
