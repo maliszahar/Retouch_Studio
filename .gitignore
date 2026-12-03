@@ -7,3 +7,5 @@ Retouch_Studio/local_engine/last_detect_preview.bmp
 .venv/
 .pytest_cache/
 artifacts/
+Retouch_Studio/SAM31_Safe_Test/runtime/
+Retouch_Studio/SAM31_Safe_Test/results/
