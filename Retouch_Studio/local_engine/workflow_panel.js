@@ -1,4 +1,4 @@
-/* 2.0.6 — контекстно-залежна панель перевірки масок.
+/* 2.0.7 — контекстно-залежна панель перевірки масок.
    Жодна «глуха» кнопка: кнопки з'являються/прибираються за станом.
    Ні запису пікселів, ні прямокутних зон. */
 const { WorkflowState, personMarkerPositions, markerHitsHead } = require("./workflow_state.js");
@@ -519,7 +519,7 @@ function createPeoplePanel(api) {
     getState: () => state(),
     hasSessionMask() { const s = state(); return !!(s && s.general); },
     resetAll() {
-      // 2.0.6: закриття × або «Скасувати всі дії» — чисте скидання сеансу.
+      // 2.0.7: закриття × або «Скасувати всі дії» — чисте скидання сеансу.
       sessions.forEach((s, id) => sessions.set(id, new WorkflowState(id)));
       resetFor = null; moving = false; pendingJob = null;
       hideProgress();

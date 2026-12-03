@@ -23,11 +23,11 @@ let currentDocument = null;
 let previewImage = null;          // {width, height} джерела прев’ю
 /* НОМЕР ЗБІРКИ: виден у заголовку вікна і в чіпі рушія — щоб завжди було
    видно, яка збірка встановлена (легко перевірити перед відкатом на стару). */
-const BUILD_VERSION = "2.0.6";
+const BUILD_VERSION = "2.0.7";
 let peoplePanel = null;
 let previewDocId = null;
 // Новий протокол масок потребує відповідного рушія.
-const COMPATIBLE_ENGINE_BUILDS = ["2.0.6"];
+const COMPATIBLE_ENGINE_BUILDS = ["2.0.7"];
 let originalPreviewURI = null;    // dataURI/BlobURL оригіналу (ДО ретуші)
 let retouchedPreviewURI = null;   // dataURI композита з шарами ретуші (ПІСЛЯ)
 let previewIsRetouched = false;   // що зараз показано у вікні плагіна
@@ -693,18 +693,34 @@ function layoutPhoto() {
     el.style.width = sp(dispW); el.style.height = sp(dispH);
   });
   lastPhotoRect = { left: L, top: T, width: dispW, height: dispH };
+  layoutZoomValue();
   positionFaceChips(); // при зумі/переміщенні іконки залишаються поза обличчями
   if (peoplePanel) peoplePanel.layout();
   return lastPhotoRect;
 }
-/* Відсоток закріплений угорі області фото, не рухається разом із растром.
-   Кожна зміна зуму відлічує нові три секунди. */
+/* Напис над видимою частиною самого фото, не над порожніми полями.
+   Після зуму, панорами й зміни розміру залишається всередині зображення. */
+function layoutZoomValue() {
+  if (!lastPhotoRect || !previewImage) return false;
+  const {w, h} = frameSize();
+  const r = lastPhotoRect;
+  const left = Math.max(0, r.left), right = Math.min(w, r.left + r.width);
+  const top = Math.max(0, r.top), bottom = Math.min(h, r.top + r.height);
+  if (right <= left || bottom <= top) return false;
+  const label = $("zoomValue");
+  label.style.left = `${Math.round(left)}px`;
+  label.style.width = `${Math.round(right - left)}px`;
+  label.style.top = `${Math.round(top + Math.min(12, Math.max(0, bottom - top - 22)))}px`;
+  return true;
+}
+/* Кожна зміна зуму відлічує нові три секунди. */
 function hideZoomValue() {
   if (zoomValueTimer !== null) { clearTimeout(zoomValueTimer); zoomValueTimer = null; }
   $("zoomValue").style.display = "none";
 }
 function showZoomValue() {
   hideZoomValue();
+  if (!layoutZoomValue()) return;
   const label = $("zoomValue");
   label.textContent = `${Math.round(zoom * 100)}%`;
   label.style.display = "block";
@@ -1749,9 +1765,7 @@ $("saveLogButton").addEventListener("click", saveLogToFile);
 $("probeEngineButton").addEventListener("click", () => { openLogDrawer(); probeEngine(true); });
 $("closeLogButton").addEventListener("click", closeLogDrawer);
 
-/* Зум угорі: прозорі кнопки; коліщатко і гарячі клавіші збережено. */
-$("zoomOutButton").addEventListener("click", () => setZoom(zoom / 1.2));
-$("zoomInButton").addEventListener("click", () => setZoom(zoom * 1.2));
+/* Зум лише коліщатком і гарячими клавішами — без кнопок у шапці. */
 try {
   let wheelSeen = false;
   frameEl.addEventListener("wheel", (event) => {
@@ -1914,7 +1928,7 @@ async function ensureEngineReady() {
     // request failed» без пояснення. Тому блокуємо виклик із зрозумілою
     // повідомленням, якщо версія не супадає.
     if (engineBuild && COMPATIBLE_ENGINE_BUILDS.indexOf(engineBuild) === -1) {
-      throw new Error(`Рушій на порту 8765 — версія ${engineBuild}, а потрібна ${COMPATIBLE_ENGINE_BUILDS[0]}. Запустіть новий рушій: кілька разів натисніть STOP_LOCAL_ENGINE.bat, потім START_LOCAL_ENGINE.bat з папки 2.0.6 (або вимкніть старий автостарт і перезапустіть START).`);
+      throw new Error(`Рушій на порту 8765 — версія ${engineBuild}, а потрібна ${COMPATIBLE_ENGINE_BUILDS[0]}. Запустіть новий рушій: кілька разів натисніть STOP_LOCAL_ENGINE.bat, потім START_LOCAL_ENGINE.bat з папки 2.0.7 (або вимкніть старий автостарт і перезапустіть START).`);
     }
     return;
   }
@@ -1923,7 +1937,7 @@ async function ensureEngineReady() {
     throw new Error("рушій не запущений — один раз запустіть REGISTER_START_BUTTON.bat (автостарт при вході Windows), зараз можна й START_LOCAL_ENGINE.bat у папці рушія");
   }
   if (engineBuild && COMPATIBLE_ENGINE_BUILDS.indexOf(engineBuild) === -1) {
-    throw new Error(`Рушій на порту 8765 — версія ${engineBuild}, а потрібна ${COMPATIBLE_ENGINE_BUILDS[0]}. Запустіть новий рушій: кілька разів натисніть STOP_LOCAL_ENGINE.bat, потім START_LOCAL_ENGINE.bat з папки 2.0.6 (або вимкніть старий автостарт і перезапустіть START).`);
+    throw new Error(`Рушій на порту 8765 — версія ${engineBuild}, а потрібна ${COMPATIBLE_ENGINE_BUILDS[0]}. Запустіть новий рушій: кілька разів натисніть STOP_LOCAL_ENGINE.bat, потім START_LOCAL_ENGINE.bat з папки 2.0.7 (або вимкніть старий автостарт і перезапустіть START).`);
   }
 }
 function collectSettingsSnapshot() {
@@ -2228,5 +2242,5 @@ peoplePanel = require("./workflow_panel.js").createPeoplePanel({
 $("findFacesButton").textContent = "1 · Загальна маска";
 $("autoPresetToggle").checked = false;
 $("autoPresetToggle").disabled = true;
-$("autoPresetToggle").title = "У 2.0.6 стартовий пресет задається профілем вибраної людини; авто-пресет працює під кадр (дальній план = верх голови і пальці ніг у кадрі).";
+$("autoPresetToggle").title = "У 2.0.7 стартовий пресет задається профілем вибраної людини; авто-пресет працює під кадр (дальній план = верх голови і пальці ніг у кадрі).";
 peoplePanel.render();
