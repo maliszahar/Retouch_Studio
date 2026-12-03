@@ -23,11 +23,11 @@ let currentDocument = null;
 let previewImage = null;          // {width, height} джерела прев’ю
 /* НОМЕР ЗБІРКИ: виден у заголовку вікна і в чіпі рушія — щоб завжди було
    видно, яка збірка встановлена (легко перевірити перед відкатом на стару). */
-const BUILD_VERSION = "2.0.8";
+const BUILD_VERSION = "2.0.9";
 let peoplePanel = null;
 let previewDocId = null;
 // Новий протокол масок потребує відповідного рушія.
-const COMPATIBLE_ENGINE_BUILDS = ["2.0.8"];
+const COMPATIBLE_ENGINE_BUILDS = ["2.0.9"];
 let originalPreviewURI = null;    // dataURI/BlobURL оригіналу (ДО ретуші)
 let retouchedPreviewURI = null;   // dataURI композита з шарами ретуші (ПІСЛЯ)
 let previewIsRetouched = false;   // що зараз показано у вікні плагіна
@@ -1896,6 +1896,7 @@ const UP_EVENT = ("onpointerup" in window) ? "pointerup" : "mouseup";
 frameEl.addEventListener(DOWN_EVENT, (event) => {
   const point = localPoint(event);
   if (!point) return;
+  if (peoplePanel && peoplePanel.pickMarker(point)) { event.preventDefault(); return; }
   if (peoplePanel && peoplePanel.place(point)) { event.preventDefault(); return; }
   if (brushMode) {
     const fraction = photoFraction(point);
@@ -2037,7 +2038,7 @@ async function ensureEngineReady() {
     // request failed» без пояснення. Тому блокуємо виклик із зрозумілою
     // повідомленням, якщо версія не супадає.
     if (engineBuild && COMPATIBLE_ENGINE_BUILDS.indexOf(engineBuild) === -1) {
-      throw new Error(`Рушій на порту 8765 — версія ${engineBuild}, а потрібна ${COMPATIBLE_ENGINE_BUILDS[0]}. Запустіть новий рушій: кілька разів натисніть STOP_LOCAL_ENGINE.bat, потім START_LOCAL_ENGINE.bat з папки 2.0.8 (або вимкніть старий автостарт і перезапустіть START).`);
+      throw new Error(`Рушій на порту 8765 — версія ${engineBuild}, а потрібна ${COMPATIBLE_ENGINE_BUILDS[0]}. Запустіть новий рушій: кілька разів натисніть STOP_LOCAL_ENGINE.bat, потім START_LOCAL_ENGINE.bat з папки 2.0.9 (або вимкніть старий автостарт і перезапустіть START).`);
     }
     return;
   }
@@ -2046,7 +2047,7 @@ async function ensureEngineReady() {
     throw new Error("рушій не запущений — один раз запустіть REGISTER_START_BUTTON.bat (автостарт при вході Windows), зараз можна й START_LOCAL_ENGINE.bat у папці рушія");
   }
   if (engineBuild && COMPATIBLE_ENGINE_BUILDS.indexOf(engineBuild) === -1) {
-    throw new Error(`Рушій на порту 8765 — версія ${engineBuild}, а потрібна ${COMPATIBLE_ENGINE_BUILDS[0]}. Запустіть новий рушій: кілька разів натисніть STOP_LOCAL_ENGINE.bat, потім START_LOCAL_ENGINE.bat з папки 2.0.8 (або вимкніть старий автостарт і перезапустіть START).`);
+    throw new Error(`Рушій на порту 8765 — версія ${engineBuild}, а потрібна ${COMPATIBLE_ENGINE_BUILDS[0]}. Запустіть новий рушій: кілька разів натисніть STOP_LOCAL_ENGINE.bat, потім START_LOCAL_ENGINE.bat з папки 2.0.9 (або вимкніть старий автостарт і перезапустіть START).`);
   }
 }
 function collectSettingsSnapshot() {
@@ -2357,5 +2358,5 @@ peoplePanel = require("./workflow_panel.js").createPeoplePanel({
 $("findFacesButton").textContent = "1 · Загальна маска";
 $("autoPresetToggle").checked = false;
 $("autoPresetToggle").disabled = true;
-$("autoPresetToggle").title = "У 2.0.8 стартовий пресет задається профілем вибраної людини; авто-пресет працює під кадр (дальній план = верх голови і пальці ніг у кадрі).";
+$("autoPresetToggle").title = "У 2.0.9 стартовий пресет задається профілем вибраної людини; авто-пресет працює під кадр (дальній план = верх голови і пальці ніг у кадрі).";
 peoplePanel.render();

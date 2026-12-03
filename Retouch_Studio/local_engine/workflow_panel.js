@@ -1,7 +1,7 @@
-/* 2.0.8 — контекстно-залежна панель перевірки масок.
+/* 2.0.9 — контекстно-залежна панель перевірки масок.
    Жодна «глуха» кнопка: кнопки з'являються/прибираються за станом.
    Ні запису пікселів, ні прямокутних зон. */
-const { WorkflowState, personMarkerPositions, markerHitsHead } = require("./workflow_state.js");
+const { WorkflowState, personMarkerPositions, markerHitsHead, markerTouchesMasks } = require("./workflow_state.js");
 
 const PROFILE_LABELS = {woman: "Жінка", man: "Чоловік", child: "Дитина"};
 
@@ -22,6 +22,7 @@ function createPeoplePanel(api) {
   const sessions = new Map();
   let busy = false, moving = false, shownDoc = null, resetFor = null;
   let pendingJob = null;
+  let overlaySource = null, overlayNode = null;
 
   function state() {
     const d = doc();
@@ -35,7 +36,7 @@ function createPeoplePanel(api) {
   }
   function syncSlidersForPerson(p) {
     if (!p) return;
-    restore(p.settings || profilePreset("woman"));
+    return restore(p.settings || profilePreset("woman"));
   }
 
   /* ---------- Менеджмент кнопок: показ/приховування за станом ---------- */
@@ -146,7 +147,7 @@ function createPeoplePanel(api) {
     if (!s || !r) return;
     if (s.phase === "auto" && !s.people().length) return;
     if (!s.people().length) return;
-    const points = personMarkerPositions(s.people(), r, viewport(), 28);
+    const points = personMarkerPositions(s.people(), r, viewport(), 28, s.general ? [s.general] : []);
     s.people().forEach((p, i) => {
       const pos = points[i];
       if (!pos) return; // якщо немає місця поза головою — цифра доступна у списку
@@ -167,7 +168,12 @@ function createPeoplePanel(api) {
       b.style.borderColor = s.selected === i ? "#7ee787" : "#cfd4dd";
       b.style.outline = "none";
       b.style.boxShadow = "none";
-      ["pointerdown", "mousedown"].forEach(e => b.addEventListener(e, event => event.stopPropagation()));
+      // У UXP click може загубитися після перерахунку DOM: вибір уже на натисканні.
+      ["pointerdown", "mousedown"].forEach(e => b.addEventListener(e, event => {
+        event.stopPropagation();
+        if (event.preventDefault) event.preventDefault();
+        select(i);
+      }));
       b.addEventListener("click", () => select(i));
       b.addEventListener("keydown", event => {
         if (event.key === "Enter" || event.key === " ") { event.preventDefault(); select(i); }
@@ -185,38 +191,39 @@ function createPeoplePanel(api) {
     retouch: "Г · Ретушувати можна: обранна людина підтверджена. Натисніть «Применити»."
   };
 
-  // Накладання маски.
-  // UXP-перлина: зміна src на новий data-URL іноді НЕ перезавантажує img —
-  // тож при зміні масци перестворюємо тег, щоб зображення однозначно обновилося
-  // (близько «маска не перемикає» під час вибору іншої цифри).
+  // Новий img на кожну іншу маску; не покладаємося на replaceChild у UXP.
+  // Старий вузол ховаємо явно, навіть якщо його видалення мовчки не спрацювало.
   function setOverlay(mask, s) {
     const overlay = $("workflowOverlay");
     if (!overlay) return;
     const src = mask && mask.overlay ? "data:image/png;base64," + mask.overlay : null;
-    const show = !!(mask && s.visible);
-    if (overlay.getAttribute("src") === src) {
+    const show = !!(src && s && s.visible);
+    if (!src || (overlayNode === overlay && overlaySource === src)) {
       overlay.style.display = show ? "block" : "none";
       return;
     }
     let target = overlay;
+    const parent = overlay.parentNode;
     try {
-      const parent = overlay.parentNode;
-      if (parent && typeof parent.replaceChild === "function") {
-        const next = document.createElement("img");
-        next.id = "workflowOverlay";
-        next.alt = "Маска людей";
-        if (src) next.src = src;
-        parent.replaceChild(next, overlay);
-        target = next;
-      } else if (src) {
-        overlay.src = src;
-      } else {
-        overlay.removeAttribute("src");
-      }
+      if (!parent) throw new Error("Немає контейнера маски");
+      const next = document.createElement("img");
+      next.alt = "Маска вибраної людини";
+      next.src = src;
+      next.style.display = "none";
+      parent.appendChild(next);
+      if (next.parentNode !== parent) throw new Error("UXP не додав нове накладання");
+      overlay.style.display = "none";
+      overlay.id = "";
+      next.id = "workflowOverlay";
+      target = next;
+      try { parent.removeChild(overlay); } catch (_) {}
     } catch (_) {
-      if (src) overlay.src = src;
-      else overlay.removeAttribute("src");
+      overlay.id = "workflowOverlay";
+      overlay.removeAttribute("src");
+      overlay.src = src;
     }
+    overlayNode = target;
+    overlaySource = src;
     target.style.display = show ? "block" : "none";
   }
 
@@ -342,10 +349,14 @@ function createPeoplePanel(api) {
     if (busy) return;
     const s = state();
     if (!s || !s.people()[i]) return;
+    if (s.selected === i && s.phase === "select" && s.visible) return;
     saveSettings();
     s.select(i);
-    syncSlidersForPerson(s.person());
+    s.visible = true; // клік по номеру має показати маску саме цієї людини
     render();
+    try { Promise.resolve(syncSlidersForPerson(s.person())).catch(error => log("НАЛАШТУВАННЯ: " + error.message)); }
+    catch (error) { log("НАЛАШТУВАННЯ: " + error.message); }
+    log(`ВИБРАНО ЛЮДИНУ ${i + 1} · ${s.model}`);
   }
 
   function bind(id, fn) { $(id).addEventListener("click", () => action(fn)); }
@@ -523,9 +534,21 @@ function createPeoplePanel(api) {
     render, layout, showProfile, autoDetect, showMarkers,
     getState: () => state(),
     isBusy: () => busy || !!pendingJob,
+    // Запасний hit-test у координатах фото: незалежний від native click / pointer-events UXP.
+    pickMarker(point) {
+      if (moving) return false;
+      const s = state(), r = rect();
+      if (!s || !r) return false;
+      const positions = personMarkerPositions(s.people(), r, viewport(), 28, s.general ? [s.general] : []);
+      const i = positions.findIndex(p => p && point.x >= r.left+p.x && point.x <= r.left+p.x+p.w &&
+        point.y >= r.top+p.y && point.y <= r.top+p.y+p.h);
+      if (i < 0) return false;
+      select(i);
+      return true;
+    },
     hasSessionMask() { const s = state(); return !!(s && s.general); },
     resetAll() {
-      // 2.0.8: закриття × або «Скасувати всі дії» — чисте скидання сеансу.
+      // 2.0.9: закриття × або «Скасувати всі дії» — чисте скидання сеансу.
       sessions.forEach((s, id) => sessions.set(id, new WorkflowState(id)));
       resetFor = null; moving = false; pendingJob = null;
       hideProgress();
@@ -549,8 +572,10 @@ function createPeoplePanel(api) {
       const s = state(), r = rect(), vp = viewport();
       if (!s || !s.person() || !r || !vp) return false;
       if (point.x < 14 || point.x > vp.w - 14 || point.y < 14 || point.y > vp.h - 14) return true;
-      if (point.y + 14 + 6 > r.top + s.person().head.y * r.height || markerHitsHead(point, s.people(), r, 28)) {
-        notify("Клацніть над головою: усе коло має бути вище волосся, з невеликим відступом.");
+      const markerRect = {x:point.x-r.left-14, y:point.y-r.top-14, w:28, h:28};
+      if (point.y + 14 + 6 > r.top + s.person().head.y * r.height || markerHitsHead(point, s.people(), r, 28) ||
+          markerTouchesMasks(markerRect, s.people().concat(s.general ? [s.general] : []), r)) {
+        notify("Оберіть вільне місце над головою: коло не має торкатися маски жодної людини.");
         return true;
       }
       s.person().marker = {x:(point.x - r.left) / r.width, y:(point.y - r.top) / r.height};

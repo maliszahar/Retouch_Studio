@@ -1,4 +1,4 @@
-/* 2.0.8 — незалежний від DOM стан. Контекстно-залежний сценарій:
+/* 2.0.9 — незалежний від DOM стан. Контекстно-залежний сценарій:
    auto → виявлені люди з загальною масок (зеленою) + цифри → select
    (обранна людина) → retouch (рetouch можливий). Маски M/X і правки
    зберігаються окремо. Жодна «глуха» кнопка: кнопки з'являються за станом. */
@@ -8,43 +8,67 @@ function intersects(a, b, pad = 0) {
          a.y < b.y + b.h + pad && a.y + a.h + pad > b.y;
 }
 
-/* Цифри лише над головами. Якщо зверху немає місця у видимій області,
-   не накладаємо коло на людину: її можна вибрати у списку панелі. */
-function personMarkerPositions(people, photo, viewport, size = 28) {
-  const gap = 6, placed = [], result = new Array(people.length).fill(null);
-  const bounds = {x: -photo.left, y: -photo.top, w: viewport.w, h: viewport.h};
-  const boxes = people.map(p => ({
-    x: p.head.x * photo.width,
-    y: p.head.y * photo.height,
-    w: p.head.w * photo.width,
-    h: p.head.h * photo.height,
-  }));
-  people.forEach((p, i) => {
-    if (!p.marker) return;
-    const r = {x: p.marker.x * photo.width - size / 2, y: p.marker.y * photo.height - size / 2, w: size, h: size};
-    if (r.y + size + gap <= boxes[i].y && r.x >= bounds.x && r.y >= bounds.y && r.x + size <= bounds.x + bounds.w && r.y + size <= bounds.y + bounds.h &&
-        !boxes.some(b => intersects(r, b, 2)) && !placed.some(b => intersects(r, b, 2))) {
-      result[i] = r;
-      placed.push(r);
+/* Перевіряємо весь прямокутник кола з відступом, а не лише його центр.
+   Клітини зайнятості консервативні: вони включають усі пікселі маски. */
+function markerTouchesMasks(rect, masks, photo, gap = 6) {
+  const r = {x:rect.x-gap, y:rect.y-gap, w:rect.w+2*gap, h:rect.h+2*gap};
+  return masks.some(mask => {
+    if (!mask || mask.empty) return false;
+    const grid = mask.maskCoverage;
+    if (!grid || !grid.cols || !grid.rows || !grid.width || !grid.height || !grid.cells) {
+      // Для старої відповіді без сітки безпечніше не ставити цифру всередині фото.
+      return !!mask.mask && intersects(r, {x:0, y:0, w:photo.width, h:photo.height});
     }
+    const x0 = Math.max(0, Math.floor(r.x / photo.width * grid.cols) - 1);
+    const x1 = Math.min(grid.cols - 1, Math.ceil((r.x+r.w) / photo.width * grid.cols) + 1);
+    const y0 = Math.max(0, Math.floor(r.y / photo.height * grid.rows) - 1);
+    const y1 = Math.min(grid.rows - 1, Math.ceil((r.y+r.h) / photo.height * grid.rows) + 1);
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+      if (grid.cells[y][x] !== "1") continue;
+      const left = Math.floor(x*grid.width/grid.cols) / grid.width * photo.width;
+      const right = Math.floor((x+1)*grid.width/grid.cols) / grid.width * photo.width;
+      const top = Math.floor(y*grid.height/grid.rows) / grid.height * photo.height;
+      const bottom = Math.floor((y+1)*grid.height/grid.rows) / grid.height * photo.height;
+      if (intersects(r, {x:left, y:top, w:right-left, h:bottom-top})) return true;
+    }
+    return false;
   });
+}
+
+/* Шукаємо найближче вільне місце над головою; дозволяємо відсунути коло
+   далі вбік або вгору, коли дитина сидить перед іншою людиною. */
+function personMarkerPositions(people, photo, viewport, size = 28, exclusions = []) {
+  const gap = 6, step = size + gap, placed = [], result = new Array(people.length).fill(null);
+  const bounds = {x:-photo.left, y:-photo.top, w:viewport.w, h:viewport.h};
+  const masks = people.concat(exclusions);
+  const boxes = people.map(p => ({x:p.head.x*photo.width, y:p.head.y*photo.height,
+    w:p.head.w*photo.width, h:p.head.h*photo.height}));
+  const free = r => r.x >= bounds.x && r.y >= bounds.y &&
+    r.x+size <= bounds.x+bounds.w && r.y+size <= bounds.y+bounds.h &&
+    !boxes.some(b => intersects(r,b,2)) && !placed.some(b => intersects(r,b,gap)) &&
+    !markerTouchesMasks(r,masks,photo,gap);
   boxes.forEach((box, i) => {
-    if (result[i]) return;
-    const cx = box.x + box.w / 2 - size / 2;
-    // Спершу прямо над головою; за потреби трохи вище/вбік, але не на голову.
+    const cx = box.x+box.w/2-size/2, y = box.y-size-gap;
+    if (people[i].marker) {
+      const m = people[i].marker;
+      const r = {x:m.x*photo.width-size/2, y:m.y*photo.height-size/2, w:size, h:size};
+      if (r.y+size+gap <= box.y && free(r)) { result[i]=r; placed.push(r); return; }
+    }
     const candidates = [];
-    for (let row = 0; row < people.length + 1; row++) {
-      const y = box.y - size - gap - row * (size + gap);
-      for (const dx of [0, -(size + gap), size + gap]) candidates.push({x: cx + dx, y});
+    for (let row = 0; y-row*step >= bounds.y; row++) {
+      for (let col = 0; col <= Math.ceil(bounds.w/step); col++) {
+        for (const sign of col ? [-1,1] : [1]) {
+          const dx = col*step*sign, dy = row*step;
+          candidates.push({x:cx+dx, y:y-dy, w:size, h:size, distance:dx*dx+dy*dy});
+        }
+      }
+      // Край вікна теж кандидат: вузька вільна смуга може не збігтися із сіткою пошуку.
+      for (const x of [bounds.x, bounds.x+bounds.w-size]) candidates.push({x,y:y-row*step,
+        w:size,h:size,distance:(x-cx)**2+(row*step)**2});
     }
-    for (const c of candidates) {
-      const r = {x: c.x, y: c.y, w: size, h: size};
-      if (r.x < bounds.x || r.y < bounds.y || r.x + size > bounds.x + bounds.w || r.y + size > bounds.y + bounds.h) continue;
-      if (boxes.some(b => intersects(r, b, 2)) || placed.some(b => intersects(r, b, 2))) continue;
-      result[i] = r;
-      placed.push(r);
-      break;
-    }
+    candidates.sort((a,b) => a.distance-b.distance);
+    const chosen = candidates.find(free);
+    if (chosen) { result[i]=chosen; placed.push(chosen); }
   });
   return result;
 }
@@ -63,7 +87,7 @@ class WorkflowState {
   constructor(docId) {
     this.docId = docId;
     /* phase: "auto" — виявлені люди, загальна маска (зелена) на всіх,
-       цифри з сірими кружками. "select" — обранна людина, можна
+       цифри у прозорих колах. "select" — обранна людина, можна
        редагувати маску / обирати профіль. "retouch" — ретуш можливий
        (обранна одна людина або на фото одна людина). */
     this.phase = "auto";
@@ -130,7 +154,7 @@ class WorkflowState {
     this.variants[model] = {
       people: result.people.map(p => ({
         ...p,
-        rawMask: {mask: p.mask, overlay: p.overlay, width: p.width, height: p.height, empty: p.empty},
+        rawMask: {mask: p.mask, overlay: p.overlay, width: p.width, height: p.height, empty: p.empty, maskCoverage:p.maskCoverage},
         id: this.nextId++,
         profile: "unknown",
         settings: null,
@@ -195,7 +219,7 @@ class WorkflowState {
        (BiRefNet + правки ласо), якщо людину ще не витискано вручну. */
     if (this.isSingle() && !person.edited && this.general) {
       const g = this.general;
-      Object.assign(person, {mask: g.mask, overlay: g.overlay, width: g.width, height: g.height, empty: g.empty});
+      Object.assign(person, {mask: g.mask, overlay: g.overlay, width: g.width, height: g.height, empty: g.empty, maskCoverage:g.maskCoverage});
     }
     person.confirmed = true;
     /* Після підтвердження: ретуш можливий, якщо є профіль (або єдина людина). */
@@ -221,4 +245,4 @@ class WorkflowState {
   }
 }
 
-module.exports = { WorkflowState, personMarkerPositions, markerHitsHead };
+module.exports = { WorkflowState, personMarkerPositions, markerHitsHead, markerTouchesMasks };

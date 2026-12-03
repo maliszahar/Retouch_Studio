@@ -1,4 +1,4 @@
-"""2.0.8 — робочий процес лише трьох обраних моделей та незміненого ласо 1.9.8.
+"""2.0.9 — робочий процес лише трьох обраних моделей та незміненого ласо 1.9.8.
 
 Фото та маски передаються через канали процесу, не через файли. CPU явно.
 Алгоритми підготовки ONNX перенесено з onnx_200.py; це НЕ нове порівняння.
@@ -16,7 +16,7 @@ os.environ.setdefault("OPENCV_IO_MAX_IMAGE_PIXELS", str(MAX_PIXELS))
 import cv2
 import numpy as np
 
-VERSION = "2.0.8"
+VERSION = "2.0.9"
 MODEL_FILES = {"M": "rtmdet-ins_m_640x640.onnx", "X": "rtmdet-ins_x_640x640.onnx"}
 
 
@@ -82,6 +82,21 @@ def head_from_mask(mask):
     }
 
 
+def mask_coverage(mask):
+    """Консервативна сітка зайнятості для цифр: жоден піксель маски не губиться.
+
+    Звичайне зменшення може загубити тонке волосся/пальці. logical_or.reduceat
+    позначає клітину зайнятою, якщо в ній є хоча б один ненульовий піксель.
+    """
+    height, width = mask.shape
+    cols, rows = min(96, width), min(96, height)
+    ys = np.arange(rows, dtype=np.int64) * height // rows
+    xs = np.arange(cols, dtype=np.int64) * width // cols
+    grid = np.logical_or.reduceat(np.logical_or.reduceat(mask > 0, ys, axis=0), xs, axis=1)
+    return {"cols": cols, "rows": rows, "width": width, "height": height,
+            "cells": ["".join("1" if value else "0" for value in row) for row in grid]}
+
+
 def mask_reply(mask):
     # Маска повнорозмірна, лише кольорове накладання для панелі зменшене.
     height, width = mask.shape
@@ -99,6 +114,7 @@ def mask_reply(mask):
         "height": height,
         "empty": empty,
         "head": head_from_mask(mask),
+        "maskCoverage": mask_coverage(mask),
     }
 
 
@@ -224,7 +240,7 @@ def edit(rgb, mask, blank=False):
         def quit(self):
             if self.doc.dirty or self.sess.state != self.sess.IDLE:
                 choice = messagebox.askyesnocancel(
-                    "Retouch Studio 2.0.8",
+                    "Retouch Studio 2.0.9",
                     "Маску змінено. Застосувати ці правки у плагіні перед закриттям?\n\n"
                     "Так — передати маску у плагін\n"
                     "Ні — повернутися без цих правок\n"
@@ -251,7 +267,7 @@ def edit(rgb, mask, blank=False):
         mask_lasso.read_mask_size, mask_lasso.load_photo, mask_lasso.load_mask = orig_size, orig_photo, orig_mask
 
     root._lasso_app = app
-    root.title("Retouch Studio 2.0.8 · ласо 1.9.8 · by malysh · редагую")
+    root.title("Retouch Studio 2.0.9 · ласо 1.9.8 · by malysh · редагую")
     if blank:
         app.settings.mode = MODE_ADD
         app.mode_var.set(MODE_ADD)
