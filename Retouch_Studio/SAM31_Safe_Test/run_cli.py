@@ -1,4 +1,4 @@
-"""SAM31 Safe Test 1.0.0 - optional local CLI / diagnostics; no network calls."""
+"""SAM31 Safe Test 1.0.1 - optional local CLI / diagnostics; no network calls."""
 import argparse
 import json
 from pathlib import Path

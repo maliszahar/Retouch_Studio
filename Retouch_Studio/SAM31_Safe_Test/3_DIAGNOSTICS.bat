@@ -1,6 +1,6 @@
 @echo off
 setlocal
-title SAM31 Safe Test 1.0.0
+title SAM31 Safe Test 1.0.1
 if not exist "%~dp0runtime\venv\Scripts\python.exe" (
   echo Run 1_INSTALL.bat first.
   pause

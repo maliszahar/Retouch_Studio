@@ -1,4 +1,4 @@
-"""SAM31 Safe Test 1.0.0 — local Windows/Tk launcher. Inference is a killable child."""
+"""SAM31 Safe Test 1.0.1 — local Windows/Tk launcher. Inference is a killable child."""
 from __future__ import annotations
 
 import copy

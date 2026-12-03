@@ -1,4 +1,4 @@
-"""SAM31 Safe Test 1.0.0: extract only the pinned official Python package, fail closed."""
+"""SAM31 Safe Test 1.0.1: extract only the pinned official Python package, fail closed."""
 import argparse
 import hashlib
 import json

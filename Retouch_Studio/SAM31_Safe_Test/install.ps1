@@ -1,4 +1,4 @@
-# SAM31 Safe Test 1.0.0 - Windows 11 / standard CPython 3.12 x64 only.
+# SAM31 Safe Test 1.0.1 - Windows 11 / standard CPython 3.12 x64 only.
 param([string]$PythonPath = '')
 $ErrorActionPreference = 'Stop'
 $Here = $PSScriptRoot
@@ -11,7 +11,7 @@ function Checked([string]$Exe, [string[]]$Arguments) {
 }
 try {
     if ($env:OS -ne 'Windows_NT') { throw 'Use this installer only on Windows.' }
-    Write-Host 'SAM31 Safe Test 1.0.0 - EXPERIMENTAL native Windows path'
+    Write-Host 'SAM31 Safe Test 1.0.1 - EXPERIMENTAL native Windows path'
     Write-Host 'Official Triton lists Linux. This path installs COMMUNITY triton-windows 3.6.0.post26.'
     Write-Host 'No guarantee of SAM 3.1 / RTX 5060 Ti success. No driver/system CUDA installation.'
     Write-Host 'Only this folder runtime/venv will be changed. The Photoshop/plugin environments stay untouched.'
@@ -31,13 +31,13 @@ try {
     Checked $PythonPath @('-I','-c',"import sys,struct,pathlib,tkinter; assert sys.version_info[:2]==(3,12) and struct.calcsize('P')==8, 'Need Python 3.12 x64'; assert not (pathlib.Path(sys.prefix)/'conda-meta').exists(), 'Use standard CPython, not embedded/Conda Python'; print(sys.version)")
     $owner = Join-Path $Runtime '.sam31_safe_test_owner'
     if (Test-Path -LiteralPath $Runtime) {
-        if (-not (Test-Path -LiteralPath $owner) -or (Get-Content -LiteralPath $owner -Raw).Trim() -ne 'sam31-safe-test-1.0.0') {
+        if (-not (Test-Path -LiteralPath $owner) -or (Get-Content -LiteralPath $owner -Raw).Trim() -notin @('sam31-safe-test-1.0.0','sam31-safe-test-1.0.1')) {
             throw 'runtime already exists but is not owned by this test. Nothing will be overwritten; extract to a new empty folder.'
         }
         if ((Get-Item -LiteralPath $Runtime).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'runtime must not be a junction/symlink.' }
     } else {
         New-Item -ItemType Directory -Path $Runtime | Out-Null
-        Set-Content -LiteralPath $owner -Value 'sam31-safe-test-1.0.0' -Encoding ASCII
+        Set-Content -LiteralPath $owner -Value 'sam31-safe-test-1.0.1' -Encoding ASCII
     }
     $Venv = Join-Path $Runtime 'venv'
     $Py = Join-Path $Venv 'Scripts\python.exe'

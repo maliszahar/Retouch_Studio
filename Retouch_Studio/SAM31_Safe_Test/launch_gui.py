@@ -1,4 +1,4 @@
-"""SAM31 Safe Test 1.0.0 - retain startup errors when launched with pythonw."""
+"""SAM31 Safe Test 1.0.1 - retain startup errors when launched with pythonw."""
 from pathlib import Path
 import traceback
 
@@ -15,5 +15,5 @@ if __name__ == '__main__':
         log = folder / 'startup_error.log'
         log.write_text(traceback.format_exc(), encoding='utf-8')
         import ctypes
-        ctypes.windll.user32.MessageBoxW(None, 'Не вдалося відкрити SAM31 Safe Test 1.0.0.\n' + str(log), 'Помилка запуску', 16)
+        ctypes.windll.user32.MessageBoxW(None, 'Не вдалося відкрити SAM31 Safe Test 1.0.1.\n' + str(log), 'Помилка запуску', 16)
         raise

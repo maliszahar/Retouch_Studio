@@ -1,16 +1,16 @@
-"""Build SAM31 Safe Test 1.0.0 from an explicit allowlist; never package user data."""
+"""Build SAM31 Safe Test 1.0.1 from an explicit allowlist; never package user data."""
 from pathlib import Path
 import hashlib
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = '1.0.0'
+VERSION = '1.0.1'
 SOURCE = ROOT / 'Retouch_Studio' / 'SAM31_Safe_Test'
 NAMES = (
     '1_INSTALL.bat', '2_START.bat', '3_DIAGNOSTICS.bat', 'install.ps1',
     'launch_gui.py', 'gui.py', 'backend.py', 'gpu_probe.py', 'safe_core.py',
     'run_cli.py', 'source_install.py', 'self_test.py', 'requirements-win.txt',
-    'constraints.txt', 'README_uk.md', 'TESTING_1.0.0_uk.md',
+    'constraints.txt', 'README_uk.md', 'TESTING_1.0.1_uk.md',
 )
 
 

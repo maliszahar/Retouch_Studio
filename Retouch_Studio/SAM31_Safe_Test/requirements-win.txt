@@ -1,4 +1,4 @@
-# SAM31 Safe Test 1.0.0
+# SAM31 Safe Test 1.0.1
 # Native Windows is experimental. triton-windows is community-maintained, not Meta/Triton official.
 torch==2.10.0+cu128
 torchvision==0.25.0+cu128

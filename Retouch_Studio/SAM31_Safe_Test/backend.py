@@ -1,4 +1,4 @@
-"""SAM31 Safe Test 1.0.0. Own process, local checkpoint, no network fallback."""
+"""SAM31 Safe Test 1.0.1. Own process, local checkpoint, no network fallback."""
 from __future__ import annotations
 
 import argparse
@@ -7,6 +7,7 @@ import importlib.metadata
 import json
 import os
 import platform
+import re
 from pathlib import Path
 import socket
 import subprocess
@@ -104,9 +105,49 @@ def preflight(checkpoint, phase):
     return info
 
 
+def restore_derived_rope_buffers(model, state_dict, missing_keys):
+    """Only reconstruct pinned ViT Attention real/imag caches from LOADED complex buffer.
+
+    vitdet.Attention._setup_rope_freqs registers these views only for use_rope_real.
+    Some checkpoints contain freqs_cis but not the derived views. Do not accept
+    absent weights, absent complex source, different modules or arbitrary suffixes.
+    """
+    import torch
+    restored = []
+    for key in missing_keys:
+        match = re.fullmatch(
+            r"(detector\.backbone\.vision_backbone\.trunk\.blocks\.[0-9]+\.attn)"
+            r"\.freqs_cis_(real|imag)", key)
+        if not match:
+            continue
+        path, component = match.groups()
+        base_key = path + ".freqs_cis"
+        if base_key not in state_dict or base_key in missing_keys:
+            continue
+        module = model.get_submodule(path)
+        if (type(module).__module__ != "sam3.model.vitdet" or type(module).__name__ != "Attention"
+                or not module.use_rope_real or not module.use_rope or module.use_ve_rope):
+            continue
+        name = "freqs_cis_" + component
+        if name in module._parameters or name not in module._buffers or "freqs_cis" not in module._buffers:
+            continue
+        base, target = module._buffers["freqs_cis"], module._buffers[name]
+        if base is None or target is None or not torch.is_complex(base) or not torch.isfinite(base).all().item():
+            continue
+        source = base.real if component == "real" else base.imag
+        if target.shape != source.shape or target.dtype != source.dtype or target.device != source.device:
+            continue
+        # copy_, not rebinding: retain registered buffer/device and refresh from the
+        # checkpoint-loaded base rather than constructor defaults (copy can alias).
+        with torch.no_grad():
+            target.copy_(source.clone())
+        restored.append(key)
+    return restored
+
+
 @contextmanager
 def final_checkpoint_guard():
-    """Upstream tracker subset intentionally uses non-strict loading. Final model must match."""
+    """Final model must match, except explicitly reconstructed derived RoPE caches."""
     import torch
     original = torch.nn.Module.load_state_dict
     audit = {"final_model_checked": False}
@@ -116,9 +157,16 @@ def final_checkpoint_guard():
             audit["missing_keys"] = list(result.missing_keys)
             audit["unexpected_keys"] = list(result.unexpected_keys)
             audit["final_model_checked"] = True
-            if result.missing_keys or result.unexpected_keys:
+            state_dict = args[0] if args else kwargs["state_dict"]
+            restored = restore_derived_rope_buffers(model, state_dict, result.missing_keys)
+            unresolved = [key for key in result.missing_keys if key not in restored]
+            audit["restored_derived_rope_buffers"] = restored
+            audit["unresolved_missing_keys"] = unresolved
+            if unresolved or result.unexpected_keys:
                 raise RuntimeError("Final SAM 3.1 checkpoint keys mismatch; inference refused. "
-                                   f"Missing: {result.missing_keys[:10]}; unexpected: {result.unexpected_keys[:10]}")
+                                   f"Missing: {unresolved[:10]}; unexpected: {result.unexpected_keys[:10]}")
+            if restored:
+                print(f"Reconstructed {len(restored)} derived RoPE buffers from loaded freqs_cis; no learned weights replaced.", flush=True)
         return result
     torch.nn.Module.load_state_dict = checked
     try:
@@ -129,16 +177,21 @@ def final_checkpoint_guard():
         torch.nn.Module.load_state_dict = original
 
 
-def build_predictor(checkpoint):
+def build_predictor(checkpoint, audit_path=None):
     from sam3.model_builder import build_sam3_multiplex_video_predictor
     vocab = ROOT / "runtime" / "sam3_source" / "sam3" / "assets" / "bpe_simple_vocab_16e6.txt.gz"
     if not vocab.is_file():
         raise FileNotFoundError("Відсутній локальний BPE vocabulary офіційного репозиторію.")
-    with final_checkpoint_guard() as audit:
-        predictor = build_sam3_multiplex_video_predictor(
-            checkpoint_path=str(Path(checkpoint).resolve()), bpe_path=str(vocab),
-            max_num_objects=4, multiplex_count=16, use_fa3=False, use_rope_real=True,
-            compile=False, warm_up=False, async_loading_frames=False)
+    audit = {"final_model_checked": False}
+    try:
+        with final_checkpoint_guard() as audit:
+            predictor = build_sam3_multiplex_video_predictor(
+                checkpoint_path=str(Path(checkpoint).resolve()), bpe_path=str(vocab),
+                max_num_objects=4, multiplex_count=16, use_fa3=False, use_rope_real=True,
+                compile=False, warm_up=False, async_loading_frames=False)
+    finally:
+        if audit_path is not None:
+            write_json(audit_path, audit)
     predictor.safe_test_checkpoint_audit = audit
     adapt_init_state(predictor)
     return predictor
@@ -218,7 +271,7 @@ def run_job(job_path):
             prompts = validate_prompts(job["prompts"]) if mode == "refine" else None
             roi = prompts["roi"] if prompts else validate_roi(job.get("roi"))
             phase("Завантаження SAM 3.1 Multiplex. Це може зайняти час; без вигаданого відсотка…")
-            predictor = build_predictor(job["checkpoint"])
+            predictor = build_predictor(job["checkpoint"], out / "checkpoint_key_audit.json")
             report["checkpoint_key_audit"] = predictor.safe_test_checkpoint_audit
             import torch
             torch.cuda.reset_peak_memory_stats()

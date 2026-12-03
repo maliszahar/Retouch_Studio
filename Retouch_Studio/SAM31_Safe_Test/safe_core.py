@@ -1,4 +1,4 @@
-"""SAM31 Safe Test 1.0.0. Pure validation/export; no Torch or network imports."""
+"""SAM31 Safe Test 1.0.1. Pure validation/export; no Torch or network imports."""
 from __future__ import annotations
 
 import hashlib
@@ -12,7 +12,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageOps
 
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 UPSTREAM_COMMIT = "31cb7e624e4fe95301b1be1d4e809111593d2e45"
 EXPECTED_SHA256 = "0567debeec80ba4ac6369540c6c248025283cb3ff2b92827509e57e2b3541cb6"
 DEFAULT_CHECKPOINT = r"D:\model AI fotoshop\sam3.1_multiplex.pt"

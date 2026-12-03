@@ -1,4 +1,4 @@
-# SAM31 Safe Test 1.0.0: isolated Windows build only, never global/plugin env.
+# SAM31 Safe Test 1.0.1: isolated Windows build only, never global/plugin env.
 torch==2.10.0+cu128
 torchvision==0.25.0+cu128
 numpy==1.26.4

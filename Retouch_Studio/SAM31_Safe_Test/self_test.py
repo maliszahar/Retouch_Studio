@@ -1,4 +1,4 @@
-"""SAM31 Safe Test 1.0.0: synthetic safety/API tests. NEVER real model accuracy."""
+"""SAM31 Safe Test 1.0.1: synthetic safety/API tests. NEVER real model accuracy."""
 import contextlib
 import hashlib
 import json
@@ -167,6 +167,111 @@ class SafeTest(unittest.TestCase):
                 with backend.final_checkpoint_guard():Module().load_state_dict({})
             self.assertIs(Module.load_state_dict,original)
 
+    def rope_fixture(self):
+        # Minimal tensor mock backed by NumPy. This is NOT a Torch/GPU test.
+        class Tensor:
+            def __init__(self, values):self.values=np.asarray(values);self.device='cuda:0'
+            @property
+            def shape(self):return self.values.shape
+            @property
+            def dtype(self):return self.values.dtype
+            @property
+            def real(self):return Tensor(self.values.real)
+            @property
+            def imag(self):return Tensor(self.values.imag)
+            def clone(self):return Tensor(self.values.copy())
+            def copy_(self,source):self.values[:]=source.values;return self
+        name='detector.backbone.vision_backbone.trunk.blocks.0.attn'
+        Attention=type('Attention',(),{'__module__':'sam3.model.vitdet'})
+        attention=Attention();attention.use_rope=True;attention.use_rope_real=True;attention.use_ve_rope=False
+        attention._parameters={}
+        base=Tensor(np.array([[1+2j,3+4j]],dtype=np.complex64))
+        attention._buffers={'freqs_cis':base,'freqs_cis_real':Tensor(np.zeros((1,2),dtype=np.float32)),
+                            'freqs_cis_imag':Tensor(np.zeros((1,2),dtype=np.float32))}
+        model=types.SimpleNamespace(get_submodule=lambda path:attention)
+        state={name+'.freqs_cis':base}
+        missing=[name+'.freqs_cis_real',name+'.freqs_cis_imag']
+        fake=types.ModuleType('torch');fake.is_complex=lambda t:np.iscomplexobj(t.values)
+        fake.isfinite=lambda t:np.isfinite(t.values);fake.no_grad=contextlib.nullcontext
+        return name,model,attention,state,missing,fake
+
+    def test_rope_caches_reconstructed_from_loaded_complex_not_defaults(self):
+        name,model,module,state,missing,fake=self.rope_fixture()
+        with patch.dict(sys.modules,{'torch':fake}):
+            self.assertEqual(backend.restore_derived_rope_buffers(model,state,missing),missing)
+        np.testing.assert_array_equal(module._buffers['freqs_cis_real'].values,[[1,3]])
+        np.testing.assert_array_equal(module._buffers['freqs_cis_imag'].values,[[2,4]])
+        np.testing.assert_array_equal(state[name+'.freqs_cis'].values,[[1+2j,3+4j]])
+
+    def test_rope_weight_or_wrong_path_never_allowlisted(self):
+        name,model,module,state,missing,fake=self.rope_fixture()
+        invalid=[name+'.qkv.weight','other.freqs_cis_real',name+'.freqs_cis',
+                 name.replace('detector.','tracker.')+'.freqs_cis_real']
+        with patch.dict(sys.modules,{'torch':fake}):
+            self.assertEqual(backend.restore_derived_rope_buffers(model,state,invalid),[])
+
+    def test_rope_requires_checkpoint_complex_source_and_matching_buffers(self):
+        for problem in ('absent_source','missing_source','noncomplex','nan','shape','dtype','device','parameter','wrong_module','disabled'):
+            with self.subTest(problem=problem):
+                name,model,module,state,missing,fake=self.rope_fixture()
+                if problem=='absent_source':state.clear()
+                elif problem=='missing_source':missing.append(name+'.freqs_cis')
+                elif problem=='noncomplex':module._buffers['freqs_cis'].values=np.zeros((1,2),np.float32)
+                elif problem=='nan':module._buffers['freqs_cis'].values[:]=complex(float('nan'),0)
+                elif problem=='shape':
+                    for key in ('freqs_cis_real','freqs_cis_imag'):module._buffers[key].values=np.zeros((2,2),np.float32)
+                elif problem=='dtype':
+                    for key in ('freqs_cis_real','freqs_cis_imag'):module._buffers[key].values=np.zeros((1,2),np.float64)
+                elif problem=='device':
+                    for key in ('freqs_cis_real','freqs_cis_imag'):module._buffers[key].device='cpu'
+                elif problem=='parameter':module._parameters={'freqs_cis_real':None,'freqs_cis_imag':None}
+                elif problem=='wrong_module':module.__class__=type('Attention',(),{'__module__':'other'})
+                elif problem=='disabled':module.use_rope_real=False
+                with patch.dict(sys.modules,{'torch':fake}):
+                    self.assertEqual(backend.restore_derived_rope_buffers(model,state,missing),[])
+
+    def test_final_guard_accepts_only_restored_rope_and_audits_all_keys(self):
+        name,model,module,state,missing,fake=self.rope_fixture()
+        class Module:
+            def load_state_dict(self,*args,**kwargs):
+                return types.SimpleNamespace(missing_keys=list(missing),unexpected_keys=[])
+        Final=type('Sam3MultiplexTrackingWithInteractivity',(Module,),{'get_submodule':lambda self,path:module})
+        fake.nn=types.SimpleNamespace(Module=Module)
+        original=Module.load_state_dict
+        with patch.dict(sys.modules,{'torch':fake}),contextlib.redirect_stdout(__import__('io').StringIO()):
+            with backend.final_checkpoint_guard() as audit:Final().load_state_dict(state)
+            self.assertEqual(audit['restored_derived_rope_buffers'],missing)
+            self.assertEqual(audit['unresolved_missing_keys'],[])
+            self.assertIs(Module.load_state_dict,original)
+            missing.append(name+'.qkv.weight')
+            with self.assertRaisesRegex(RuntimeError,'qkv.weight'):
+                with backend.final_checkpoint_guard():Final().load_state_dict(state)
+            self.assertIs(Module.load_state_dict,original)
+
+    def test_builder_persists_full_audit_on_rejected_checkpoint(self):
+        @contextlib.contextmanager
+        def guard():
+            yield {'final_model_checked':True,'missing_keys':['real.weight'],'unexpected_keys':[]}
+        def builder(**kwargs):raise RuntimeError('checkpoint mismatch')
+        module=types.ModuleType('sam3.model_builder');module.build_sam3_multiplex_video_predictor=builder
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);vocab=root/'runtime/sam3_source/sam3/assets/bpe_simple_vocab_16e6.txt.gz'
+            vocab.parent.mkdir(parents=True);vocab.write_bytes(b'fixture')
+            audit=root/'checkpoint_key_audit.json'
+            with patch.object(backend,'ROOT',root),patch.object(backend,'final_checkpoint_guard',guard),patch.dict(sys.modules,{'sam3':types.ModuleType('sam3'),'sam3.model_builder':module}):
+                with self.assertRaisesRegex(RuntimeError,'checkpoint mismatch'):
+                    backend.build_predictor(root/'local.pt',audit)
+            self.assertEqual(json.loads(audit.read_text())['missing_keys'],['real.weight'])
+
+    def test_final_guard_still_refuses_unexpected_keys(self):
+        class Module:
+            def load_state_dict(self,*args,**kwargs):return types.SimpleNamespace(missing_keys=[],unexpected_keys=['wrong.weight'])
+        Final=type('Sam3MultiplexTrackingWithInteractivity',(Module,),{})
+        fake=types.ModuleType('torch');fake.nn=types.SimpleNamespace(Module=Module)
+        with patch.dict(sys.modules,{'torch':fake}):
+            with self.assertRaisesRegex(RuntimeError,'wrong.weight'):
+                with backend.final_checkpoint_guard():Final().load_state_dict({})
+
     def test_inference_socket_guard_in_child(self):
         script="import backend,socket,os;os.environ['HF_TOKEN']='dummy';backend.offline_runtime();assert 'HF_TOKEN' not in os.environ\ntry:socket.create_connection(('127.0.0.1',9))\nexcept PermissionError:print('blocked')\nelse:raise AssertionError('network allowed')"
         result=subprocess.run([sys.executable,'-c',script],cwd=core.ROOT,capture_output=True,text=True,timeout=15)
@@ -227,7 +332,7 @@ class SafeTest(unittest.TestCase):
         self.assertNotIn('--user',script)
         self.assertNotIn('hf auth',script)
         self.assertIn('https://download.pytorch.org/whl/cu128',script)
-        self.assertIn('sam31-safe-test-1.0.0',script)
+        self.assertIn('sam31-safe-test-1.0.1',script)
         self.assertIn("Join-Path $Venv 'Scripts\\python.exe'",script)
 
 

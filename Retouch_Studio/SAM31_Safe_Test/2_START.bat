@@ -5,5 +5,5 @@ if not exist "%~dp0runtime\venv\Scripts\pythonw.exe" (
   pause
   exit /b 1
 )
-start "SAM31 Safe Test 1.0.0" "%~dp0runtime\venv\Scripts\pythonw.exe" "%~dp0launch_gui.py"
+start "SAM31 Safe Test 1.0.1" "%~dp0runtime\venv\Scripts\pythonw.exe" "%~dp0launch_gui.py"
 exit /b 0

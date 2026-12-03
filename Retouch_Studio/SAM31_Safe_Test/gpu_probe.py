@@ -1,4 +1,4 @@
-"""SAM31 Safe Test 1.0.0: a real, tiny Triton launch (not torch.compile)."""
+"""SAM31 Safe Test 1.0.1: a real, tiny Triton launch (not torch.compile)."""
 import torch
 import triton
 import triton.language as tl
