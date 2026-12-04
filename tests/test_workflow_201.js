@@ -121,7 +121,7 @@ const { createPeoplePanel, profilePreset } = require(path.join(ENGINE, "workflow
 
   const ids = [
     "peopleWorkflow", "workflowStatus", "stepsPill", "workflowResume", "workflowReset", "workflowCancelReset",
-    "workflowSeparate", "workflowEdit", "workflowConfirm", "workflowSecond", "workflowModels",
+    "workflowReview", "workflowCoverage", "workflowSeparate", "workflowEdit", "workflowConfirm", "workflowSecond", "workflowModels",
     "workflowChooseM", "workflowChooseX", "workflowPeople", "workflowAdd", "workflowRemove",
     "workflowMove", "workflowBack", "workflowOverlay", "workflowMarkers",
     "previewMaskButton", "findFacesButton", "subjectGroup", "subjectSelect", "subjectInfo",
@@ -166,7 +166,8 @@ const { createPeoplePanel, profilePreset } = require(path.join(ENGINE, "workflow
         jobs.set(id, {
           state: "done",
           result: {
-            model: "M",
+            model: "SAM31",
+            review: {unassigned_pixels:3, overlap_pixels:2, restored_pixels:10, overlay:"DIAGNOSTIC_RED_YELLOW"},
             people: [0.1, 0.3, 0.55, 0.8].map((x, idx) => ({
               mask: `M_P${idx + 1}`, overlay: `OV_M_${idx + 1}`, width: 400, height: 500, empty: false,
               maskCoverage:{cols:1,rows:1,width:400,height:500,cells:["0"]}, head: { x, y: 0.15, w: 0.12, h: 0.14 },
@@ -234,6 +235,16 @@ const { createPeoplePanel, profilePreset } = require(path.join(ENGINE, "workflow
   // Цифри з'являються лише по зміні масштабу — викличемо showMarkers.
   panel.showMarkers();
   assert.strictEqual(els.workflowMarkers.children.length, 4);
+
+  // Review visualization is separate from the person's mask; selection exits it.
+  els.workflowReview.trigger("click"); await tick();
+  assert.strictEqual(overlayEl().src,"data:image/png;base64,DIAGNOSTIC_RED_YELLOW");
+  assert.strictEqual(panel.getState().person().mask,"M_P1");
+  assert(els.workflowCoverage.textContent.includes("10"));
+  els.workflowMarkers.children[1].trigger("click");
+  assert.strictEqual(overlayEl().src,"data:image/png;base64,OV_M_2");
+  assert.strictEqual(panel.getState().reviewVisible,false);
+  els.workflowMarkers.children[0].trigger("click");
 
   // Перевірка постійної видимості маски до повторного натискання кнопки.
   panel.toggleMask();

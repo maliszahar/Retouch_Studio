@@ -1,4 +1,4 @@
-"""Retouch Studio 2.0.17 — SAM 3.1 child in existing test venv; photos only in RAM."""
+"""Retouch Studio 2.0.18 — SAM 3.1 child in existing test venv; photos only in RAM."""
 import os
 import sys
 import time
@@ -56,18 +56,22 @@ def export_people(rgb, general, ids, masks, scores):
     if general.shape!=(height,width):raise ValueError('Загальна маска не відповідає фото.')
     people=[];clipped=[]
     with span('sam31.full_resolution_clip_exports',width=width,height=height):
-        for obj_id,mask,score in zip(ids,masks,scores):
-            full=cv2.resize(mask.astype(np.uint8)*255,(width,height),interpolation=cv2.INTER_NEAREST)
-            full=np.minimum(full,general)
+        from mask_composition import recover_outer_fringe
+        native_masks = [cv2.resize(mask.astype(np.uint8),(width,height),interpolation=cv2.INTER_NEAREST).astype(bool)
+                        for mask in masks]
+        composed, composition = recover_outer_fringe(general, native_masks)
+        del native_masks
+        for obj_id,full,score in zip(ids,composed,scores):
             if not full.any():continue
             people.append({**mask_reply(full),'score':score,'sam31_id':obj_id,'confirmed':False})
             clipped.append(full)
         people.sort(key=lambda person:person['head']['x'])
-        review=coverage_reply(general,clipped)
-    return {'people':people,'review':review,'model':'SAM31','device':'CUDA',
+        review=coverage_reply(general,clipped, include_overlay=True)
+        review["restored_pixels"] = composition["restored_pixels"]
+    return {'people':people,'review':review,'composition':composition,'model':'SAM31','device':'CUDA',
             'processed_width':int(masks.shape[2]),'processed_height':int(masks.shape[1]),
             'source_width':width,'source_height':height,
-            'note':'SAM 3.1: до 4 людей, копія до 2048 px; маски повернуті в координати повного фото й обмежені BiRefNet. Нерозподілені пікселі й перетини лише підраховуються, не призначаються автоматично. Це не перевірка правильності рук; невидимі частини тіла не відновлюються.'}
+            'note':'SAM 3.1: до 4 людей, копія до 2048 px; маски у координатах повного фото; короткі зовнішні пропуски далеко від інших людей відновлюються з alpha BiRefNet. Межі контакту не розширюються. Нерозподілені пікселі й перетини лише підраховуються, не призначаються автоматично. Це не перевірка правильності рук; невидимі частини тіла не відновлюються.'}
 
 
 def run(payload):

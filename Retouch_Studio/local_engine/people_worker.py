@@ -1,4 +1,4 @@
-"""2.0.17 — BiRefNet, сумісність старих ONNX-запитів та незмінене ласо 1.9.8.
+"""2.0.18 — BiRefNet, сумісність старих ONNX-запитів та незмінене ласо 1.9.8.
 
 Фото та маски передаються через канали процесу, не через файли. CPU явно.
 Алгоритми підготовки ONNX перенесено з onnx_200.py; це НЕ нове порівняння.
@@ -21,7 +21,7 @@ import cv2
 import numpy as np
 emit("worker.imports", (time.perf_counter() - _WORKER_BOOT) * 1000)
 
-VERSION = "2.0.17"
+VERSION = "2.0.18"
 MODEL_FILES = {"M": "rtmdet-ins_m_640x640.onnx", "X": "rtmdet-ins_x_640x640.onnx"}
 
 
@@ -128,7 +128,7 @@ def mask_reply(mask):
         return _mask_reply(mask)
 
 
-def coverage_reply(general, masks):
+def coverage_reply(general, masks, include_overlay=False):
     """Never assign unknown pixels or resolve ownership conflicts silently."""
     with span("worker.coverage_review"):
         if len(masks) > 20:
@@ -143,6 +143,17 @@ def coverage_reply(general, masks):
             union |= current
         missing = (general > 0) & ~union
         review = {"unassigned_pixels":int(missing.sum()), "overlap_pixels":int(conflict.sum())}
+        if include_overlay:
+            height,width = general.shape
+            scale=min(1,1600/max(height,width))
+            size=(max(1,round(width*scale)),max(1,round(height*scale)))
+            # Float area + >0: even a thin unresolved finger must be visible.
+            small_missing=cv2.resize(missing.astype(np.float32),size,interpolation=cv2.INTER_AREA)>0
+            small_conflict=cv2.resize(conflict.astype(np.float32),size,interpolation=cv2.INTER_AREA)>0
+            overlay=np.zeros((size[1],size[0],4),np.uint8)
+            overlay[small_missing]=(255,60,90,200)
+            overlay[small_conflict]=(255,190,30,200)
+            review["overlay"]=png(overlay)
         return review
 
 
@@ -277,7 +288,7 @@ def edit(rgb, mask, blank=False):
         def quit(self):
             if self.doc.dirty or self.sess.state != self.sess.IDLE:
                 choice = messagebox.askyesnocancel(
-                    "Retouch Studio 2.0.17",
+                    "Retouch Studio 2.0.18",
                     "Маску змінено. Застосувати ці правки у плагіні перед закриттям?\n\n"
                     "Так — передати маску у плагін\n"
                     "Ні — повернутися без цих правок\n"
@@ -304,7 +315,7 @@ def edit(rgb, mask, blank=False):
         mask_lasso.read_mask_size, mask_lasso.load_photo, mask_lasso.load_mask = orig_size, orig_photo, orig_mask
 
     root._lasso_app = app
-    root.title("Retouch Studio 2.0.17 · ласо 1.9.8 · by malysh · редагую")
+    root.title("Retouch Studio 2.0.18 · ласо 1.9.8 · by malysh · редагую")
     if blank:
         app.settings.mode = MODE_ADD
         app.mode_var.set(MODE_ADD)
@@ -368,7 +379,7 @@ def run(payload):
         with span("worker.other_masks_decode"):
             masks=[decode(value,"L") for value in others]+[decode(result["mask"],"L")]
             general=decode(payload["limit"],"L")
-        result["review"]=coverage_reply(general,masks)
+        result["review"]=coverage_reply(general,masks, include_overlay=payload.get("review_overlay") is True)
     report_progress(100)
     return result
 

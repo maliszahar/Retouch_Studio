@@ -1,4 +1,4 @@
-/* 2.0.17 — контекстно-залежна панель перевірки масок.
+/* 2.0.18 — контекстно-залежна панель перевірки масок.
    Жодна «глуха» кнопка: кнопки з'являються/прибираються за станом.
    Ні запису пікселів, ні прямокутних зон. */
 const { WorkflowState, personMarkerPositions, markerHitsHead, markerTouchesMasks } = require("./workflow_state.js");
@@ -419,8 +419,11 @@ function createPeoplePanel(api) {
     show("workflowMove", hasVariant && !!p && phase === "select");
 
     const review = hasVariant && s.variant().review;
+    show("workflowReview", !!(review && review.overlay));
+    if ($("workflowReview")) $("workflowReview").textContent = s && s.reviewVisible
+      ? "Повернути маску людини" : "Показати пропуски / перетини";
     if ($("workflowCoverage")) $("workflowCoverage").textContent = hasVariant
-      ? (review ? `Перевірка покриття: нерозподілено ${review.unassigned_pixels} пікс.; перетин ${review.overlap_pixels} пікс. Перевірте руки й межі у ласо — ці числа не доводять правильність розділення.`
+      ? (review ? `Нерозподілено: ${review.unassigned_pixels} пікс.; перетин: ${review.overlap_pixels} пікс.${Number.isFinite(review.restored_pixels) ? ` Відновлено біля зовнішнього краю: ${review.restored_pixels} пікс.` : ""} Перевірка: червоне — пропуски, жовте — перетини. Нуль пропусків не доводить правильність рук.`
         : "Після ручної зміни кількості перевірте маски кожної людини. Автоперерозподілу немає.") : "";
 
     // Повернення до перевірки кількості
@@ -465,7 +468,7 @@ function createPeoplePanel(api) {
     }
 
     // Накладання маски — через setOverlay (перестворення тегу при зміні src).
-    setOverlay(s ? s.displayMask() : null, s);
+    setOverlay(s ? (s.reviewVisible && review && review.overlay ? review : s.displayMask()) : null, s);
 
     // Профільний блок
     showProfile();
@@ -505,7 +508,7 @@ function createPeoplePanel(api) {
     }
     const s = state();
     if (!s || !s.people()[i]) return false;
-    if (s.selected === i && s.phase === "select" && s.visible) return true;
+    if (s.selected === i && s.phase === "select" && s.visible && !s.reviewVisible) return true;
     // Збій читання повзунків не повинен блокувати сам вибір людини.
     try { saveSettings(); } catch (error) { log("ЗБЕРЕЖЕННЯ НАЛАШТУВАНЬ: " + error.message); }
     s.select(i);
@@ -609,7 +612,7 @@ function createPeoplePanel(api) {
       throw new Error("Для зміни загальної маски після розділення скиньте поточний сеанс; збережені маски людей не замінено.");
     }
     await job("edit", s, {mask:target.mask, limit:general ? null : s.general.mask,
-      ...(general ? {} : {other_masks:s.people().filter(p => p !== target).map(p => p.mask)})}, result => {
+      ...(general ? {} : {other_masks:s.people().filter(p => p !== target).map(p => p.mask), review_overlay:true})}, result => {
       if (result.cancelled) return;
       // Редагування маски — явна дія користувача: навіть підтверджену маску
       // можна виправити (підтвердження не блокує явне виправлення).
@@ -650,6 +653,12 @@ function createPeoplePanel(api) {
     }
   });
 
+  bind("workflowReview", s => {
+    if (!s.variant() || !s.variant().review || !s.variant().review.overlay) return;
+    s.reviewVisible = !s.reviewVisible;
+    s.visible = true;
+    if (s.reviewVisible) notify("Червоне — нікому не призначені пікселі BiRefNet. Жовте — перетини масок. Це лише перевірка; вирізаний шар використовує маску вибраної людини.");
+  });
   bind("workflowAdd", async s => {
     await job("edit", s, {blank:true, limit:s.general.mask}, result => {
       if (!result.cancelled) {

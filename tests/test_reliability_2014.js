@@ -53,6 +53,15 @@ function harness(overrides={}){
  h.$('cutoutLayerButton').click();await settle();assert.strictEqual(h.cutouts[1][1].mask,'PERSON2');
  assert.throws(()=>s.updateGeneral(mask),/похідні маски/);
 
+ // Diagnostic red/yellow is never passed to Photoshop's cutout, even while shown.
+ s.variant().review={overlay:'DIAGNOSTIC',unassigned_pixels:3,overlap_pixels:0};
+ h.$('workflowReview').click();await settle();
+ assert.strictEqual(s.reviewVisible,true);
+ h.$('cutoutLayerButton').click();await settle();
+ assert.strictEqual(h.cutouts[2][1].mask,'PERSON2');
+ nodes[1].click();await settle();
+ assert.strictEqual(s.reviewVisible,false,'same-person click exits review mode');
+
  // Empty foreground still exposes correction, but cannot create a cutout.
  h=harness();h.panel.getState().setGeneral({...mask,empty:true});h.panel.render();
  assert.strictEqual(h.$('workflowEdit').style.display,'block');

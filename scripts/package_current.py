@@ -9,7 +9,7 @@ ENGINE = APP / "local_engine"
 VERSION = json.loads((ENGINE / "manifest.json").read_text())["version"]
 CCX_FILES = ["manifest.json", "index.html", "main.js", "styles.css", "workflow_state.js",
              "workflow_panel.js", "collapsible_ui.js", "server.py", "people_worker.py",
-             "people_workflow.py", "sam31_runtime.py", "sam31_worker.py", "sam31_model.py", "sam31_gpu_probe.py", "perf_trace.py", "perf_trace.js", "START_LOCAL_ENGINE.bat", "STOP_LOCAL_ENGINE.bat",
+             "people_workflow.py", "mask_composition.py", "sam31_runtime.py", "sam31_worker.py", "sam31_model.py", "sam31_gpu_probe.py", "perf_trace.py", "perf_trace.js", "START_LOCAL_ENGINE.bat", "STOP_LOCAL_ENGINE.bat",
              "REGISTER_START_BUTTON.bat", "engine_control.ps1", "engine_connection.js", "register_engine.ps1"]
 CCX_FILES += [p.relative_to(ENGINE).as_posix() for p in sorted((ENGINE / "icons").glob("*.png"))]
 ENGINE_FILES = CCX_FILES + ["requirements.txt", "INSTALL_REQUIREMENTS.bat", "HOW_TO_UPDATE.txt", "CONFIGURE_SAM31.bat", "configure_sam31.ps1"]

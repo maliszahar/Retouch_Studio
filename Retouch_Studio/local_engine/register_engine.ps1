@@ -1,4 +1,4 @@
-# Retouch Studio 2.0.17: per-user registration; URL input is never used as a command.
+# Retouch Studio 2.0.18: per-user registration; URL input is never used as a command.
 $ErrorActionPreference = 'Stop'
 try {
     $here = [IO.Path]::GetFullPath($PSScriptRoot)
@@ -22,7 +22,7 @@ try {
     $vbsBat = $bat.Replace('"', '""')
     $vbsDir = $here.Replace('"', '""')
     $script = @"
-' Retouch Studio 2.0.17 - generated hidden launcher. Keep this file.
+' Retouch Studio 2.0.18 - generated hidden launcher. Keep this file.
 Set shell = CreateObject("WScript.Shell")
 shell.CurrentDirectory = "$vbsDir"
 shell.Run """$vbsBat""", 0, False

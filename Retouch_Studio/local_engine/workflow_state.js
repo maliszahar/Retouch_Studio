@@ -1,4 +1,4 @@
-/* 2.0.17 — незалежний від DOM стан. Контекстно-залежний сценарій:
+/* 2.0.18 — незалежний від DOM стан. Контекстно-залежний сценарій:
    auto → виявлені люди з загальною масок (зеленою) + цифри → select
    (обрана людина) → retouch (стан підтвердження; саму ретуш не підключено).
    Маски SAM31 і правки зберігаються окремо. Жодна «глуха» кнопка: кнопки з'являються за станом. */
@@ -96,6 +96,7 @@ class WorkflowState {
     this.variants = {};           // {SAM31: {...}}; legacy keys still readable by state tests
     this.model = "SAM31";
     this.selected = 0;
+    this.reviewVisible = false;
     this.visible = true;          // тоггл зеленої маски
     this.nextId = 1;
     this.detectFailed = false;    // автоматичний пошук не спрацював → кнопка «Загальна маска»
@@ -171,17 +172,20 @@ class WorkflowState {
     this.phase = "auto";
   }
   choose(model) {
+    this.reviewVisible = false;
     if (!this.variants[model]) throw new Error("Результат ще не отримано.");
     this.model = model;
     this.selected = Math.max(0, Math.min(this.selected, this.people().length - 1));
     this.phase = this.people().length ? "select" : "auto";
   }
   select(i) {
+    this.reviewVisible = false;
     if (i < 0 || i >= this.people().length) return;
     this.selected = i;
     this.phase = "select";
   }
   addPerson(result) {
+    this.reviewVisible = false;
     if (!this.generalConfirmed) throw new Error("Спершу підтвердіть загальну маску.");
     if (result.empty) throw new Error("Маска нової людини порожня.");
     if (this.model !== "SAM31" && this.isSingle() && this.person() && !this.person().edited && this.person().rawMask) {
@@ -202,6 +206,7 @@ class WorkflowState {
     this.phase = "select";
   }
   removePerson() {
+    this.reviewVisible = false;
     if (!this.people().length) throw new Error("Список виявлень уже порожній.");
     this.variant().review = null; // Changed membership: do not show stale coverage counts.
     this.variant().countEdited = true;
@@ -210,6 +215,7 @@ class WorkflowState {
     this.phase = this.people().length ? "select" : "auto";
   }
   editPerson(result) {
+    this.reviewVisible = false;
     const person = this.person();
     if (!person) throw new Error("Виберіть людину.");
     const keepHead = person.head;
@@ -246,6 +252,7 @@ class WorkflowState {
     this.variants = {};
     this.model = "SAM31";
     this.selected = 0;
+    this.reviewVisible = false;
     this.visible = true;
     this.detectFailed = false;
   }
