@@ -2,7 +2,7 @@
 <html lang="uk">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Retouch Studio 2.0.23</title><link rel="stylesheet" href="styles.css">
+<title>Retouch Studio 2.0.24</title><link rel="stylesheet" href="styles.css">
 </head>
 <body>
   <main class="launcher launcher-mini">
@@ -46,10 +46,15 @@
         <aside class="settings">
           <div id="engineDownBar" class="engine-down-bar" style="display:none"><span id="engineDownText" aria-live="polite"></span></div>
           <section id="peopleWorkflow" class="group">
-            <h2>Люди · новий процес 2.0.23</h2>
+            <h2>Люди · новий процес 2.0.24</h2>
             <p id="workflowStatus">Завантажую фото…</p>
             <button id="workflowResume" class="tool" style="display:none">Продовжити очікування завдання</button>
             <button id="workflowSeparate" class="tool" style="display:none">SAM 3.1 · розділити людей (до 4)</button>
+            <p class="hint">Розділення також збирає карти перевірки лише в пам’яті. Фото на диск не записується.</p>
+            <div id="workflowDiagnostics" style="display:none">
+              <label>Етап перевірки <select id="workflowDiagnosticStage" title="Карта етапу розділення"></select></label>
+              <p id="workflowDiagnosticLegend" class="hint"></p>
+            </div>
             <button id="workflowEdit" class="tool" style="display:none">Виправити маску · ласо 1.9.8</button>
             <button id="workflowConfirm" class="tool" style="display:none">Підтвердити маску людини</button>
             <p id="workflowCoverage" class="hint"></p>

@@ -1,4 +1,4 @@
-"""Retouch Studio 2.0.23: automatic higher-detail SAM passes at person contacts.
+"""Retouch Studio 2.0.24: automatic higher-detail SAM passes at person contacts.
 
 Same already-loaded predictor; fresh RAM-only image sessions, no points, new
 models, downloads, photo files or anatomical/skin-colour heuristics. Crop IDs
@@ -50,14 +50,19 @@ def plan_contacts(masks, general):
     return plans[:MAX_PASSES]
 
 
-def match_and_propose(baseline, band, local_masks, local_scores, on_reject=None):
+def match_and_propose(baseline, band, local_masks, local_scores, on_reject=None, on_diagnostic=None):
     """Match local objects by exclusive anchors outside the contact band.
 
     Return only an exclusive local prediction. Existing overlap/background/unknown
     predictions are NOT converted into arbitrary ownership. Scores alone never
     identify mother/child; gender, age and input/crop ID order are irrelevant.
     """
+    trace = {"anchors":[], "domain":None}
+    def observe(reason):
+        if on_diagnostic is not None:
+            on_diagnostic(dict(trace, reason=reason))
     def reject(reason):
+        observe(reason)
         if on_reject is not None:
             on_reject(reason)  # fixed enum only; no photos/IDs/paths in telemetry
         return None
@@ -73,7 +78,9 @@ def match_and_propose(baseline, band, local_masks, local_scores, on_reject=None)
     border=max(2,round(min(h,w)*.025))
     domain[:border]=False;domain[-border:]=False
     domain[:,:border]=False;domain[:,-border:]=False
+    trace["domain"] = domain
     anchors=[]
+    trace["anchors"] = anchors
     for i in range(2):
         anchor=baseline[i]&~baseline[1-i]&~band
         anchor=cv2.erode(anchor.astype(np.uint8),np.ones((3,3),np.uint8)).astype(bool)
@@ -103,10 +110,11 @@ def match_and_propose(baseline, band, local_masks, local_scores, on_reject=None)
     # whole-person segmentation replacing the confirmed general contour.
     if np.count_nonzero(changed)>max(16,.40*np.count_nonzero(band)):
         return reject('large_redraw')
+    observe('accepted')
     return {'masks':proposed,'domain':changed}
 
 
-def refine_contacts(rgb, general, masks, infer_image):
+def refine_contacts(rgb, general, masks, infer_image, diagnostics=None):
     """Run fresh sessions via infer_image(PIL), returning compact RAM patches.
 
     Callback uses the SAME loaded predictor and the normal validated output API.
@@ -146,7 +154,8 @@ def refine_contacts(rgb, general, masks, infer_image):
         full_band[gy0:gy1,gx0:gx1]=plan['band']
         band=cv2.resize(full_band[np.ix_(ycoords,xcoords)],size,interpolation=cv2.INTER_NEAREST)>0
         proposal=match_and_propose(baseline,band,local,scores,
-                                   on_reject=lambda reason:emit('sam31.contact_rejected.'+reason,0,count=1))
+                                   on_reject=lambda reason:emit('sam31.contact_rejected.'+reason,0,count=1),
+                                   on_diagnostic=(lambda trace:diagnostics.contact((x0,y0,x1,y1),band,trace)) if diagnostics else None)
         if proposal is None:
             audit['rejected']+=1
             continue

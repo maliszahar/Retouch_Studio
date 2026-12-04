@@ -1,4 +1,4 @@
-"""Retouch Studio 2.0.23 — SAM 3.1 child in existing test venv; photos only in RAM."""
+"""Retouch Studio 2.0.24 — SAM 3.1 child in existing test venv; photos only in RAM."""
 import os
 import sys
 import time
@@ -48,7 +48,7 @@ def infer(predictor, image):
         request({'type':'close_session','session_id':session})
 
 
-def export_people(rgb, general, ids, masks, scores, patches=None, contact_audit=None):
+def export_people(rgb, general, ids, masks, scores, patches=None, contact_audit=None, diagnostics=None):
     # Full document coordinates. Nearest-neighbor restores binary masks, without
     # implying that small fingers were inferred at the full document resolution.
     import cv2
@@ -60,8 +60,28 @@ def export_people(rgb, general, ids, masks, scores, patches=None, contact_audit=
         native_masks = [cv2.resize(mask.astype(np.uint8),(width,height),interpolation=cv2.INTER_NEAREST).astype(bool)
                         for mask in masks]
         from sam31_contact import apply_contact_patches
+        if diagnostics:
+            diagnostics.ownership('sam', '1 · SAM після внутрішньої обробки', masks, ids)
+            diagnostics.ownership('baseline', '2 · SAM у межах загальної маски',
+                                  (m & (general > 0) for m in native_masks), ids)
+        before_contact = native_masks if diagnostics else None
         native_masks, contact_changed = apply_contact_patches(native_masks, general, patches or [])
+        if diagnostics:
+            changed = np.zeros(general.shape, bool)
+            for old,new in zip(before_contact,native_masks):
+                changed |= old != new
+            diagnostics.highlight('changed', '4 · Фактичні зміни контакту', changed, (255,50,50), int(changed.sum()))
+            diagnostics.ownership('contact', '3 · Після контактної корекції',
+                                  (m & (general > 0) for m in native_masks), ids)
+            del before_contact, changed
         composed, composition = recover_outer_fringe(general, native_masks)
+        if diagnostics:
+            fringe = np.zeros(general.shape, bool)
+            for old,new in zip(native_masks,composed):
+                fringe |= old != (new > 0)
+            fringe &= general > 0
+            diagnostics.highlight('fringe', '5 · Зміни зовнішнього краю', fringe, (255,230,0), int(fringe.sum()))
+            diagnostics.ownership('final', '6 · Фінальні маски до ручних правок', composed, ids)
         del native_masks
         for obj_id,full,score in zip(ids,composed,scores):
             if not full.any():continue
@@ -74,7 +94,11 @@ def export_people(rgb, general, ids, masks, scores, patches=None, contact_audit=
             review.update(contact_attempted=contact_audit['attempted'],contact_accepted=contact_audit['accepted'],
                           contact_changed_pixels=contact_changed)
         emit('sam31.contact_changed_pixels',0,count=contact_changed)
-    return {'people':people,'review':review,'composition':composition,'contact':dict(contact_audit or {}, changed_pixels=contact_changed),'model':'SAM31','device':'CUDA',
+    if diagnostics:
+        diagnostic_result = diagnostics.finish(people)
+        order = {'sam':0,'baseline':1,'contact':2,'changed':3,'fringe':4,'final':5}
+        diagnostic_result['views'].sort(key=lambda v:order.get(v['key'],6))
+    return {**({'diagnostics':diagnostic_result} if diagnostics else {}), 'people':people,'review':review,'composition':composition,'contact':dict(contact_audit or {}, changed_pixels=contact_changed),'model':'SAM31','device':'CUDA',
             'processed_width':int(masks.shape[2]),'processed_height':int(masks.shape[1]),
             'source_width':width,'source_height':height,
             'note':'SAM 3.1: до 4 людей, копія до 2048 px; маски у координатах повного фото; короткі зовнішні пропуски далеко від інших людей відновлюються з alpha BiRefNet. Контакт перевіряється додатковими кадрами SAM; зміни приймаються лише після зіставлення двох людей за опорними ділянками. Нерозподілені пікселі й перетини лише підраховуються, не призначаються автоматично. Це не перевірка правильності рук; невидимі частини тіла не відновлюються.'}
@@ -104,14 +128,18 @@ def run(payload):
             ids,masks,scores=infer(predictor,image)
         torch.cuda.synchronize()
     from sam31_contact import refine_contacts
+    diagnostics = None
+    if payload.get('diagnostics') is True:
+        from sam31_diagnostics import SeparationDiagnostics
+        diagnostics = SeparationDiagnostics(general.shape)
     report_progress(65);emit('sam31.phase_contact',0)
     with span('sam31.contact_total'):
         with torch.inference_mode(),torch.autocast('cuda',dtype=torch.bfloat16):
-            patches,contact_audit=refine_contacts(rgb,general,masks,lambda crop:infer(predictor,crop))
+            patches,contact_audit=refine_contacts(rgb,general,masks,lambda crop:infer(predictor,crop), diagnostics=diagnostics)
         torch.cuda.synchronize()
     emit('sam31.peak_allocated_vram',0,bytes=int(torch.cuda.max_memory_allocated()))
     report_progress(80);emit('sam31.phase_export',0)
-    result=export_people(rgb,general,ids,masks,scores,patches,contact_audit)
+    result=export_people(rgb,general,ids,masks,scores,patches,contact_audit,diagnostics=diagnostics)
     report_progress(100)
     return result
 

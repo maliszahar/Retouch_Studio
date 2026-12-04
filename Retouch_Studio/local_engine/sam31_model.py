@@ -1,4 +1,4 @@
-"""Retouch Studio 2.0.23: pinned local SAM 3.1 adapters proven in Safe Test 1.0.1.
+"""Retouch Studio 2.0.24: pinned local SAM 3.1 adapters proven in Safe Test 1.0.1.
 No image files, downloads or modifications of model/source. No automatic installation.
 """
 from contextlib import contextmanager

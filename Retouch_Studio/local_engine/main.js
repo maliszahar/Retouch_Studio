@@ -25,13 +25,13 @@ let currentDocument = null;
 let previewImage = null;          // {width, height} джерела прев’ю
 /* НОМЕР ЗБІРКИ: виден у заголовку вікна і в чіпі рушія — щоб завжди було
    видно, яка збірка встановлена (легко перевірити перед відкатом на стару). */
-const BUILD_VERSION = "2.0.23";
+const BUILD_VERSION = "2.0.24";
 let peoplePanel = null;
 let previewDocId = null;
 // Новий протокол масок потребує відповідного рушія.
-// These releases have byte-identical server/workflow code after version metadata
-// normalization (archive regression test). Never accept arbitrary older builds.
-const COMPATIBLE_ENGINE_BUILDS = ["2.0.23", "2.0.22", "2.0.21"];
+// 2.0.24 requires the new RAM-only diagnostics response from the worker.
+// Older builds cannot provide it; do not silently run without the maps.
+const COMPATIBLE_ENGINE_BUILDS = ["2.0.24"];
 let originalPreviewURI = null;    // dataURI/BlobURL оригіналу (ДО ретуші)
 let retouchedPreviewURI = null;   // dataURI композита з шарами ретуші (ПІСЛЯ)
 let previewIsRetouched = false;   // що зараз показано у вікні плагіна
@@ -1951,7 +1951,7 @@ try {
   diag(`Коліщатко недоступне (${errorText(error)}) — масштабуйте гарячими клавішами Ctrl+- / Ctrl+`);
 }
 
-/* 2.0.23: основний шлях — click на стабільному прозорому колі у фреймі фото.
+/* 2.0.24: основний шлях — click на стабільному прозорому колі у фреймі фото.
    Немає document capture або вибору на down; запасний hit-test лише на click. */
 function handlePersonMarkerEvent(event) {
   if (event.type !== "click" || !peoplePanel || !isWorkspaceOpen()) return false;
@@ -2114,7 +2114,7 @@ async function ensureEngineReady() {
     // request failed» без пояснення. Тому блокуємо виклик із зрозумілою
     // повідомленням, якщо версія не супадає.
     if (engineBuild && COMPATIBLE_ENGINE_BUILDS.indexOf(engineBuild) === -1) {
-      throw new Error(`Рушій на порту 8765 — версія ${engineBuild}, а потрібна ${COMPATIBLE_ENGINE_BUILDS[0]}. Оновіть усю local_engine до 2.0.23, один раз зупиніть старий рушій через STOP_LOCAL_ENGINE.bat і перевідкрийте панель для нового запуску.`);
+      throw new Error(`Рушій на порту 8765 — версія ${engineBuild}, а потрібна ${COMPATIBLE_ENGINE_BUILDS[0]}. Оновіть усю local_engine до 2.0.24, один раз зупиніть старий рушій через STOP_LOCAL_ENGINE.bat і перевідкрийте панель для нового запуску.`);
     }
     return;
   }
@@ -2123,7 +2123,7 @@ async function ensureEngineReady() {
     throw new Error("рушій ще не готовий — дочекайтесь запуску при відкритті панелі або натисніть «Запустити рушій». Одноразове налаштування: REGISTER_START_BUTTON.bat; це не автозапуск Windows");
   }
   if (engineBuild && COMPATIBLE_ENGINE_BUILDS.indexOf(engineBuild) === -1) {
-    throw new Error(`Рушій на порту 8765 — версія ${engineBuild}, а потрібна ${COMPATIBLE_ENGINE_BUILDS[0]}. Оновіть усю local_engine до 2.0.23, один раз зупиніть старий рушій через STOP_LOCAL_ENGINE.bat і перевідкрийте панель для нового запуску.`);
+    throw new Error(`Рушій на порту 8765 — версія ${engineBuild}, а потрібна ${COMPATIBLE_ENGINE_BUILDS[0]}. Оновіть усю local_engine до 2.0.24, один раз зупиніть старий рушій через STOP_LOCAL_ENGINE.bat і перевідкрийте панель для нового запуску.`);
   }
 }
 function collectSettingsSnapshot() {
@@ -2488,7 +2488,7 @@ peoplePanel = require("./workflow_panel.js").createPeoplePanel({
 $("findFacesButton").textContent = "BiRefNet · загальна маска";
 $("autoPresetToggle").checked = false;
 $("autoPresetToggle").disabled = true;
-$("autoPresetToggle").title = "У 2.0.23 стартовий пресет задається профілем вибраної людини; авто-пресет працює під кадр (дальній план = верх голови і пальці ніг у кадрі).";
+$("autoPresetToggle").title = "У 2.0.24 стартовий пресет задається профілем вибраної людини; авто-пресет працює під кадр (дальній план = верх голови і пальці ніг у кадрі).";
 peoplePanel.render();
 
 /* Official manifest-v5 lifecycle; register once, after all panel code is ready.

@@ -1,4 +1,4 @@
-/* 2.0.23 — контекстно-залежна панель перевірки масок.
+/* 2.0.24 — контекстно-залежна панель перевірки масок.
    Жодна «глуха» кнопка: кнопки з'являються/прибираються за станом.
    Ні запису пікселів, ні прямокутних зон. */
 const { WorkflowState, personMarkerPositions, markerHitsHead, markerTouchesMasks } = require("./workflow_state.js");
@@ -419,6 +419,24 @@ function createPeoplePanel(api) {
     show("workflowRemove", hasVariant && people.length > 1 && phase === "select");
     show("workflowMove", hasVariant && !!p && phase === "select");
 
+    const diagnostic = hasVariant && s.variant().diagnostics;
+    const views = diagnostic && diagnostic.views || [];
+    show("workflowDiagnostics", views.length > 0);
+    const diagnosticSelect = $("workflowDiagnosticStage");
+    if (diagnosticSelect && diagnosticSelect._views !== views) {
+      diagnosticSelect.textContent = "";
+      [{key:"", title:"Звичайна маска людини"}].concat(views).forEach(view => {
+        const option = document.createElement("option");
+        option.value = view.key; option.textContent = view.title;
+        diagnosticSelect.appendChild(option);
+      });
+      diagnosticSelect._views = views;
+    }
+    if (diagnosticSelect) diagnosticSelect.value = s && s.diagnosticKey || "";
+    const diagnosticView = views.find(view => view.key === s.diagnosticKey);
+    if ($("workflowDiagnosticLegend")) $("workflowDiagnosticLegend").textContent = diagnostic
+      ? (diagnosticView ? diagnosticView.legend + " " : "") + diagnostic.note +
+        (views.some(view => view.key.indexOf("contact_") === 0) ? "" : " Контактних кадрів не заплановано.") : "";
     const review = hasVariant && s.variant().review;
     show("workflowReview", !!(review && review.overlay));
     if ($("workflowReview")) $("workflowReview").textContent = s && s.reviewVisible
@@ -469,7 +487,7 @@ function createPeoplePanel(api) {
     }
 
     // Накладання маски — через setOverlay (перестворення тегу при зміні src).
-    setOverlay(s ? (s.reviewVisible && review && review.overlay ? review : s.displayMask()) : null, s);
+    setOverlay(s ? (diagnosticView || (s.reviewVisible && review && review.overlay ? review : s.displayMask())) : null, s);
 
     // Профільний блок
     showProfile();
@@ -509,7 +527,7 @@ function createPeoplePanel(api) {
     }
     const s = state();
     if (!s || !s.people()[i]) return false;
-    if (s.selected === i && s.phase === "select" && s.visible && !s.reviewVisible) return true;
+    if (s.selected === i && s.phase === "select" && s.visible && !s.reviewVisible && !s.diagnosticKey) return true;
     // Збій читання повзунків не повинен блокувати сам вибір людини.
     try { saveSettings(); } catch (error) { log("ЗБЕРЕЖЕННЯ НАЛАШТУВАНЬ: " + error.message); }
     s.select(i);
@@ -547,7 +565,7 @@ function createPeoplePanel(api) {
      Після розділення з'являються цифри, які працюють (вибір людини). */
   async function runSeparate(s) {
     if (!s.general) { notify("Спершу створюйте загальну маску."); return; }
-    await job("sam31", s, {mask:s.general.mask}, inst => {
+    await job("sam31", s, {mask:s.general.mask, diagnostics:true}, inst => {
       s.confirmGeneral();
       s.addVariant("SAM31", inst);
       render();
@@ -654,7 +672,17 @@ function createPeoplePanel(api) {
     }
   });
 
+  if ($("workflowDiagnosticStage")) $("workflowDiagnosticStage").addEventListener("change", event => {
+    const s = state();
+    if (!s || busy) return;
+    s.diagnosticKey = event.target.value;
+    s.reviewVisible = false;
+    s.visible = true;
+    render();
+  });
+
   bind("workflowReview", s => {
+    s.diagnosticKey = "";
     if (!s.variant() || !s.variant().review || !s.variant().review.overlay) return;
     s.reviewVisible = !s.reviewVisible;
     s.visible = true;

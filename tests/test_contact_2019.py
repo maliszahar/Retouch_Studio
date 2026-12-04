@@ -213,7 +213,8 @@ def test_missing_detached_visible_fragment_can_be_recovered_by_local_sam_not_dil
     assert n==36 and result[0][80:86,104:110].all() and not result[1][80:86,104:110].any()
 
 
-def test_worker_reuses_one_predictor_for_global_and_contact_pass(monkeypatch,tmp_path):
+@pytest.mark.parametrize('diagnostics',[False,True])
+def test_worker_reuses_one_predictor_for_global_and_contact_pass(monkeypatch,tmp_path,diagnostics):
     import types
     import contextlib
     base,band,local=anchor_scene()
@@ -233,7 +234,12 @@ def test_worker_reuses_one_predictor_for_global_and_contact_pass(monkeypatch,tmp
         synchronize=lambda:None,max_memory_allocated=lambda:42))
     monkeypatch.chdir(tmp_path)
     monkeypatch.setitem(sys.modules,'torch',fake)
-    result=sam.run({'op':'sam31','jpeg':worker.png(np.zeros((180,200,3),np.uint8)), 'mask':worker.png(general)})
+    result=sam.run({'op':'sam31','jpeg':worker.png(np.zeros((180,200,3),np.uint8)), 'mask':worker.png(general), 'diagnostics':diagnostics})
+    assert ('diagnostics' in result) == diagnostics
+    if diagnostics:
+        views={v['key']:v for v in result['diagnostics']['views']}
+        assert views['changed']['pixels']==36
+        assert views['contact_1']['reason']=='accepted'
     assert loads==['fixture.pt'] and len(calls)==2
     assert result['contact']=={'attempted':1,'accepted':1,'rejected':0,'changed_pixels':36}
     assert {p['sam31_id'] for p in result['people']}=={3,6}
