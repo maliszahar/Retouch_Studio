@@ -1,5 +1,5 @@
-# Retouch Studio 2.0.33: per-user watchdog, no elevation or downloads.
-param([string]$Version = '2.0.33')
+# Retouch Studio 2.0.34: per-user watchdog, no elevation or downloads.
+param([string]$Version = '2.0.34')
 $ErrorActionPreference = 'Stop'
 $Here = $PSScriptRoot
 $StopFile = Join-Path $Here 'stop.flag'

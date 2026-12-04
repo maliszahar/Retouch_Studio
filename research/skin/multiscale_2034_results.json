@@ -1,0 +1,307 @@
+{
+  "scope": "public author samples, possible training overlap, not independent validation",
+  "source_revision": "043fc08bf0ed845b36485a115085104c6459cbc4",
+  "onnxruntime": "1.23.2",
+  "threshold": 0.5,
+  "weights": [
+    0.25,
+    0.25,
+    0.5
+  ],
+  "tile_side_fraction": 0.6,
+  "samples": [
+    {
+      "name": "0",
+      "image_sha256": "e93be538c5211968bc8d51e307cc9fc0f1c2f3b42366f0c3d14afe8d695dfc8a",
+      "annotation_sha256": "41517d6ba0d620c219afda3c0a4b275fbe5a814058420e4e0bfde897abe145f3",
+      "full_frame": {
+        "baseline": {
+          "tp": 5061,
+          "fp": 234,
+          "fn": 230,
+          "iou": 0.9160180995475113
+        },
+        "multiscale": {
+          "tp": 5083,
+          "fp": 198,
+          "fn": 208,
+          "iou": 0.9260338859537256
+        },
+        "passes": 10,
+        "ms_including_load": 1250.08
+      },
+      "person_alpha": {
+        "baseline": {
+          "tp": 5108,
+          "fp": 17,
+          "fn": 183,
+          "iou": 0.9623210248681235
+        },
+        "multiscale": {
+          "tp": 5138,
+          "fp": 16,
+          "fn": 153,
+          "iou": 0.9681552666289805
+        },
+        "passes": 8,
+        "ms_including_load": 939.76
+      }
+    },
+    {
+      "name": "000335",
+      "image_sha256": "5c2e1911fdc5e7076a0e1e056d50a7a62941308629263879c0167fd3ee18de08",
+      "annotation_sha256": "8801a3f75ce3fbabe6eda4d302cc87324e29c08c13dc7fd92818922aadda8f99",
+      "full_frame": {
+        "baseline": {
+          "tp": 19689,
+          "fp": 1556,
+          "fn": 1231,
+          "iou": 0.8760010678056593
+        },
+        "multiscale": {
+          "tp": 20049,
+          "fp": 1496,
+          "fn": 871,
+          "iou": 0.8944057815845824
+        },
+        "passes": 10,
+        "ms_including_load": 972.68
+      },
+      "person_alpha": {
+        "baseline": {
+          "tp": 19713,
+          "fp": 99,
+          "fn": 1207,
+          "iou": 0.9378657405204814
+        },
+        "multiscale": {
+          "tp": 20046,
+          "fp": 120,
+          "fn": 874,
+          "iou": 0.9527566539923954
+        },
+        "passes": 8,
+        "ms_including_load": 961.84
+      }
+    },
+    {
+      "name": "000340",
+      "image_sha256": "13e13236580292415266b992c4f2bd4dc6b552e3f44da43047ddf9dd9866083f",
+      "annotation_sha256": "0bcb30d487a963bc0b9d0e95cc3b5f337e326b261fcd6cce6a4c719571e1da42",
+      "full_frame": {
+        "baseline": {
+          "tp": 12949,
+          "fp": 689,
+          "fn": 1694,
+          "iou": 0.8445734411687973
+        },
+        "multiscale": {
+          "tp": 13474,
+          "fp": 633,
+          "fn": 1169,
+          "iou": 0.88203718250851
+        },
+        "passes": 10,
+        "ms_including_load": 1038.24
+      },
+      "person_alpha": {
+        "baseline": {
+          "tp": 13243,
+          "fp": 211,
+          "fn": 1400,
+          "iou": 0.8915443651541672
+        },
+        "multiscale": {
+          "tp": 13502,
+          "fp": 154,
+          "fn": 1141,
+          "iou": 0.9124822599175508
+        },
+        "passes": 8,
+        "ms_including_load": 838.58
+      }
+    },
+    {
+      "name": "000342",
+      "image_sha256": "21b9378ff828763803050aafa839c75e95228037e14b84bf5a656b1a116310ac",
+      "annotation_sha256": "979abc4eeec5b082970e4e0eda652faa10c6d48ea1d0039a1960946a8d145923",
+      "full_frame": {
+        "baseline": {
+          "tp": 18680,
+          "fp": 2520,
+          "fn": 1000,
+          "iou": 0.8414414414414414
+        },
+        "multiscale": {
+          "tp": 18688,
+          "fp": 2424,
+          "fn": 992,
+          "iou": 0.8454578356858488
+        },
+        "passes": 10,
+        "ms_including_load": 978.51
+      },
+      "person_alpha": {
+        "baseline": {
+          "tp": 17952,
+          "fp": 1747,
+          "fn": 1728,
+          "iou": 0.8378214402389509
+        },
+        "multiscale": {
+          "tp": 18495,
+          "fp": 1709,
+          "fn": 1185,
+          "iou": 0.864696806769835
+        },
+        "passes": 5,
+        "ms_including_load": 558.95
+      }
+    },
+    {
+      "name": "000343",
+      "image_sha256": "06dbe241320e6887cf135e4bfd23acd3a004010c53e111964baf6eac7b8cacac",
+      "annotation_sha256": "6902b1be029584ba345ce12d2cbe07fa2825264bcff28bfd3dd9984fe3cd031b",
+      "full_frame": {
+        "baseline": {
+          "tp": 23418,
+          "fp": 1234,
+          "fn": 4007,
+          "iou": 0.8171255103108971
+        },
+        "multiscale": {
+          "tp": 23647,
+          "fp": 1049,
+          "fn": 3778,
+          "iou": 0.8304769263187469
+        },
+        "passes": 10,
+        "ms_including_load": 1135.12
+      },
+      "person_alpha": {
+        "baseline": {
+          "tp": 23629,
+          "fp": 226,
+          "fn": 3796,
+          "iou": 0.854544139452461
+        },
+        "multiscale": {
+          "tp": 23790,
+          "fp": 147,
+          "fn": 3635,
+          "iou": 0.8628318584070797
+        },
+        "passes": 11,
+        "ms_including_load": 1275.56
+      }
+    },
+    {
+      "name": "000344",
+      "image_sha256": "ca7a66d29cc45a3839b83e8e38d78818813b74f0b3548c39dc2de8a514c31705",
+      "annotation_sha256": "4cc972c0b8ca9199a74196e6c81436345c734dee182aac31ec84bcc688c0194b",
+      "full_frame": {
+        "baseline": {
+          "tp": 48297,
+          "fp": 4258,
+          "fn": 1697,
+          "iou": 0.8902344614023446
+        },
+        "multiscale": {
+          "tp": 48779,
+          "fp": 3217,
+          "fn": 1215,
+          "iou": 0.9167089511567157
+        },
+        "passes": 10,
+        "ms_including_load": 1037.84
+      },
+      "person_alpha": {
+        "baseline": {
+          "tp": 48405,
+          "fp": 286,
+          "fn": 1589,
+          "iou": 0.962708830548926
+        },
+        "multiscale": {
+          "tp": 48809,
+          "fp": 171,
+          "fn": 1185,
+          "iou": 0.9729692016346058
+        },
+        "passes": 11,
+        "ms_including_load": 1176.17
+      }
+    },
+    {
+      "name": "000345",
+      "image_sha256": "7a70c8ed660ef0154d2412de7ff61c7b7b72dfc42b39306d2fc86656420f0b51",
+      "annotation_sha256": "8641054735a39d38acb8a4b237c05e7cb26b31af06fef9eb0f706dcd2b1a6531",
+      "full_frame": {
+        "baseline": {
+          "tp": 55210,
+          "fp": 4056,
+          "fn": 3259,
+          "iou": 0.8830067972810876
+        },
+        "multiscale": {
+          "tp": 55321,
+          "fp": 3613,
+          "fn": 3148,
+          "iou": 0.8910956476917625
+        },
+        "passes": 10,
+        "ms_including_load": 1036.26
+      },
+      "person_alpha": {
+        "baseline": {
+          "tp": 54998,
+          "fp": 626,
+          "fn": 3471,
+          "iou": 0.9306709535493697
+        },
+        "multiscale": {
+          "tp": 55260,
+          "fp": 600,
+          "fn": 3209,
+          "iou": 0.9355160913507932
+        },
+        "passes": 11,
+        "ms_including_load": 1074.3
+      }
+    }
+  ],
+  "aggregate": {
+    "full_frame": {
+      "baseline": {
+        "tp": 183304,
+        "fp": 14547,
+        "fn": 13118,
+        "micro_iou": 0.8688669899369101,
+        "macro_iou": 0.8669144027082484
+      },
+      "multiscale": {
+        "tp": 185041,
+        "fp": 12630,
+        "fn": 11381,
+        "micro_iou": 0.885143409295295,
+        "macro_iou": 0.8837451729856989
+      }
+    },
+    "person_alpha": {
+      "baseline": {
+        "tp": 183048,
+        "fp": 3212,
+        "fn": 13374,
+        "micro_iou": 0.9169179598665558,
+        "macro_iou": 0.9110680706189257
+      },
+      "multiscale": {
+        "tp": 185040,
+        "fp": 2917,
+        "fn": 11382,
+        "micro_iou": 0.9282679254937569,
+        "macro_iou": 0.9242011626716058
+      }
+    }
+  }
+}

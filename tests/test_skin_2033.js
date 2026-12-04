@@ -41,7 +41,7 @@ function harness(overrides={}){
    counts:()=>({captures,starts,uploads})};
 }
 (async()=>{
- let result={...mask,kind:'skin',mask:'SKIN',overlay:'CYAN',skin_info:{edited:false}};
+ let result={...mask,kind:'skin',mask:'SKIN',overlay:'CYAN',skin_info:{edited:false,method:'multiscale_v1',passes:5}};
  const h=harness({request:async url=>url.endsWith('/poll')?{state:'done',result}:undefined});
  const s=h.panel.getState();s.jpeg='abc';s.setGeneral(mask);s.confirmGeneral();
  s.addVariant('SAM31',{people:[person,{...person,mask:'BOY',head:{x:.7,y:.4,w:.1,h:.1}}]});s.select(0);
@@ -51,6 +51,9 @@ function harness(overrides={}){
  h.$('workflowSkin').click();await settle();
  let request=h.calls.find(c=>c.url.endsWith('/start')).data;
  assert.equal(request.op,'skin');assert.equal(request.mask,'PERSON');assert(!('people_masks' in request));
+ assert.equal(h.counts().starts,1,'one click starts one automatic worker job, not manual substeps');
+ assert(h.logs.some(n=>n.includes('проходів 5')));
+ assert(h.notices.some(n=>n.includes('Детальний автоматичний аналіз завершено')));
  assert.equal(h.$('workflowOverlay').src,'data:image/png;base64,CYAN');
  assert.equal(s.person().mask,'PERSON');assert.equal(s.people()[1].skin,undefined);
  assert.equal(s.person().profile,'woman');assert(s.person().confirmed);

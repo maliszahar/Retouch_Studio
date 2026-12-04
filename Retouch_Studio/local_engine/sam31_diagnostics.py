@@ -1,4 +1,4 @@
-"""Retouch Studio 2.0.33: bounded RAM-only segmentation diagnostics, never photos.
+"""Retouch Studio 2.0.34: bounded RAM-only segmentation diagnostics, never photos.
 
 Ownership views use nearest sampling; binary highlights use area>0 so a tiny
 change survives downsampling. Counts are always at native source resolution.

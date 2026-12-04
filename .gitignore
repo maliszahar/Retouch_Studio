@@ -14,3 +14,6 @@ Retouch_Studio/local_engine/sam31_config.json
 Retouch_Studio/local_engine/.sam31_cache/
 
 **/engine_launcher.log
+
+# Local research weights and non-distributable diagnostic data
+/.cache/

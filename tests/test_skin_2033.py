@@ -79,7 +79,8 @@ def test_rgb_imagenet_crop_native_soft_alpha_independent_channel_zero(monkeypatc
     assert result.dtype == np.uint8 and result.shape == person.shape
     assert info['crop'] == [36, 16, 104, 84]
     assert info['skin_pixels'] == np.count_nonzero(person)
-    assert info['edited'] is False and progress == [20, 40, 80]
+    assert info['edited'] is False and progress[0] == 20 and progress[-1] == 95
+    assert progress == sorted(progress) and info['method'] == 'multiscale_v1'
     data = session.data
     assert data.shape == (1, 3, 512, 512) and data.dtype == np.float32 and data.flags.c_contiguous
     expected = (np.array([220, 70, 30]) / 255 - [.485, .456, .406]) / [.229, .224, .225]

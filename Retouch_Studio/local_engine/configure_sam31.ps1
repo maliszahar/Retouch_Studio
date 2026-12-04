@@ -1,4 +1,4 @@
-# Retouch Studio 2.0.33: only a plugin-local path configuration, no installation.
+# Retouch Studio 2.0.34: only a plugin-local path configuration, no installation.
 $ErrorActionPreference = 'Stop'
 try {
     Add-Type -AssemblyName System.Windows.Forms

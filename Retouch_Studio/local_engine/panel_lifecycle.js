@@ -1,4 +1,4 @@
-/* Retouch Studio 2.0.33 — UXP panel show, not DOM focus or boot timing. */
+/* Retouch Studio 2.0.34 — UXP panel show, not DOM focus or boot timing. */
 class PanelLifecycle {
   constructor({open, activate, hide, onError = () => {}, defer = fn => Promise.resolve().then(fn)}) {
     this.open = open;

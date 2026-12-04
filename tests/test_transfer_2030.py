@@ -189,7 +189,7 @@ def test_worker_roundtrip_clipping_preserves_peer_results_and_updated_review(mon
 
 
 def test_current_package_contains_new_module_and_unchanged_standalone():
-    version=json.loads((ENGINE/'manifest.json').read_text())['version'];assert version=='2.0.33'
+    version=json.loads((ENGINE/'manifest.json').read_text())['version'];assert version=='2.0.34'
     with zipfile.ZipFile(ROOT/f'Retouch_Studio_{version}_full.zip') as z:
         assert z.read('local_engine/lasso_transfer.py')==(ENGINE/'lasso_transfer.py').read_bytes()
     # Frozen release includes no standalone lasso files, so installation cannot overwrite it.

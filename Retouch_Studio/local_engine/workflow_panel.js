@@ -1,4 +1,4 @@
-/* 2.0.33 — контекстно-залежна панель перевірки масок.
+/* 2.0.34 — контекстно-залежна панель перевірки масок.
    Жодна «глуха» кнопка: кнопки з'являються/прибираються за станом.
    Ні запису пікселів, ні прямокутних зон. */
 const { WorkflowState, personMarkerPositions, markerHitsHead, markerTouchesMasks } = require("./workflow_state.js");
@@ -214,7 +214,7 @@ function createPeoplePanel(api) {
   async function job(op, s, extra, accept) {
     const gen = generation;
     assertSession(s, gen);
-    const labels = {skin:"Виділення шкіри · Large · CPU…",skin_edit:"Виправлення ШКІРИ · ласо…",foreground:"Пошук загальної маски · BiRefNet…",
+    const labels = {skin:"Шкіра · автоматичний детальний аналіз · CPU…",skin_edit:"Виправлення ШКІРИ · ласо…",foreground:"Пошук загальної маски · BiRefNet…",
       sam31:"Розділення людей · SAM 3.1 (перевірка / завантаження / CUDA)…", edit:"Редагування маски · ласо…"};
     activity(labels[op] || "Обробка…");
     updateProgress(0, null);
@@ -437,9 +437,9 @@ function createPeoplePanel(api) {
     if($("workflowSkinToggle"))$("workflowSkinToggle").textContent=s && s.skinVisible ? "Повернути маску людини" : "Показати шкіру · блакитне";
     show("workflowSkinInfo",!!p && phase!=="auto");
     if($("workflowSkinInfo"))$("workflowSkinInfo").textContent=skin
-      ? (skin.empty ? "Автоматично шкіру не знайдено. Можна додати її наявним ласо. " : "Шкіра збережена окремо. Блакитне — лише її перегляд. ")+
+      ? (skin.empty ? "Автоматично шкіру не знайдено. Можна додати її наявним ласо. " : "Шкіра: автоматичний багатомасштабний аналіз. Блакитне — окрема маска. ")+
         "Фото НЕ ретушується. Очі, губи, брови й борода ще не захищені автоматично. «Шар виділеного» як і раніше вирізає людину, не шкіру."
-      : "Проба: виділити шкіру всередині вибраної людини. Потрібна Large у D:\\model AI fotoshop. Це окрема маска, без ретушування фото.";
+      : "Автоматичний аналіз: загальний вигляд + дрібніші ділянки, без додаткових обводок. Потрібна та сама Large у D:\\model AI fotoshop. Це окрема маска, без ретушування фото.";
 
     // Текст стану
     $(`workflowStatus`).textContent = busy
@@ -703,8 +703,8 @@ function createPeoplePanel(api) {
     const before={id:p.id,mask:p.mask};saveSettings();
     await job("skin",s,{mask:p.mask},result=>{
       s.acceptSkin(result,before);
-      log(`ШКІРА: людина ${s.selected+1}; CPU; окрема маска, без ретуші.`);
-      notify("Шкіру показано блакитним. Перевірте все покриття; за потреби виправте ласо.");
+      log(`ШКІРА: людина ${s.selected+1}; CPU; автоматичний детальний аналіз; проходів ${result.skin_info && result.skin_info.passes || "—"}; окрема маска, без ретуші.`);
+      notify("Детальний автоматичний аналіз завершено. Блакитне — окрема маска шкіри, без ретушування фото.");
     });
   });
   if($("workflowSkinToggle"))bind("workflowSkinToggle",s=>s.toggleSkin());

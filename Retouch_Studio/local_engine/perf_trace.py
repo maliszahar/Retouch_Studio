@@ -1,4 +1,4 @@
-"""Retouch Studio 2.0.33: numeric-only workflow timings; never photo/path/token payloads."""
+"""Retouch Studio 2.0.34: numeric-only workflow timings; never photo/path/token payloads."""
 from contextlib import contextmanager
 import json
 import math

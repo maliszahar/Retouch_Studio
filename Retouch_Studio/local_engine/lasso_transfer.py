@@ -1,4 +1,4 @@
-"""Retouch Studio 2.0.33: atomic ownership transfer using the existing lasso.
+"""Retouch Studio 2.0.34: atomic ownership transfer using the existing lasso.
 
 No new contour solver, model, interpolation or writes to original RGB. Cropped
 peer patches share the source's original undo/redo transaction. Standalone
