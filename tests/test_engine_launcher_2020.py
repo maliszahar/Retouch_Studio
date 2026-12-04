@@ -1,0 +1,32 @@
+"""Current launcher packaging; no claim of executing Windows/WSH in Linux."""
+import io
+import json
+from pathlib import Path
+import zipfile
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+ENGINE = ROOT / 'Retouch_Studio/local_engine'
+VERSION = json.loads((ENGINE / 'manifest.json').read_text())['version']
+FILES = ['engine_start.ps1', 'engine_control.ps1', 'register_engine.ps1',
+         'engine_connection.js', 'START_LOCAL_ENGINE.bat',
+         'REGISTER_START_BUTTON.bat', 'STOP_LOCAL_ENGINE.bat']
+
+
+@pytest.mark.parametrize('name', FILES)
+def test_new_launcher_is_in_both_archives_and_matches_source(name):
+    with zipfile.ZipFile(ROOT / f'Retouch_Studio_{VERSION}_full.zip') as package:
+        expected = (ENGINE / name).read_bytes()
+        assert package.read('local_engine/' + name) == expected
+        with zipfile.ZipFile(io.BytesIO(package.read(f'Retouch_Studio_{VERSION}.ccx'))) as ccx:
+            assert ccx.read(name) == expected
+
+
+def test_package_excludes_generated_registration_logs_and_local_settings():
+    with zipfile.ZipFile(ROOT / f'Retouch_Studio_{VERSION}_full.zip') as package:
+        with zipfile.ZipFile(io.BytesIO(package.read(f'Retouch_Studio_{VERSION}.ccx'))) as ccx:
+            for names in [package.namelist(), ccx.namelist()]:
+                assert not any(name.endswith(('.log', '.vbs', 'stop.flag', 'settings.json', 'sam31_config.json')) for name in names)
+        assert package.testzip() is None
+    assert (ROOT / f'Retouch_Studio_{VERSION}.zip').read_bytes() == (ROOT / f'Retouch_Studio_{VERSION}_full.zip').read_bytes()

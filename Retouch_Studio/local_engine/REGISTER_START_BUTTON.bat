@@ -1,7 +1,7 @@
 @echo off
-setlocal
-echo === Retouch Studio 2.0.19: autostart and Photoshop launch button ===
-powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0register_engine.ps1"
+setlocal DisableDelayedExpansion
+echo === Retouch Studio 2.0.20: Photoshop launch button, no admin ===
+powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File "%~dp0register_engine.ps1"
 set "RC=%errorlevel%"
 if not "%RC%"=="0" echo Setup did not complete. See the error above.
 pause

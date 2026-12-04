@@ -1,4 +1,4 @@
-/* 2.0.19 — connection/launch state only. Polling NEVER launches a process. */
+/* 2.0.20 — connection/launch state only. Polling NEVER launches a process. */
 class EngineConnection {
   constructor(now = () => Date.now()) {
     this.now = now;
@@ -16,7 +16,7 @@ class EngineConnection {
     this.health = health || null;
     this.compatible = !!compatible;
     if (health) {
-      this.launchAt = null;
+      if (health.ready || health.startupError || !compatible) this.launchAt = null;
       this.launchError = null;
       if (health.ready && compatible && !health.startupError) this.hadReady = true;
       if (!health.ready && !health.startupError && compatible) {
@@ -31,16 +31,16 @@ class EngineConnection {
       if (!this.compatible) return {...base, state:'mismatch', label:'Оновіть рушій'};
       if (this.health.startupError) return {...base, state:'error', label:'Помилка рушія'};
       if (this.health.ready) return {...base, state:'ready', label:'Маски: CPU'};
-      const stalled = this.initializingAt !== null && this.now()-this.initializingAt >= 60000;
+      const stalled = this.initializingAt !== null && this.now()-(this.launchAt === null ? this.initializingAt : this.launchAt) >= (this.launchAt === null ? 60000 : 150000);
       return {...base, state:stalled?'stalled':'starting', label:stalled?'Запуск затягнувся':'Рушій готується…'};
     }
-    if (this.launchAt !== null && this.now()-this.launchAt < 45000) {
+    if (this.launchAt !== null && this.now()-this.launchAt < 150000) {
       return {...base, state:'launching', label:'Очікую рушій…', showStart:true, launching:true};
     }
     const timedOut = this.launchAt !== null;
     return {...base, state:'offline', label:this.hadReady?'Рушій вимкнено':'Рушій не запущено',
       showStart:true, canStart:!this.dispatching,
-      error:this.launchError || (timedOut?'Рушій не відповів за 45 с. Перевірте реєстрацію запуску та журнал рушія.':null)};
+      error:this.launchError || (timedOut?'Рушій не відповів за 150 с. Перевірте реєстрацію запуску та engine_launcher.log у папці local_engine.':null)};
   }
   async launch(openExternal, changed = () => {}) {
     if (!this.view().canStart || this.dispatching) return false;
@@ -64,4 +64,19 @@ class EngineConnection {
     }
   }
 }
-module.exports = {EngineConnection};
+// A separate explicit launch loop; ordinary health polling never calls shell.
+async function waitForEngine({probe, connection, now = () => Date.now(),
+    sleep = ms => new Promise(resolve => setTimeout(resolve, ms))}) {
+  const deadline = (connection.launchAt === null ? now() : connection.launchAt) + 150000;
+  while (now() < deadline) {
+    const tick = now();
+    await probe(Math.min(750, deadline - tick));
+    const state = connection.view().state;
+    if (state === 'ready') return true;
+    if (state === 'mismatch' || state === 'error') return false;
+    const delay = Math.min(750 - (now() - tick), deadline - now());
+    if (delay > 0) await sleep(delay);
+  }
+  return false;
+}
+module.exports = {EngineConnection, waitForEngine};

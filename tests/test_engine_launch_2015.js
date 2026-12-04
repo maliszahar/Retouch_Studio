@@ -18,12 +18,12 @@ const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {
  await c.launch(()=>{calls++;});assert.strictEqual(calls,1,'Double click must not start another process');
  assert(c.view().launching&&!c.view().canStart);
  gate.resolve('');await pending;
- c.observe(null,false);now=44000;assert(c.view().launching);
- now=45000;assert.strictEqual(c.view().state,'offline');assert(c.view().error.includes('45'));
+ c.observe(null,false);now=149999;assert(c.view().launching);
+ now=150000;assert.strictEqual(c.view().state,'offline');assert(c.view().error.includes('150'));
  assert(c.view().canStart,'A timed-out launch is retryable, never eternal starting');
  await c.launch(async()=>{calls++;return '';});
  c.observe({...health,ready:false},true);assert.strictEqual(c.view().state,'starting');assert(!c.view().showStart);
- now+=60000;assert.strictEqual(c.view().state,'stalled');assert(!c.view().showStart);
+ now+=150000;assert.strictEqual(c.view().state,'stalled');assert(!c.view().showStart);
  c.observe(health,true);assert.strictEqual(c.view().state,'ready');assert(!c.view().showStart);
  await c.launch(()=>{calls++;});assert.strictEqual(calls,2,'Never launch an already reachable engine');
  // Closing the black window: no phantom launch; button returns on next failed probe.
@@ -63,8 +63,8 @@ const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {
 
  // Actual button action calls UXP shell, then verifies HTTP; success is not inferred from shell.
  let external=0,probes=0;
- const actionContext={engineRecovery:c,withTimeout:p=>p,updateEngineUi:context.updateEngineUi,
-   require:name=>{assert.strictEqual(name,'uxp');return {shell:{openExternal:async url=>{external++;assert.strictEqual(url,'retouchstudio://start');return '';}}};},
+ const actionContext={engineRecovery:c,engineLaunchInFlight:false,withTimeout:p=>p,updateEngineUi:context.updateEngineUi,
+   require:name=>{if(name==='./engine_connection.js') return {waitForEngine:async options=>{assert.strictEqual(options.connection,c);await options.probe(750);return false;}};assert.strictEqual(name,'uxp');return {shell:{openExternal:async url=>{external++;assert.strictEqual(url,'retouchstudio://start');return '';}}};},
    probeEngine:async()=>{probes++;},diag(){},toast(){},openLogDrawer(){},errorText:e=>e.message};
  vm.createContext(actionContext);
  vm.runInContext(main.slice(main.indexOf('async function startEngineFromPanel()'),main.indexOf('async function recoverEngine()')),actionContext);
@@ -84,7 +84,7 @@ const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {
  assert.deepStrictEqual(manifest.requiredPermissions.launchProcess,{schemes:['retouchstudio']});
  const register=fs.readFileSync('Retouch_Studio/local_engine/register_engine.ps1','utf8');
  assert(register.includes("System32\\wscript.exe"));assert(register.includes("-Encoding Unicode"));
- assert(register.includes(`'"{0}" "{1}" "%1"'`));assert(!register.includes('WScript.Arguments'));
+ assert(register.includes(`'"{0}" "{1}"'`));assert(!register.includes('%1'));assert(!register.includes('WScript.Arguments'));
  const bat=fs.readFileSync('Retouch_Studio/local_engine/REGISTER_START_BUTTON.bat','utf8');
  assert(bat.includes('-File "%~dp0register_engine.ps1"'));
  const html=fs.readFileSync('Retouch_Studio/local_engine/index.html','utf8');
