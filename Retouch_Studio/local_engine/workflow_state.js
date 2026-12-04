@@ -1,4 +1,4 @@
-/* 2.0.26 — незалежний від DOM стан. Контекстно-залежний сценарій:
+/* 2.0.27 — незалежний від DOM стан. Контекстно-залежний сценарій:
    auto → виявлені люди з загальною масок (зеленою) + цифри → select
    (обрана людина) → retouch (стан підтвердження; саму ретуш не підключено).
    Маски SAM31 і правки зберігаються окремо. Жодна «глуха» кнопка: кнопки з'являються за станом. */
@@ -98,6 +98,7 @@ class WorkflowState {
     this.selected = 0;
     this.reviewVisible = false;
     this.diagnosticKey = "";
+    this.additionPreview = false;
     this.visible = true;          // тоггл зеленої маски
     this.nextId = 1;
     this.detectFailed = false;    // автоматичний пошук не спрацював → кнопка «Загальна маска»
@@ -166,6 +167,11 @@ class WorkflowState {
         settings: null,
         confirmed: false,
       })),
+      additions: result.additions || [],
+      additionError: result.additions_error || "",
+      additionBaseline: result.people.map(p => p.mask),
+      additionBaselineIds: result.people.map(p => p.sam31_id),
+      additionUndo: null,
       countConfirmed: false,
       countEdited: false,
     };
@@ -176,6 +182,7 @@ class WorkflowState {
   choose(model) {
     this.reviewVisible = false;
     this.diagnosticKey = "";
+    this.additionPreview = false;
     if (!this.variants[model]) throw new Error("Результат ще не отримано.");
     this.model = model;
     this.selected = Math.max(0, Math.min(this.selected, this.people().length - 1));
@@ -184,6 +191,7 @@ class WorkflowState {
   select(i) {
     this.reviewVisible = false;
     this.diagnosticKey = "";
+    this.additionPreview = false;
     if (i < 0 || i >= this.people().length) return;
     this.selected = i;
     this.phase = "select";
@@ -191,11 +199,13 @@ class WorkflowState {
   addPerson(result) {
     this.reviewVisible = false;
     this.diagnosticKey = "";
+    this.additionPreview = false;
     if (!this.generalConfirmed) throw new Error("Спершу підтвердіть загальну маску.");
     if (result.empty) throw new Error("Маска нової людини порожня.");
     if (this.model !== "SAM31" && this.isSingle() && this.person() && !this.person().edited && this.person().rawMask) {
       Object.assign(this.person(), this.person().rawMask);
     }
+    this.invalidateAdditions();
     this.variant().diagnostics = null;
     this.variant().review = null; // Changed membership: do not show stale coverage counts.
     this.variant().countEdited = true;
@@ -214,7 +224,9 @@ class WorkflowState {
   removePerson() {
     this.reviewVisible = false;
     this.diagnosticKey = "";
+    this.additionPreview = false;
     if (!this.people().length) throw new Error("Список виявлень уже порожній.");
+    this.invalidateAdditions();
     this.variant().diagnostics = null;
     this.variant().review = null; // Changed membership: do not show stale coverage counts.
     this.variant().countEdited = true;
@@ -225,13 +237,68 @@ class WorkflowState {
   editPerson(result) {
     this.reviewVisible = false;
     this.diagnosticKey = "";
+    this.additionPreview = false;
     const person = this.person();
     if (!person) throw new Error("Виберіть людину.");
     const keepHead = person.head;
+    this.invalidateAdditions();
     this.variant().diagnostics = null;
     this.variant().review = result.review || null;
     Object.assign(person, result, {head: result.head || keepHead, confirmed: false, edited: true});
     this.phase = "select";
+  }
+  invalidateAdditions() {
+    const v = this.variant();
+    if (v) { v.additions = []; v.additionUndo = null; v.additionBaseline = []; v.additionBaselineIds = []; v.additionError = ""; }
+    this.additionPreview = false;
+  }
+  additionForSelected() {
+    const v = this.variant(), p = this.person();
+    if (!v || !p || !v.additionBaseline || !v.additionBaselineIds || v.additionBaseline.length !== v.people.length ||
+        !v.people.every((person,i) => person.mask === v.additionBaseline[i] && person.sam31_id === v.additionBaselineIds[i])) return null;
+    return (v.additions || []).find(a => a.sam31_id === p.sam31_id && a.added_pixels > 0 &&
+      a.overlay && a.person && a.person.mask && a.person.width === p.width && a.person.height === p.height) || null;
+  }
+  previewAddition() {
+    if (!this.additionForSelected()) throw new Error("Немає актуального доповнення для цієї людини.");
+    this.additionPreview = !this.additionPreview || this.additionPreviewPersonId !== this.person().id;
+    this.additionPreviewPersonId = this.person().id;
+    this.diagnosticKey = ""; this.reviewVisible = false; this.visible = true;
+  }
+  applyAddition() {
+    const v = this.variant(), p = this.person(), proposal = this.additionForSelected();
+    if (!proposal || !this.additionPreview || this.additionPreviewPersonId !== p.id) throw new Error("Спершу перегляньте червоне доповнення.");
+    const keys = ["mask", "overlay", "width", "height", "empty", "maskCoverage"];
+    const before = {};
+    keys.forEach(key => { before[key] = p[key]; });
+    const undo = {id:p.id, before, edited:p.edited, review:v.review, diagnostics:v.diagnostics,
+      additions:v.additions, baseline:v.additionBaseline, baselineIds:v.additionBaselineIds};
+    // Deliberately whitelist mask fields: never replace head/marker/profile/settings,
+    // stable person IDs or the raw SAM backup with proposal geometry/metadata.
+    keys.forEach(key => { p[key] = proposal.person[key]; });
+    p.confirmed = false; p.edited = true;
+    v.review = proposal.review || null; v.diagnostics = null;
+    v.additions = []; v.additionBaseline = []; v.additionBaselineIds = [];
+    undo.afterIds = v.people.map(person => person.id);
+    undo.afterMasks = v.people.map(person => person.mask);
+    v.additionUndo = undo;
+    this.additionPreview = false; this.diagnosticKey = ""; this.reviewVisible = false;
+    this.visible = true; this.phase = "select";
+    return proposal.added_pixels;
+  }
+  undoAddition() {
+    const v = this.variant(), undo = v && v.additionUndo;
+    if (!undo || v.people.length !== undo.afterMasks.length ||
+        !v.people.every((p,i) => p.mask === undo.afterMasks[i] && p.id === undo.afterIds[i])) {
+      throw new Error("Доповнення вже має наступні правки; скасування не замінює їх.");
+    }
+    const index = v.people.findIndex(p => p.id === undo.id);
+    if (index < 0) throw new Error("Людину вже змінено.");
+    Object.assign(v.people[index], undo.before, {edited:undo.edited, confirmed:false});
+    v.review = undo.review; v.diagnostics = undo.diagnostics;
+    v.additions = undo.additions; v.additionBaseline = undo.baseline; v.additionBaselineIds = undo.baselineIds; v.additionUndo = null;
+    this.selected = index; this.phase = "select"; this.visible = true;
+    this.additionPreview = false; this.diagnosticKey = ""; this.reviewVisible = false;
   }
   confirmPerson() {
     const person = this.person();
@@ -264,6 +331,7 @@ class WorkflowState {
     this.selected = 0;
     this.reviewVisible = false;
     this.diagnosticKey = "";
+    this.additionPreview = false;
     this.visible = true;
     this.detectFailed = false;
   }

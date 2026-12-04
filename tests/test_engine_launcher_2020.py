@@ -42,27 +42,26 @@ def test_package_also_replaces_obsolete_root_bats(name):
         assert b'Stop-Process' not in wrapper
 
 
-@pytest.mark.parametrize('old_version', ['2.0.21', '2.0.22', '2.0.23', '2.0.24'])
+@pytest.mark.parametrize('old_version', ['2.0.21', '2.0.22', '2.0.23', '2.0.24', '2.0.25', '2.0.26'])
 def test_new_experiment_requires_new_engine_but_preserves_model_configuration(old_version):
-    """2.0.25 adds an experiment response, unlike the old UI-only releases."""
+    """2.0.27 requires native additive proposals, not only diagnostic maps."""
     import re
     main = (ENGINE / 'main.js').read_text()
     builds = json.loads(re.search(r'const COMPATIBLE_ENGINE_BUILDS = (\[[^\n]+\]);', main)[1])
-    assert builds == [VERSION, '2.0.25']
+    assert builds == [VERSION]
     assert old_version not in builds
     with zipfile.ZipFile(ROOT / f'Retouch_Studio_{old_version}_full.zip') as old:
-        assert b'box_experiment' not in old.read('local_engine/sam31_worker.py')
+        assert b'addition_proposals' not in old.read('local_engine/sam31_worker.py')
         for name in ['sam31_runtime.py', 'sam31_model.py', 'sam31_gpu_probe.py', 'mask_composition.py']:
             baseline = old.read('local_engine/' + name).decode().replace(old_version, 'VERSION')
             current = (ENGINE / name).read_text().replace(VERSION, 'VERSION')
             assert current == baseline, name
 
 
-def test_ui_only_readout_fix_accepts_identical_2025_engine():
-    with zipfile.ZipFile(ROOT / 'Retouch_Studio_2.0.25_full.zip') as old:
-        for name in ['server.py', 'people_workflow.py', 'people_worker.py', 'sam31_worker.py',
-                     'sam31_runtime.py', 'sam31_model.py', 'sam31_gpu_probe.py', 'mask_composition.py',
-                     'sam31_contact.py', 'sam31_boxes.py', 'sam31_diagnostics.py', 'perf_trace.py']:
-            baseline = old.read('local_engine/' + name).decode().replace('2.0.25', 'VERSION')
+def test_additions_do_not_change_pinned_model_or_existing_contact_rules():
+    with zipfile.ZipFile(ROOT / 'Retouch_Studio_2.0.26_full.zip') as old:
+        for name in ['people_worker.py','sam31_runtime.py', 'sam31_model.py', 'sam31_gpu_probe.py',
+                     'mask_composition.py', 'sam31_contact.py', 'perf_trace.py']:
+            baseline = old.read('local_engine/' + name).decode().replace('2.0.26', 'VERSION')
             current = (ENGINE / name).read_text().replace(VERSION, 'VERSION')
             assert current == baseline, name

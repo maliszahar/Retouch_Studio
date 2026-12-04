@@ -124,6 +124,7 @@ const { createPeoplePanel, profilePreset } = require(path.join(ENGINE, "workflow
     "workflowReview", "workflowCoverage", "workflowSeparate", "workflowEdit", "workflowConfirm", "workflowSecond", "workflowModels",
     "workflowChooseM", "workflowChooseX", "workflowPeople", "workflowAdd", "workflowRemove",
     "workflowMove", "workflowBack", "workflowOverlay", "workflowMarkers",
+    "workflowAdditionInfo", "workflowPreviewAddition", "workflowApplyAddition", "workflowUndoAddition",
     "previewMaskButton", "findFacesButton", "subjectGroup", "subjectSelect", "subjectInfo",
     "presetSelect", "cutoutLayerButton",
   ];
@@ -167,9 +168,13 @@ const { createPeoplePanel, profilePreset } = require(path.join(ENGINE, "workflow
           state: "done",
           result: {
             model: "SAM31",
+            additions:[{sam31_id:10,added_pixels:25,overlay:"RED_ADDITION",person:{
+              mask:"M_P1_PLUS",overlay:"OV_M_1_PLUS",width:400,height:500,empty:false,
+              maskCoverage:{cols:1,rows:1,width:400,height:500,cells:["0"]}},
+              review:{unassigned_pixels:0,overlap_pixels:0,overlay:"REVIEW_PLUS"}}],
             review: {unassigned_pixels:3, overlap_pixels:2, restored_pixels:10, contact_attempted:2, contact_accepted:1, contact_changed_pixels:36, overlay:"DIAGNOSTIC_RED_YELLOW"},
             people: [0.1, 0.3, 0.55, 0.8].map((x, idx) => ({
-              mask: `M_P${idx + 1}`, overlay: `OV_M_${idx + 1}`, width: 400, height: 500, empty: false,
+              sam31_id:idx+10, mask: `M_P${idx + 1}`, overlay: `OV_M_${idx + 1}`, width: 400, height: 500, empty: false,
               maskCoverage:{cols:1,rows:1,width:400,height:500,cells:["0"]}, head: { x, y: 0.15, w: 0.12, h: 0.14 },
             })),
           },
@@ -252,6 +257,21 @@ const { createPeoplePanel, profilePreset } = require(path.join(ENGINE, "workflow
   assert.strictEqual(overlayEl().style.display, "none");
   panel.toggleMask();
   assert.strictEqual(overlayEl().style.display, "block");
+
+  // 2.0.27: real button wiring must preview without applying, then allow
+  // explicit acceptance and restore exactly the previous working mask on undo.
+  const otherMask = panel.getState().people()[1].mask;
+  els.workflowPreviewAddition.trigger("click"); await tick();
+  assert.strictEqual(overlayEl().src,"data:image/png;base64,RED_ADDITION");
+  assert.strictEqual(panel.getState().person().mask,"M_P1");
+  els.workflowApplyAddition.trigger("click"); await tick();
+  assert.strictEqual(overlayEl().src,"data:image/png;base64,OV_M_1_PLUS");
+  assert.strictEqual(panel.getState().person().mask,"M_P1_PLUS");
+  assert.strictEqual(panel.getState().people()[1].mask,otherMask);
+  els.workflowUndoAddition.trigger("click"); await tick();
+  assert.strictEqual(overlayEl().src,"data:image/png;base64,OV_M_1");
+  assert.strictEqual(panel.getState().person().mask,"M_P1");
+  assert.strictEqual(panel.getState().people()[1].mask,otherMask);
 
   // Виправити загальну маску у ласо (фаза auto — з'являється кнопка «Виправити маску»).
   // Після розділення displayMask повертає маску людини, а не загальну — перевіряємо overlay людини.

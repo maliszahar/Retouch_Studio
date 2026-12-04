@@ -1,4 +1,4 @@
-/* 2.0.26 — контекстно-залежна панель перевірки масок.
+/* 2.0.27 — контекстно-залежна панель перевірки масок.
    Жодна «глуха» кнопка: кнопки з'являються/прибираються за станом.
    Ні запису пікселів, ні прямокутних зон. */
 const { WorkflowState, personMarkerPositions, markerHitsHead, markerTouchesMasks } = require("./workflow_state.js");
@@ -485,6 +485,27 @@ function createPeoplePanel(api) {
 
     if ($("workflowCoverage")) $("workflowCoverage").style.display = hasVariant ? "block" : "none";
 
+    const addition = s && hasVariant && s.additionForSelected();
+    const previewAddition = !!(addition && s.additionPreview);
+    show("workflowPreviewAddition", !!addition && phase !== "auto");
+    show("workflowApplyAddition", previewAddition && phase !== "auto");
+    show("workflowUndoAddition", !!(hasVariant && s.variant().additionUndo));
+    if ($("workflowPreviewAddition")) $("workflowPreviewAddition").textContent = previewAddition
+      ? "Не застосовувати · повернути маску" : "Переглянути доповнення з рамки";
+    if ($("workflowApplyAddition")) $("workflowApplyAddition").textContent = `Додати червоне людині №${s ? s.selected+1 : 1}`;
+    const additionText = hasVariant && s.variant().additionError
+      ? "Не вдалося підготувати доповнення. Основні маски збережено без змін; доповнення не застосовано."
+      : addition && phase !== "auto"
+      ? `Можна додати ${addition.added_pixels} пікс. оригіналу. Червоне — лише вільні пікселі загальної маски після фінальної композиції. Перевірте ВСІ червоні ділянки: модель не гарантує власника. Наявні пікселі людей не змінюються. До натискання «Додати» вирізання використовує стару маску.`
+      : hasVariant && (s.variant().additions || []).length
+        ? "Є доповнення з рамок. Оберіть цифру людини, щоб переглянути та підтвердити."
+        : hasVariant && s.variant().additionUndo
+          ? "Доповнення застосовано. Скасування доступне до наступної правки масок або кількості людей." : "";
+    if ($("workflowAdditionInfo")) {
+      $("workflowAdditionInfo").textContent = additionText;
+      $("workflowAdditionInfo").style.display = additionText ? "block" : "none";
+    }
+
     // Повернення до перевірки кількості
     show("workflowBack", hasVariant && phase !== "auto");
 
@@ -527,7 +548,7 @@ function createPeoplePanel(api) {
     }
 
     // Накладання маски — через setOverlay (перестворення тегу при зміні src).
-    setOverlay(s ? (diagnosticView || (s.reviewVisible && review && review.overlay ? review : s.displayMask())) : null, s);
+    setOverlay(s ? ((previewAddition ? addition : null) || diagnosticView || (s.reviewVisible && review && review.overlay ? review : s.displayMask())) : null, s);
 
     // Профільний блок
     showProfile();
@@ -567,7 +588,7 @@ function createPeoplePanel(api) {
     }
     const s = state();
     if (!s || !s.people()[i]) return false;
-    if (s.selected === i && s.phase === "select" && s.visible && !s.reviewVisible && !s.diagnosticKey) return true;
+    if (s.selected === i && s.phase === "select" && s.visible && !s.reviewVisible && !s.diagnosticKey && !s.additionPreview) return true;
     // Збій читання повзунків не повинен блокувати сам вибір людини.
     try { saveSettings(); } catch (error) { log("ЗБЕРЕЖЕННЯ НАЛАШТУВАНЬ: " + error.message); }
     s.select(i);
@@ -605,7 +626,7 @@ function createPeoplePanel(api) {
      Після розділення з'являються цифри, які працюють (вибір людини). */
   async function runSeparate(s) {
     if (!s.general) { notify("Спершу створюйте загальну маску."); return; }
-    await job("sam31", s, {mask:s.general.mask, diagnostics:true, box_experiment:true}, inst => {
+    await job("sam31", s, {mask:s.general.mask, diagnostics:true, box_experiment:true, addition_proposals:true}, inst => {
       s.confirmGeneral();
       s.addVariant("SAM31", inst);
       const readout = diagnosticReadout(inst.diagnostics, null, s.people());
@@ -717,13 +738,26 @@ function createPeoplePanel(api) {
   if ($("workflowDiagnosticStage")) $("workflowDiagnosticStage").addEventListener("change", event => {
     const s = state();
     if (!s || busy) return;
+    s.additionPreview = false;
     s.diagnosticKey = event.target.value;
     s.reviewVisible = false;
     s.visible = true;
     render();
   });
 
+  bind("workflowPreviewAddition", s => { s.previewAddition(); });
+  bind("workflowApplyAddition", s => {
+    saveSettings();
+    const count = s.applyAddition();
+    log(`ДОПОВНЕННЯ: людина ${s.selected+1}; додано ${count} пікс.; лише після підтвердження.`);
+    notify("Доповнення застосовано. Перевірте маску; можна скасувати окремою кнопкою.");
+  });
+  bind("workflowUndoAddition", s => {
+    saveSettings(); s.undoAddition();
+    notify("Доповнення скасовано; попередню маску відновлено.");
+  });
   bind("workflowReview", s => {
+    s.additionPreview = false;
     s.diagnosticKey = "";
     if (!s.variant() || !s.variant().review || !s.variant().review.overlay) return;
     s.reviewVisible = !s.reviewVisible;

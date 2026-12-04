@@ -1,9 +1,10 @@
-"""Retouch Studio 2.0.26: isolated same-image box-prompt experiment.
+"""Retouch Studio 2.0.27: isolated same-image box-prompt experiment.
 
 One positive normalized xywh box per baseline person, sequential fresh sessions
 on the SAME predictor/checkpoint. No points, weights, anatomy guesses, production
 patches or photo files. Prompt-local IDs never establish a person's identity.
 All comparisons/counts here are on the original SAM output grid, not native RGB.
+A complete trial can supply matched candidates for separately reviewed additions.
 """
 import cv2
 import numpy as np
@@ -61,8 +62,8 @@ def match_box_target(baseline, local, scores, owner):
     return local[choices[0][1]].copy(),'matched'
 
 
-def experiment_boxes(image, general, ids, masks, infer_box, diagnostics):
-    """Observe only. No return value can be applied as a production ownership patch.
+def experiment_boxes(image, general, ids, masks, infer_box, diagnostics, on_candidates=None):
+    """Observe only. Candidate callback is NOT a production ownership patch.
 
     Optional experiment errors are explicitly reported, not sold as success.
     Stop further trials on failure; retain the already-computed baseline arrays.
@@ -115,6 +116,8 @@ def experiment_boxes(image, general, ids, masks, infer_box, diagnostics):
             'legend':f'Червоне — нове покриття раніше нерозподіленого SAM перед контактом. {int(new.sum())} пікс. робочої сітки {masks.shape[2]}×{masks.shape[1]}, не оригіналу. Це не доводить правильність руки. Експериментальні перетини не усуваються призначенням навмання.'})
     diagnostics.box_plans = reasons
     status='failed' if audit['failed'] else 'complete'
+    if status=='complete' and audit['matched'] and on_candidates is not None:
+        on_candidates(candidates)
     emit('sam31.box_experiment_attempted',0,count=audit['attempted'])
     emit('sam31.box_experiment_matched',0,count=audit['matched'])
     return dict(audit,status=status,results=reasons,grid_width=int(masks.shape[2]),grid_height=int(masks.shape[1]))

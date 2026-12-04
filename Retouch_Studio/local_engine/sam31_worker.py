@@ -1,4 +1,4 @@
-"""Retouch Studio 2.0.26 — SAM 3.1 child in existing test venv; photos only in RAM."""
+"""Retouch Studio 2.0.27 — SAM 3.1 child in existing test venv; photos only in RAM."""
 import os
 import sys
 import time
@@ -56,7 +56,7 @@ def infer(predictor, image, box=None):
         request({'type':'close_session','session_id':session})
 
 
-def export_people(rgb, general, ids, masks, scores, patches=None, contact_audit=None, diagnostics=None):
+def export_people(rgb, general, ids, masks, scores, patches=None, contact_audit=None, diagnostics=None, candidates=None):
     # Full document coordinates. Nearest-neighbor restores binary masks, without
     # implying that small fingers were inferred at the full document resolution.
     import cv2
@@ -102,11 +102,24 @@ def export_people(rgb, general, ids, masks, scores, patches=None, contact_audit=
             review.update(contact_attempted=contact_audit['attempted'],contact_accepted=contact_audit['accepted'],
                           contact_changed_pixels=contact_changed)
         emit('sam31.contact_changed_pixels',0,count=contact_changed)
+    additions = []
+    additions_error = ""
+    if candidates is not None:
+        try:
+            if candidates.shape != masks.shape:
+                raise ValueError('Розміри кандидатів доповнення не збігаються.')
+            from sam31_additions import build_additions
+            additions = build_additions(general,ids,composed,candidates)
+        except Exception:
+            # Optional proposal generation must not hide the finished baseline.
+            # Fatal process termination cannot be recovered here.
+            additions_error = "export_failed"
+            emit('sam31.addition_export_failed',0,count=1)
     if diagnostics:
         diagnostic_result = diagnostics.finish(people)
         order = {'sam':0,'baseline':1,'contact':2,'changed':3,'fringe':4,'final':5}
         diagnostic_result['views'].sort(key=lambda v:order.get(v['key'],6))
-    return {**({'diagnostics':diagnostic_result} if diagnostics else {}), 'people':people,'review':review,'composition':composition,'contact':dict(contact_audit or {}, changed_pixels=contact_changed),'model':'SAM31','device':'CUDA',
+    return {**({'additions_error':additions_error} if additions_error else {}), **({'additions':additions} if candidates is not None else {}), **({'diagnostics':diagnostic_result} if diagnostics else {}), 'people':people,'review':review,'composition':composition,'contact':dict(contact_audit or {}, changed_pixels=contact_changed),'model':'SAM31','device':'CUDA',
             'processed_width':int(masks.shape[2]),'processed_height':int(masks.shape[1]),
             'source_width':width,'source_height':height,
             'note':'SAM 3.1: до 4 людей, копія до 2048 px; маски у координатах повного фото; короткі зовнішні пропуски далеко від інших людей відновлюються з alpha BiRefNet. Контакт перевіряється додатковими кадрами SAM; зміни приймаються лише після зіставлення двох людей за опорними ділянками. Нерозподілені пікселі й перетини лише підраховуються, не призначаються автоматично. Це не перевірка правильності рук; невидимі частини тіла не відновлюються.'}
@@ -146,18 +159,21 @@ def run(payload):
             patches,contact_audit=refine_contacts(rgb,general,masks,lambda crop:infer(predictor,crop), diagnostics=diagnostics)
         torch.cuda.synchronize()
     experiment = None
+    candidate_result = []
     if payload.get('box_experiment') is True and diagnostics is not None:
         from sam31_boxes import experiment_boxes, REASON_UK
         report_progress(78);emit('sam31.phase_boxes',0)
         with span('sam31.box_experiment_total'):
             with torch.inference_mode(),torch.autocast('cuda',dtype=torch.bfloat16):
                 experiment=experiment_boxes(image,general,ids,masks,
-                    lambda source,box:infer(predictor,source,box=box),diagnostics)
+                    lambda source,box:infer(predictor,source,box=box),diagnostics,
+                    on_candidates=candidate_result.append if payload.get("addition_proposals") is True else None)
         # Do not synchronize here after an optional failed experiment: retain
         # baseline results even if the optional CUDA operation failed.
     emit('sam31.peak_allocated_vram',0,bytes=int(torch.cuda.max_memory_allocated()))
     report_progress(80);emit('sam31.phase_export',0)
-    result=export_people(rgb,general,ids,masks,scores,patches,contact_audit,diagnostics=diagnostics)
+    result=export_people(rgb,general,ids,masks,scores,patches,contact_audit,diagnostics=diagnostics,
+                         candidates=candidate_result[0] if candidate_result else None)
     if experiment is not None:
         result['box_experiment']=experiment
         diagnostic_result=result['diagnostics']

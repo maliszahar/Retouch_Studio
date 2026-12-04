@@ -1,4 +1,4 @@
-"""Retouch Studio 2.0.26: locate an ALREADY installed SAM31 test venv; no installs."""
+"""Retouch Studio 2.0.27: locate an ALREADY installed SAM31 test venv; no installs."""
 import json
 import os
 from pathlib import Path
