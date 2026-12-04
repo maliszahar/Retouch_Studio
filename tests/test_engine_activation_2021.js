@@ -47,14 +47,17 @@ const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {
     startEngineFromPanel:async()=>{external++;},diag(){},errorText:e=>e.message,
     document:{visibilityState:'hidden',addEventListener:(event,callback)=>{docListeners[event]=callback;}},
     window:{addEventListener:(event,callback)=>{windowListeners[event]=callback;}},
-    require:()=>({PanelEngineActivation}),BOOT_TIME:Date.now(),getDocument:()=>null,openWorkspaceOnce(){}};
+    require:()=>({PanelEngineActivation}),BOOT_TIME:Date.now()-5000,panelWasHidden:false,getDocument:()=>null,openWorkspaceOnce(){}};
   vm.createContext(context);
   vm.runInContext(main.slice(main.indexOf('const engineActivation ='),main.indexOf('let engineStartupText =')),context);
   vm.runInContext(main.slice(main.indexOf('/* Перехід панелі hidden'),main.indexOf('/* Клік будь-де по картці')),context);
   await context.activatePanelEngine();assert.strictEqual(external,0,'A hidden restored plugin must not start');
   context.document.visibilityState='visible';docListeners.visibilitychange();
-  await context.activatePanelEngine();assert.strictEqual(external,1);
-  windowListeners.focus();docListeners.focusin();await context.activatePanelEngine();assert.strictEqual(external,1);
+  await new Promise(setImmediate);assert.strictEqual(external,0,'Initial host restore is not a user activation');
+  context.document.visibilityState='hidden';docListeners.visibilitychange();
+  context.document.visibilityState='visible';docListeners.visibilitychange();
+  await new Promise(setImmediate);assert.strictEqual(external,1);
+  assert(!windowListeners.focus&&!docListeners.focusin,'Ordinary focus no longer triggers activation');
   context.document.visibilityState='hidden';docListeners.visibilitychange();
   context.document.visibilityState='visible';docListeners.visibilitychange();
   await context.activatePanelEngine();assert.strictEqual(external,2);
@@ -64,5 +67,5 @@ const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {
   assert(register.includes("$run.GetValue('RetouchStudioEngine', $null)"));
   assert(register.includes('Legacy Windows login autostart: OFF'));
   assert(!register.includes('$run.SetValue'));
-  console.log('2.0.21: opening/hidden/focus lifecycle, late-probe cancellation, no repeated launch, reachable/mismatch/error guards and legacy-autostart verification OK');
+  console.log('2.0.21: opening/hidden/focus lifecycle, late-probe cancellation, no boot/focus launch, reachable/mismatch/error guards and legacy-autostart verification OK');
 })().catch(error=>{console.error(error);process.exitCode=1;});

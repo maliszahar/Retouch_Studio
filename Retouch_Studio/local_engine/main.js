@@ -25,11 +25,11 @@ let currentDocument = null;
 let previewImage = null;          // {width, height} джерела прев’ю
 /* НОМЕР ЗБІРКИ: виден у заголовку вікна і в чіпі рушія — щоб завжди було
    видно, яка збірка встановлена (легко перевірити перед відкатом на стару). */
-const BUILD_VERSION = "2.0.21";
+const BUILD_VERSION = "2.0.22";
 let peoplePanel = null;
 let previewDocId = null;
 // Новий протокол масок потребує відповідного рушія.
-const COMPATIBLE_ENGINE_BUILDS = ["2.0.21"];
+const COMPATIBLE_ENGINE_BUILDS = ["2.0.22"];
 let originalPreviewURI = null;    // dataURI/BlobURL оригіналу (ДО ретуші)
 let retouchedPreviewURI = null;   // dataURI композита з шарами ретуші (ПІСЛЯ)
 let previewIsRetouched = false;   // що зараз показано у вікні плагіна
@@ -375,7 +375,7 @@ function updateEngineUi() {
   const miniStatus = $("engineMiniStatus");
   if (miniStatus) miniStatus.textContent = connection.label;
   const hint = connection.error || engineStartupError ||
-    (connection.state === "offline" ? "Натисніть «Запустити рушій». Повторне відкриття Photoshop не потрібне." :
+    (connection.state === "offline" ? "Рушій вимкнений. Відкриття ретуші або кнопка «Запустити рушій» запускає його приховано." :
      connection.state === "launching" ? "Запит запуску передано Windows. Очікую відповідь до 150 с — запуск ще не підтверджено." :
      connection.state === "stalled" ? "Сервер відповідає, але ще не готовий. Перевірте engine_launcher.log та engine_log.txt у папці рушія." :
      connection.state === "mismatch" ? "Панель і рушій різних версій. Оновіть файли local_engine та перезапустіть рушій." :
@@ -1827,7 +1827,6 @@ async function openWorkspace() {
 function closeWorkspacePanel() {
   engineActivation.hide();
   hideZoomValue();
-  lastWorkspaceCloseAt = Date.now();   // пауза 20 с, потім вікно повернеться саме
   // 2.0.3: закриття × = скасування всіх дій сеансу (чисто, з нуля).
   if (peoplePanel && peoplePanel.resetAll) peoplePanel.resetAll();
   dialog.style.display = "none";
@@ -1839,7 +1838,7 @@ function closeWorkspacePanel() {
 }
 
 /* ---------- Події ---------- */
-$("openWorkspace").addEventListener("click", () => { activatePanelEngine(); openWorkspace(); });
+$("openWorkspace").addEventListener("click", () => { activatePanelEngine(); openWorkspaceOnce("натискання кнопки"); });
 $("refreshDoc").addEventListener("click", setPanelState);
 $("retryPreview").addEventListener("click", () => {
   const doc = getDocument();
@@ -1853,15 +1852,8 @@ setInterval(() => {
     runPreviewWithLog(currentDocument);
   }
   checkLocalEngine();
-  /* АВТОМАТ: є відкрите фото → вікно ретуші відкривається САМЕ. Після × —
-     пауза 20 с, потім повертається саме. Без фото панель спокійно чекає. */
-  if (currentDocument && currentDocument.id !== lastAutoOpenDocId) {
-    lastAutoOpenDocId = currentDocument.id;
-    lastWorkspaceCloseAt = 0;
-  }
-  if (currentDocument && Date.now() - lastWorkspaceCloseAt > 20000 && !isWorkspaceOpen()) {
-    openWorkspaceOnce("фото відкрите");
-  }
+  // Observation only: opening/changing a photo NEVER opens the workspace.
+  // Closing it stays closed; there is no timed auto-reopen.
   /* Якщо велике вікно відкрите без прев'ю і фото з'явилося (або користувач
      переключив документ) — читаємо прев'ю автоматично. */
   const ws = $("workspace");
@@ -1953,7 +1945,7 @@ try {
   diag(`Коліщатко недоступне (${errorText(error)}) — масштабуйте гарячими клавішами Ctrl+- / Ctrl+`);
 }
 
-/* 2.0.21: основний шлях — click на стабільному прозорому колі у фреймі фото.
+/* 2.0.22: основний шлях — click на стабільному прозорому колі у фреймі фото.
    Немає document capture або вибору на down; запасний hit-test лише на click. */
 function handlePersonMarkerEvent(event) {
   if (event.type !== "click" || !peoplePanel || !isWorkspaceOpen()) return false;
@@ -2116,7 +2108,7 @@ async function ensureEngineReady() {
     // request failed» без пояснення. Тому блокуємо виклик із зрозумілою
     // повідомленням, якщо версія не супадає.
     if (engineBuild && COMPATIBLE_ENGINE_BUILDS.indexOf(engineBuild) === -1) {
-      throw new Error(`Рушій на порту 8765 — версія ${engineBuild}, а потрібна ${COMPATIBLE_ENGINE_BUILDS[0]}. Оновіть усю local_engine до 2.0.21, один раз зупиніть старий рушій через STOP_LOCAL_ENGINE.bat і перевідкрийте панель для нового запуску.`);
+      throw new Error(`Рушій на порту 8765 — версія ${engineBuild}, а потрібна ${COMPATIBLE_ENGINE_BUILDS[0]}. Оновіть усю local_engine до 2.0.22, один раз зупиніть старий рушій через STOP_LOCAL_ENGINE.bat і перевідкрийте панель для нового запуску.`);
     }
     return;
   }
@@ -2125,7 +2117,7 @@ async function ensureEngineReady() {
     throw new Error("рушій ще не готовий — дочекайтесь запуску при відкритті панелі або натисніть «Запустити рушій». Одноразове налаштування: REGISTER_START_BUTTON.bat; це не автозапуск Windows");
   }
   if (engineBuild && COMPATIBLE_ENGINE_BUILDS.indexOf(engineBuild) === -1) {
-    throw new Error(`Рушій на порту 8765 — версія ${engineBuild}, а потрібна ${COMPATIBLE_ENGINE_BUILDS[0]}. Оновіть усю local_engine до 2.0.21, один раз зупиніть старий рушій через STOP_LOCAL_ENGINE.bat і перевідкрийте панель для нового запуску.`);
+    throw new Error(`Рушій на порту 8765 — версія ${engineBuild}, а потрібна ${COMPATIBLE_ENGINE_BUILDS[0]}. Оновіть усю local_engine до 2.0.22, один раз зупиніть старий рушій через STOP_LOCAL_ENGINE.bat і перевідкрийте панель для нового запуску.`);
   }
 }
 function collectSettingsSnapshot() {
@@ -2347,9 +2339,7 @@ try {
    відкритий великий екран чи ні. */
 const BOOT_TIME = Date.now();
 let autoOpenInFlight = false;
-let lastWorkspaceCloseAt = 0;    // × = пауза ~20 с, потім вікно повертається саме
-let lastAutoOpenDocId = null;
-let lastAutoDetectDocId = null;  // авто-пошук облич: один раз на фото
+let panelWasHidden = false; // initial host restoration is not a user opening
 const SUBJECT_UK = { man: "чоловік", woman: "жінка", child: "дитина" };
 
 function isWorkspaceOpen() {
@@ -2360,7 +2350,7 @@ function isWorkspaceOpen() {
 async function openWorkspaceOnce(reason) {
   if (isWorkspaceOpen() || autoOpenInFlight) return;
   autoOpenInFlight = true;
-  if (reason) diag(`АВТО: відкриваю ретуш (${reason})…`);
+  if (reason) diag(`Відкриваю ретуш (${reason})…`);
   const launcher = document.querySelector(".launcher");
   if (launcher) launcher.style.display = "none";
   try {
@@ -2385,9 +2375,10 @@ function bootPanel() {
     const tb = $("titlebarBuild");
     if (tb) tb.textContent = BUILD_VERSION;
     const ws = $("workspace");
-    if (ws && !ws.style.display) ws.style.display = "none";
-    diag("Панель готова. При відкритті перевіряю рушій і запускаю приховано, лише якщо він вимкнений.");
-    activatePanelEngine();
+    if (ws) { ws.style.display = "none"; ws.classList.remove("open"); }
+    document.body.classList.remove("ws-open");
+    panelWasHidden = false;
+    diag("Панель готова. Очікую натискання значка RS або «Відкрити ретуш». Саме фото та фокус вікна не відкривають ретуш.");
   } catch (error) {
     diag(`АВТОСТАРТ: ${errorText(error)}`);
   }
@@ -2395,31 +2386,23 @@ function bootPanel() {
 if (document.readyState === "complete") bootPanel();
 else window.addEventListener("load", bootPanel);
 
-/* Перехід панелі hidden→visible = користувач клікнув ярлик RS у Photoshop:
-   відкриваємо велике вікно ОДРАЗУ (це і є його клік). Пропускаємо перші
-   2,5 с після старту — UXP сам відновлює панелі при запуску Photoshop. */
+/* Перехід панелі hidden→visible після початкового відновлення: показ через
+   ярлик RS. Початкова видимість не є дією користувача. Фокус ОС/поля вводу
+   НІКОЛИ не відкриває робоче вікно і не запускає сервер. */
 try {
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState !== "visible") { engineActivation.hide(); return; }
+    if (document.visibilityState !== "visible") {
+      panelWasHidden = true;
+      engineActivation.hide();
+      return;
+    }
+    const wasHidden = panelWasHidden;
+    panelWasHidden = false;
+    // UXP restores native panels during Photoshop startup. Never treat its
+    // initial visible event as a click. Keep the mini-card as a safe fallback.
+    if (!wasHidden || Date.now() - BOOT_TIME < 2500) return;
     activatePanelEngine();
-    if (Date.now() - BOOT_TIME < 2500) return;
-    openWorkspaceOnce();
-  });
-} catch (_) {}
-/* Клік по ярлику RS, коли панель УЖЕ видима: visibilitychange не спрацює —
-   ловимо отримання фокуса панеллю (клік по ярлику активує панель). Це єдиний
-   спосіб дізнатись, що користувач «приторкнувся» до панелі. Самовідкриття
-   без дії користувача НЕМАЄ: без кліку по ярлику/кнопці панель мовчить. */
-try {
-  window.addEventListener("focus", () => {
-    activatePanelEngine();
-    if (Date.now() - BOOT_TIME < 2500) return;
-    if (getDocument()) openWorkspaceOnce();
-  });
-  document.addEventListener("focusin", () => {
-    activatePanelEngine();
-    if (Date.now() - BOOT_TIME < 2500) return;
-    if (getDocument()) openWorkspaceOnce();
+    openWorkspaceOnce("показ панелі RS");
   });
 } catch (_) {}
 /* Клік будь-де по картці запускача = «відкрити ретуш» (крім кнопки «⟳ Рушій»):
@@ -2486,5 +2469,5 @@ peoplePanel = require("./workflow_panel.js").createPeoplePanel({
 $("findFacesButton").textContent = "BiRefNet · загальна маска";
 $("autoPresetToggle").checked = false;
 $("autoPresetToggle").disabled = true;
-$("autoPresetToggle").title = "У 2.0.21 стартовий пресет задається профілем вибраної людини; авто-пресет працює під кадр (дальній план = верх голови і пальці ніг у кадрі).";
+$("autoPresetToggle").title = "У 2.0.22 стартовий пресет задається профілем вибраної людини; авто-пресет працює під кадр (дальній план = верх голови і пальці ніг у кадрі).";
 peoplePanel.render();

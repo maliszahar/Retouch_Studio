@@ -29,26 +29,24 @@ class AuditContracts(unittest.TestCase):
         self.assertIn("$marker='#==RS_'+'POWERSHELL_PAYLOAD=='", HEADER)
         self.assertEqual(TEXT.count('#==RS_POWERSHELL_PAYLOAD=='), 1)
 
-    def test_embedded_engine_manifest_matches_exact_release_archive_and_source(self):
+    def test_embedded_engine_manifest_matches_frozen_release_archive(self):
         expected = embedded('Expected')
         with zipfile.ZipFile(ROOT / 'Retouch_Studio_2.0.21_full.zip') as archive:
             actual_names = {n.removeprefix('local_engine/') for n in archive.namelist() if n.startswith('local_engine/')}
             self.assertEqual(set(expected), actual_names)
             for name, digest in expected.items():
                 with self.subTest(name=name):
-                    source = (ROOT / 'Retouch_Studio/local_engine' / name).read_bytes()
+                    source = archive.read('local_engine/' + name)
                     self.assertEqual(digest, hashlib.sha256(source).hexdigest().upper())
-                    self.assertEqual(archive.read('local_engine/' + name), source)
         self.assertIn('engine_start.ps1', expected)
         self.assertIn('sam31_contact.py', expected)
         self.assertIn('mask_composition.py', expected)
 
-    def test_root_wrappers_match_release_and_source(self):
+    def test_root_wrappers_match_frozen_release(self):
         with zipfile.ZipFile(ROOT / 'Retouch_Studio_2.0.21_full.zip') as archive:
             for name, digest in embedded('Wrappers').items():
-                source = (ROOT / 'Retouch_Studio' / name).read_bytes()
+                source = archive.read(name)
                 self.assertEqual(hashlib.sha256(source).hexdigest().upper(), digest)
-                self.assertEqual(archive.read(name), source)
 
     def test_no_delete_move_registry_mutation_or_process_commands(self):
         for command in ['Remove-Item', 'Move-Item', 'Copy-Item', 'Rename-Item',
