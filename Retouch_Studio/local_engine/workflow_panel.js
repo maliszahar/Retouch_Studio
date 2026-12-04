@@ -1,4 +1,4 @@
-/* 2.0.18 — контекстно-залежна панель перевірки масок.
+/* 2.0.19 — контекстно-залежна панель перевірки масок.
    Жодна «глуха» кнопка: кнопки з'являються/прибираються за станом.
    Ні запису пікселів, ні прямокутних зон. */
 const { WorkflowState, personMarkerPositions, markerHitsHead, markerTouchesMasks } = require("./workflow_state.js");
@@ -159,6 +159,7 @@ function createPeoplePanel(api) {
       const samPhases = {"sam31.phase_verify":"SAM 3.1 · перевірка моделі / CUDA…",
         "sam31.phase_loading":"SAM 3.1 · завантаження моделі…",
         "sam31.phase_inference":"SAM 3.1 · розділення людей на CUDA…",
+        "sam31.phase_contact":"SAM 3.1 · детальне уточнення контакту людей…",
         "sam31.phase_export":"SAM 3.1 · обмеження масок і повернення у плагін…"};
       const phaseEvent = events.filter(event => samPhases[event.stage]).pop();
       if (phaseEvent) { current.label = samPhases[phaseEvent.stage]; activity(current.label); }
@@ -423,7 +424,7 @@ function createPeoplePanel(api) {
     if ($("workflowReview")) $("workflowReview").textContent = s && s.reviewVisible
       ? "Повернути маску людини" : "Показати пропуски / перетини";
     if ($("workflowCoverage")) $("workflowCoverage").textContent = hasVariant
-      ? (review ? `Нерозподілено: ${review.unassigned_pixels} пікс.; перетин: ${review.overlap_pixels} пікс.${Number.isFinite(review.restored_pixels) ? ` Відновлено біля зовнішнього краю: ${review.restored_pixels} пікс.` : ""} Перевірка: червоне — пропуски, жовте — перетини. Нуль пропусків не доводить правильність рук.`
+      ? (review ? `Нерозподілено: ${review.unassigned_pixels} пікс.; перетин: ${review.overlap_pixels} пікс.${Number.isFinite(review.restored_pixels) ? ` Відновлено біля зовнішнього краю: ${review.restored_pixels} пікс.` : ""} ${Number.isFinite(review.contact_attempted) ? ` SAM-контакт: перевірено ${review.contact_attempted}, прийнято ${review.contact_accepted}; змінено ${review.contact_changed_pixels} пікс.` : ""} Перевірка: червоне — пропуски, жовте — перетини. Нуль пропусків не доводить правильність рук.`
         : "Після ручної зміни кількості перевірте маски кожної людини. Автоперерозподілу немає.") : "";
 
     // Повернення до перевірки кількості

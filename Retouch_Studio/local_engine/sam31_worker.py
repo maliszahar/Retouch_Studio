@@ -1,4 +1,4 @@
-"""Retouch Studio 2.0.18 — SAM 3.1 child in existing test venv; photos only in RAM."""
+"""Retouch Studio 2.0.19 — SAM 3.1 child in existing test venv; photos only in RAM."""
 import os
 import sys
 import time
@@ -48,7 +48,7 @@ def infer(predictor, image):
         request({'type':'close_session','session_id':session})
 
 
-def export_people(rgb, general, ids, masks, scores):
+def export_people(rgb, general, ids, masks, scores, patches=None, contact_audit=None):
     # Full document coordinates. Nearest-neighbor restores binary masks, without
     # implying that small fingers were inferred at the full document resolution.
     import cv2
@@ -59,6 +59,8 @@ def export_people(rgb, general, ids, masks, scores):
         from mask_composition import recover_outer_fringe
         native_masks = [cv2.resize(mask.astype(np.uint8),(width,height),interpolation=cv2.INTER_NEAREST).astype(bool)
                         for mask in masks]
+        from sam31_contact import apply_contact_patches
+        native_masks, contact_changed = apply_contact_patches(native_masks, general, patches or [])
         composed, composition = recover_outer_fringe(general, native_masks)
         del native_masks
         for obj_id,full,score in zip(ids,composed,scores):
@@ -68,10 +70,14 @@ def export_people(rgb, general, ids, masks, scores):
         people.sort(key=lambda person:person['head']['x'])
         review=coverage_reply(general,clipped, include_overlay=True)
         review["restored_pixels"] = composition["restored_pixels"]
-    return {'people':people,'review':review,'composition':composition,'model':'SAM31','device':'CUDA',
+        if contact_audit is not None:
+            review.update(contact_attempted=contact_audit['attempted'],contact_accepted=contact_audit['accepted'],
+                          contact_changed_pixels=contact_changed)
+        emit('sam31.contact_changed_pixels',0,count=contact_changed)
+    return {'people':people,'review':review,'composition':composition,'contact':dict(contact_audit or {}, changed_pixels=contact_changed),'model':'SAM31','device':'CUDA',
             'processed_width':int(masks.shape[2]),'processed_height':int(masks.shape[1]),
             'source_width':width,'source_height':height,
-            'note':'SAM 3.1: до 4 людей, копія до 2048 px; маски у координатах повного фото; короткі зовнішні пропуски далеко від інших людей відновлюються з alpha BiRefNet. Межі контакту не розширюються. Нерозподілені пікселі й перетини лише підраховуються, не призначаються автоматично. Це не перевірка правильності рук; невидимі частини тіла не відновлюються.'}
+            'note':'SAM 3.1: до 4 людей, копія до 2048 px; маски у координатах повного фото; короткі зовнішні пропуски далеко від інших людей відновлюються з alpha BiRefNet. Контакт перевіряється додатковими кадрами SAM; зміни приймаються лише після зіставлення двох людей за опорними ділянками. Нерозподілені пікселі й перетини лише підраховуються, не призначаються автоматично. Це не перевірка правильності рук; невидимі частини тіла не відновлюються.'}
 
 
 def run(payload):
@@ -97,9 +103,15 @@ def run(payload):
         with torch.inference_mode(),torch.autocast('cuda',dtype=torch.bfloat16):
             ids,masks,scores=infer(predictor,image)
         torch.cuda.synchronize()
+    from sam31_contact import refine_contacts
+    report_progress(65);emit('sam31.phase_contact',0)
+    with span('sam31.contact_total'):
+        with torch.inference_mode(),torch.autocast('cuda',dtype=torch.bfloat16):
+            patches,contact_audit=refine_contacts(rgb,general,masks,lambda crop:infer(predictor,crop))
+        torch.cuda.synchronize()
     emit('sam31.peak_allocated_vram',0,bytes=int(torch.cuda.max_memory_allocated()))
     report_progress(80);emit('sam31.phase_export',0)
-    result=export_people(rgb,general,ids,masks,scores)
+    result=export_people(rgb,general,ids,masks,scores,patches,contact_audit)
     report_progress(100)
     return result
 

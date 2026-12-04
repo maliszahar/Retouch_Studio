@@ -167,7 +167,7 @@ const { createPeoplePanel, profilePreset } = require(path.join(ENGINE, "workflow
           state: "done",
           result: {
             model: "SAM31",
-            review: {unassigned_pixels:3, overlap_pixels:2, restored_pixels:10, overlay:"DIAGNOSTIC_RED_YELLOW"},
+            review: {unassigned_pixels:3, overlap_pixels:2, restored_pixels:10, contact_attempted:2, contact_accepted:1, contact_changed_pixels:36, overlay:"DIAGNOSTIC_RED_YELLOW"},
             people: [0.1, 0.3, 0.55, 0.8].map((x, idx) => ({
               mask: `M_P${idx + 1}`, overlay: `OV_M_${idx + 1}`, width: 400, height: 500, empty: false,
               maskCoverage:{cols:1,rows:1,width:400,height:500,cells:["0"]}, head: { x, y: 0.15, w: 0.12, h: 0.14 },
@@ -241,6 +241,7 @@ const { createPeoplePanel, profilePreset } = require(path.join(ENGINE, "workflow
   assert.strictEqual(overlayEl().src,"data:image/png;base64,DIAGNOSTIC_RED_YELLOW");
   assert.strictEqual(panel.getState().person().mask,"M_P1");
   assert(els.workflowCoverage.textContent.includes("10"));
+  assert(els.workflowCoverage.textContent.includes("SAM-контакт: перевірено 2, прийнято 1; змінено 36"));
   els.workflowMarkers.children[1].trigger("click");
   assert.strictEqual(overlayEl().src,"data:image/png;base64,OV_M_2");
   assert.strictEqual(panel.getState().reviewVisible,false);

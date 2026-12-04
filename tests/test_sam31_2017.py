@@ -353,6 +353,6 @@ def test_current_package_contains_sam_adapter_without_private_runtime():
     root=ENGINE.parents[1]
     with zipfile.ZipFile(root/f'Retouch_Studio_{version}_full.zip') as archive:
         names=set(archive.namelist())
-        expected={'local_engine/'+name for name in ('mask_composition.py','sam31_worker.py','sam31_model.py','sam31_gpu_probe.py','sam31_runtime.py','CONFIGURE_SAM31.bat','configure_sam31.ps1')}
+        expected={'local_engine/'+name for name in ('sam31_contact.py','mask_composition.py','sam31_worker.py','sam31_model.py','sam31_gpu_probe.py','sam31_runtime.py','CONFIGURE_SAM31.bat','configure_sam31.ps1')}
         assert expected<=names
         assert not any(name.endswith(('.pt','.onnx')) or '/runtime/' in name or name.endswith('sam31_config.json') or '.sam31_cache/' in name for name in names)
