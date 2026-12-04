@@ -25,11 +25,13 @@ let currentDocument = null;
 let previewImage = null;          // {width, height} джерела прев’ю
 /* НОМЕР ЗБІРКИ: виден у заголовку вікна і в чіпі рушія — щоб завжди було
    видно, яка збірка встановлена (легко перевірити перед відкатом на стару). */
-const BUILD_VERSION = "2.0.22";
+const BUILD_VERSION = "2.0.23";
 let peoplePanel = null;
 let previewDocId = null;
 // Новий протокол масок потребує відповідного рушія.
-const COMPATIBLE_ENGINE_BUILDS = ["2.0.22"];
+// These releases have byte-identical server/workflow code after version metadata
+// normalization (archive regression test). Never accept arbitrary older builds.
+const COMPATIBLE_ENGINE_BUILDS = ["2.0.23", "2.0.22", "2.0.21"];
 let originalPreviewURI = null;    // dataURI/BlobURL оригіналу (ДО ретуші)
 let retouchedPreviewURI = null;   // dataURI композита з шарами ретуші (ПІСЛЯ)
 let previewIsRetouched = false;   // що зараз показано у вікні плагіна
@@ -42,8 +44,8 @@ const engineActivation = new (require("./engine_connection.js").PanelEngineActiv
   launch: () => startEngineFromPanel(),
   onError: error => diag("ЗАПУСК ПРИ ВІДКРИТТІ: " + errorText(error))
 });
-function activatePanelEngine() {
-  if (document.visibilityState === "hidden") return;
+function activatePanelEngine(fromHost = false) {
+  if (!fromHost && document.visibilityState === "hidden") return;
   return engineActivation.show();
 }
 let engineStartupText = "Перевіряю рушій…";
@@ -354,7 +356,7 @@ async function tryEngineUrl(base, milliseconds) {
     })(), milliseconds, "Перевірка рушія: час очікування вичерпано");
     let data = {};
     try { data = JSON.parse(text); } catch (_) { data = {}; }
-    return { base, ok: response.ok && data.ok === true && data.service === "retouch-studio-local-engine", status: response.status, ms: Date.now() - started, body: text.slice(0, 100), device: data.device || null, engineBuild: data.engine_build || null, ready: data.ready === true, startupError: data.startup_error || null };
+    return { base, ok: response.ok && data.ok === true && data.service === "retouch-studio-local-engine", status: response.status, ms: Date.now() - started, body: text.slice(0, 100), device: data.device || null, engineBuild: data.engine_build || null, engineDir: data.engine_dir || null, ready: data.ready === true, startupError: data.startup_error || null };
   } catch (error) {
     return { base, ok: false, ms: Date.now() - started, error: `${error && error.name ? error.name : "?"}: ${error && error.message ? error.message : String(error)}` };
   } finally {
@@ -378,7 +380,7 @@ function updateEngineUi() {
     (connection.state === "offline" ? "Рушій вимкнений. Відкриття ретуші або кнопка «Запустити рушій» запускає його приховано." :
      connection.state === "launching" ? "Запит запуску передано Windows. Очікую відповідь до 150 с — запуск ще не підтверджено." :
      connection.state === "stalled" ? "Сервер відповідає, але ще не готовий. Перевірте engine_launcher.log та engine_log.txt у папці рушія." :
-     connection.state === "mismatch" ? "Панель і рушій різних версій. Оновіть файли local_engine та перезапустіть рушій." :
+     connection.state === "mismatch" ? `Панель ${BUILD_VERSION} / рушій ${engineBuild || "невідома версія"}. Потрібен рушій ${COMPATIBLE_ENGINE_BUILDS.join(", ")}; оновіть local_engine та зупиніть старий процес через STOP_LOCAL_ENGINE.bat.` :
      "Стан локального рушія: " + connection.label);
   const miniHint = $("engineMiniHint");
   if (miniHint) { miniHint.textContent = hint; miniHint.style.display = connection.showStart ? "block" : "none"; }
@@ -495,6 +497,10 @@ async function probeEngineInner(verbose, milliseconds = 3000) {
         ? `  ✓ ${r.base}/health → HTTP ${r.status}, ${r.ms} мс — ЦЯ АДРЕСА ПРАЦЮЄ`
         : `  ✗ ${r.base} → ${r.error || `HTTP ${r.status} · ${r.body || "без тіла"}`}`);
     });
+    if (reachable) {
+      diag(`Версії: панель ${BUILD_VERSION}; рушій ${reachable.engineBuild || "невідома"}; сумісність: ${compatible ? "так" : "ні"}; готовність: ${reachable.ready ? "так" : "ні"}.`);
+      diag(`Папка живого рушія: ${reachable.engineDir || "сервер не повідомив"}`);
+    }
     if (!localEngineReady) {
       const now = Date.now();
       if (reachable) {
@@ -1945,7 +1951,7 @@ try {
   diag(`Коліщатко недоступне (${errorText(error)}) — масштабуйте гарячими клавішами Ctrl+- / Ctrl+`);
 }
 
-/* 2.0.22: основний шлях — click на стабільному прозорому колі у фреймі фото.
+/* 2.0.23: основний шлях — click на стабільному прозорому колі у фреймі фото.
    Немає document capture або вибору на down; запасний hit-test лише на click. */
 function handlePersonMarkerEvent(event) {
   if (event.type !== "click" || !peoplePanel || !isWorkspaceOpen()) return false;
@@ -2108,7 +2114,7 @@ async function ensureEngineReady() {
     // request failed» без пояснення. Тому блокуємо виклик із зрозумілою
     // повідомленням, якщо версія не супадає.
     if (engineBuild && COMPATIBLE_ENGINE_BUILDS.indexOf(engineBuild) === -1) {
-      throw new Error(`Рушій на порту 8765 — версія ${engineBuild}, а потрібна ${COMPATIBLE_ENGINE_BUILDS[0]}. Оновіть усю local_engine до 2.0.22, один раз зупиніть старий рушій через STOP_LOCAL_ENGINE.bat і перевідкрийте панель для нового запуску.`);
+      throw new Error(`Рушій на порту 8765 — версія ${engineBuild}, а потрібна ${COMPATIBLE_ENGINE_BUILDS[0]}. Оновіть усю local_engine до 2.0.23, один раз зупиніть старий рушій через STOP_LOCAL_ENGINE.bat і перевідкрийте панель для нового запуску.`);
     }
     return;
   }
@@ -2117,7 +2123,7 @@ async function ensureEngineReady() {
     throw new Error("рушій ще не готовий — дочекайтесь запуску при відкритті панелі або натисніть «Запустити рушій». Одноразове налаштування: REGISTER_START_BUTTON.bat; це не автозапуск Windows");
   }
   if (engineBuild && COMPATIBLE_ENGINE_BUILDS.indexOf(engineBuild) === -1) {
-    throw new Error(`Рушій на порту 8765 — версія ${engineBuild}, а потрібна ${COMPATIBLE_ENGINE_BUILDS[0]}. Оновіть усю local_engine до 2.0.22, один раз зупиніть старий рушій через STOP_LOCAL_ENGINE.bat і перевідкрийте панель для нового запуску.`);
+    throw new Error(`Рушій на порту 8765 — версія ${engineBuild}, а потрібна ${COMPATIBLE_ENGINE_BUILDS[0]}. Оновіть усю local_engine до 2.0.23, один раз зупиніть старий рушій через STOP_LOCAL_ENGINE.bat і перевідкрийте панель для нового запуску.`);
   }
 }
 function collectSettingsSnapshot() {
@@ -2337,6 +2343,15 @@ try {
    Стан рушія і так видно: чіп у верхній панелі вікна ретуші та міні-кнопка
    «⟳ Рушій» у запускачі; авто-опитування триває у фоні незалежно від того,
    відкритий великий екран чи ні. */
+const {PanelLifecycle, registerPanelLifecycle} = require("./panel_lifecycle.js");
+let panelDomReady = false;
+let uxpPanelHooksRegistered = false;
+const panelLifecycle = new PanelLifecycle({
+  open: () => openWorkspaceOnce("UXP panel.show"),
+  activate: () => activatePanelEngine(true),
+  hide: () => engineActivation.hide(),
+  onError: error => diag("ПАНЕЛЬ UXP: " + errorText(error))
+});
 const BOOT_TIME = Date.now();
 let autoOpenInFlight = false;
 let panelWasHidden = false; // initial host restoration is not a user opening
@@ -2364,6 +2379,7 @@ async function openWorkspaceOnce(reason) {
 }
 
 function bootPanel() {
+  if (panelDomReady) return;
   try {
     const launcher = document.querySelector(".launcher");
     if (launcher) launcher.style.display = "flex";
@@ -2378,7 +2394,9 @@ function bootPanel() {
     if (ws) { ws.style.display = "none"; ws.classList.remove("open"); }
     document.body.classList.remove("ws-open");
     panelWasHidden = false;
-    diag("Панель готова. Очікую натискання значка RS або «Відкрити ретуш». Саме фото та фокус вікна не відкривають ретуш.");
+    panelDomReady = true;
+    panelLifecycle.ready();
+    diag("Панель готова. UXP panel.show відкриває ретуш без другого натискання. Фото, фокус і таймери самі її не відкривають.");
   } catch (error) {
     diag(`АВТОСТАРТ: ${errorText(error)}`);
   }
@@ -2391,6 +2409,7 @@ else window.addEventListener("load", bootPanel);
    НІКОЛИ не відкриває робоче вікно і не запускає сервер. */
 try {
   document.addEventListener("visibilitychange", () => {
+    if (uxpPanelHooksRegistered) return; // native lifecycle is authoritative
     if (document.visibilityState !== "visible") {
       panelWasHidden = true;
       engineActivation.hide();
@@ -2469,5 +2488,16 @@ peoplePanel = require("./workflow_panel.js").createPeoplePanel({
 $("findFacesButton").textContent = "BiRefNet · загальна маска";
 $("autoPresetToggle").checked = false;
 $("autoPresetToggle").disabled = true;
-$("autoPresetToggle").title = "У 2.0.22 стартовий пресет задається профілем вибраної людини; авто-пресет працює під кадр (дальній план = верх голови і пальці ніг у кадрі).";
+$("autoPresetToggle").title = "У 2.0.23 стартовий пресет задається профілем вибраної людини; авто-пресет працює під кадр (дальній план = верх голови і пальці ніг у кадрі).";
 peoplePanel.render();
+
+/* Official manifest-v5 lifecycle; register once, after all panel code is ready.
+   show() only queues work and returns immediately, never waits for /health. */
+try {
+  uxpPanelHooksRegistered = registerPanelLifecycle(
+    require("uxp").entrypoints, "retouchStudioPanel", panelLifecycle
+  );
+  if (!uxpPanelHooksRegistered) diag("UXP panel.show недоступний: запасний вхід — «Відкрити ретуш».");
+} catch (error) {
+  diag("Реєстрація UXP panel.show: " + errorText(error));
+}

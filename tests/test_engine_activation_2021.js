@@ -47,7 +47,7 @@ const deferred=()=>{let resolve;const promise=new Promise(r=>resolve=r);return {
     startEngineFromPanel:async()=>{external++;},diag(){},errorText:e=>e.message,
     document:{visibilityState:'hidden',addEventListener:(event,callback)=>{docListeners[event]=callback;}},
     window:{addEventListener:(event,callback)=>{windowListeners[event]=callback;}},
-    require:()=>({PanelEngineActivation}),BOOT_TIME:Date.now()-5000,panelWasHidden:false,getDocument:()=>null,openWorkspaceOnce(){}};
+    require:()=>({PanelEngineActivation}),BOOT_TIME:Date.now()-5000,panelWasHidden:false,uxpPanelHooksRegistered:false,getDocument:()=>null,openWorkspaceOnce(){}};
   vm.createContext(context);
   vm.runInContext(main.slice(main.indexOf('const engineActivation ='),main.indexOf('let engineStartupText =')),context);
   vm.runInContext(main.slice(main.indexOf('/* Перехід панелі hidden'),main.indexOf('/* Клік будь-де по картці')),context);

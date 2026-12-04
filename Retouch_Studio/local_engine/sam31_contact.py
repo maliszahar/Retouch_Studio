@@ -1,4 +1,4 @@
-"""Retouch Studio 2.0.22: automatic higher-detail SAM passes at person contacts.
+"""Retouch Studio 2.0.23: automatic higher-detail SAM passes at person contacts.
 
 Same already-loaded predictor; fresh RAM-only image sessions, no points, new
 models, downloads, photo files or anatomical/skin-colour heuristics. Crop IDs

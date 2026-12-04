@@ -9,7 +9,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 ENGINE = ROOT / 'Retouch_Studio/local_engine'
 VERSION = json.loads((ENGINE / 'manifest.json').read_text())['version']
-FILES = ['engine_start.ps1', 'engine_control.ps1', 'register_engine.ps1',
+FILES = ['panel_lifecycle.js', 'engine_start.ps1', 'engine_control.ps1', 'register_engine.ps1',
          'engine_connection.js', 'START_LOCAL_ENGINE.bat',
          'REGISTER_START_BUTTON.bat', 'STOP_LOCAL_ENGINE.bat']
 
@@ -40,3 +40,19 @@ def test_package_also_replaces_obsolete_root_bats(name):
         assert ('call "%~dp0local_engine\\' + name + '"').encode() in wrapper
         assert b'reg import' not in wrapper.lower()
         assert b'Stop-Process' not in wrapper
+
+
+@pytest.mark.parametrize('old_version', ['2.0.21', '2.0.22'])
+def test_compatibility_allowlist_is_backed_by_identical_runtime_code(old_version):
+    """UI-only patches must not needlessly reject an identical engine protocol."""
+    import re
+    main = (ENGINE / 'main.js').read_text()
+    builds = json.loads(re.search(r'const COMPATIBLE_ENGINE_BUILDS = (\[[^\n]+\]);', main)[1])
+    assert old_version in builds
+    with zipfile.ZipFile(ROOT / f'Retouch_Studio_{old_version}_full.zip') as old:
+        for name in ['server.py', 'people_workflow.py', 'people_worker.py',
+                     'sam31_worker.py', 'sam31_runtime.py', 'sam31_model.py',
+                     'sam31_contact.py', 'sam31_gpu_probe.py', 'mask_composition.py']:
+            baseline = old.read('local_engine/' + name).decode().replace(old_version, 'VERSION')
+            current = (ENGINE / name).read_text().replace(VERSION, 'VERSION')
+            assert current == baseline, name

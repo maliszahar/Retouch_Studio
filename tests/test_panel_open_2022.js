@@ -11,6 +11,7 @@ const version=JSON.parse(fs.readFileSync('Retouch_Studio/local_engine/manifest.j
   let time=0,doc=null,opens=0,launches=0,previews=0,probes=0,syncs=0;
   let timer;
   const context={$,BUILD_VERSION:version,BOOT_TIME:0,panelWasHidden:false,autoOpenInFlight:false,
+    panelDomReady:false,uxpPanelHooksRegistered:false,panelLifecycle:{ready(){}},
     engineActivation:{hide(){}},activatePanelEngine:()=>{launches++;},
     diag(){},errorText:e=>e.message,
     document:{visibilityState:'visible',body:{classList:{remove(){}}},

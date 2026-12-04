@@ -1,4 +1,4 @@
-"""Retouch Studio 2.0.22: conservative BiRefNet contour recovery, NOT new inference.
+"""Retouch Studio 2.0.23: conservative BiRefNet contour recovery, NOT new inference.
 
 SAM determines ownership. BiRefNet supplies the alpha value of every exported
 pixel. Repair ONLY short, connected, unassigned outer fringes away from other
