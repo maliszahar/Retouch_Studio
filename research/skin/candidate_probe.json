@@ -1,0 +1,145 @@
+{
+  "status": "research_only_not_integrated",
+  "application_version_unchanged": "2.0.32",
+  "repository": "https://github.com/Kazuhito00/Skin-Clothes-Hair-Segmentation-using-SMP",
+  "revision": "043fc08bf0ed845b36485a115085104c6459cbc4",
+  "license": "MIT as declared for repository; ONNX files are included there; no separate model license found in reviewed README/LICENSE; training data private, no independent provenance audit",
+  "output_semantics": {
+    "type": "three independent sigmoid probabilities, not softmax classes",
+    "channels": [
+      "skin",
+      "clothes",
+      "hair"
+    ],
+    "skin_channel": 0,
+    "dataset_skin_label": 1
+  },
+  "models": [
+    {
+      "name": "DeepLabV3Plus MobileNetV3 small 1366",
+      "path": "02.model/DeepLabV3Plus(timm-mobilenetv3_small_100)_1366_2.16M_0.8297/best_model_simplifier.onnx",
+      "bytes": 8671872,
+      "git_blob": "43c8e95fc3723b63f046c950631c282a523bf4f9",
+      "sha256": "ccdbbc56bb6b6fc665e2d51dfda31c58707229e271b3753aa2b446c720d73324"
+    },
+    {
+      "name": "DeepLabV3Plus MobileNetV3 large 1366",
+      "path": "02.model/DeepLabV3Plus(timm-mobilenetv3_large_100)_1366_4.71M_0.8606/best_model_simplifier.onnx",
+      "bytes": 18842623,
+      "git_blob": "c09ef24224fc5d56c3500406530bddee1eb2b950",
+      "sha256": "a029ad09c8ee74e3cab17bd58c79c2e28d0bb45b03a0de8dd3614bebe6ef84b3"
+    }
+  ],
+  "runtime_sanity": {
+    "onnxruntime": "1.32.0",
+    "python": "3.11.2",
+    "results": [
+      {
+        "variant": "small",
+        "input_shape": [
+          1,
+          3,
+          512,
+          512
+        ],
+        "output_shape": [
+          1,
+          3,
+          512,
+          512
+        ],
+        "providers": [
+          "CPUExecutionProvider"
+        ],
+        "load_ms": 27.0,
+        "warm_median_ms": 28.1,
+        "range": [
+          0.0,
+          1.4901161193847656e-07
+        ],
+        "scope": "synthetic zero input, Linux CPU, 2 threads; not quality or Windows/RTX performance"
+      },
+      {
+        "variant": "large",
+        "input_shape": [
+          1,
+          3,
+          512,
+          512
+        ],
+        "output_shape": [
+          1,
+          3,
+          512,
+          512
+        ],
+        "providers": [
+          "CPUExecutionProvider"
+        ],
+        "load_ms": 51.7,
+        "warm_median_ms": 43.1,
+        "range": [
+          0.0,
+          1.9073486328125e-06
+        ],
+        "scope": "synthetic zero input, Linux CPU, 2 threads; not quality or Windows/RTX performance"
+      }
+    ]
+  },
+  "author_sample": {
+    "source_image_path": "01.dataset/image/000335.png",
+    "annotation_path": "01.dataset/annotation/000335.png",
+    "warning": "May overlap training data. No independent accuracy claims. Not a user image. Contains hands but no abdomen validation. Images not redistributed.",
+    "results": [
+      {
+        "variant": "small",
+        "threshold": 0.5,
+        "skin_channel": 0,
+        "skin_pixels": 22177,
+        "true_positive": 19849,
+        "false_positive": 2328,
+        "false_negative": 1071,
+        "iou": 0.8538,
+        "precision": 0.895,
+        "recall": 0.9488,
+        "single_pass_ms": 43.3,
+        "scope": "author-provided sample with possible training overlap; NOT independent validation or family photograph"
+      },
+      {
+        "variant": "large",
+        "threshold": 0.5,
+        "skin_channel": 0,
+        "skin_pixels": 21245,
+        "true_positive": 19689,
+        "false_positive": 1556,
+        "false_negative": 1231,
+        "iou": 0.876,
+        "precision": 0.9268,
+        "recall": 0.9412,
+        "single_pass_ms": 57.6,
+        "scope": "author-provided sample with possible training overlap; NOT independent validation or family photograph"
+      }
+    ]
+  },
+  "mediapipe": {
+    "status": "source_reviewed_only_not_executed",
+    "source": "https://github.com/google-ai-edge/mediapipe-samples/blob/249022c4bdbd3f4dbbf5502462c973f3fa0f85a6/examples/image_segmentation/ios/README.md",
+    "model": "selfie_multiclass_256x256.tflite",
+    "labels": [
+      "background",
+      "hair",
+      "body-skin",
+      "face-skin",
+      "clothes",
+      "others"
+    ],
+    "official_expected_sha256": "c6748b1253a99067ef71f7e26ca71096cd449baefa8f101900ea23016507e0e0",
+    "expected_bytes": 16371837,
+    "download_status": "GitHub copies inspected resolve to LFS pointers, not executable model binary. Do not load the pointer as a TFLite model.",
+    "model_license": "Not verified separately from Apache-2.0 sample code; do not equate the two."
+  },
+  "user_photos_uploaded": false,
+  "user_photos_processed": false,
+  "plugin_changed": false,
+  "windows_cuda_tested": false
+}
