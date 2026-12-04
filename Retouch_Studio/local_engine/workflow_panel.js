@@ -1,4 +1,4 @@
-/* 2.0.25 — контекстно-залежна панель перевірки масок.
+/* 2.0.26 — контекстно-залежна панель перевірки масок.
    Жодна «глуха» кнопка: кнопки з'являються/прибираються за станом.
    Ні запису пікселів, ні прямокутних зон. */
 const { WorkflowState, personMarkerPositions, markerHitsHead, markerTouchesMasks } = require("./workflow_state.js");
@@ -15,6 +15,36 @@ function profilePreset(profile) {
   if (profile === "man") { sliders.smoothingOut = 25; sliders.textureOut = 95; }
   if (profile === "child") { sliders.smoothingOut = 15; sliders.textureOut = 95; }
   return {sliders, mix:100, zones:{skinAllOn:true, faceOn:true, neckOn:true, handsOn:true, legsOn:true}};
+}
+
+/* Readouts are persistent sidebar content, never hover-only .hint text. */
+function diagnosticReadout(diagnostic, view, people) {
+  if (!diagnostic) return {summary:"", legend:""};
+  const report = diagnostic.box_experiment;
+  const reasons = {matched:"зіставлено", empty:"немає виявлень", anchors:"недостатньо опор",
+    mapping:"неоднозначне зіставлення", out_of_memory:"бракує пам’яті",
+    invalid_output:"некоректний вихід моделі", api_rejected:"API відхилив запит",
+    inference_failed:"збій обчислення"};
+  let summary = "";
+  if (report) {
+    if (report.status === "skipped_single") summary = "Рамки пропущено: потрібно щонайменше дві людини.";
+    else {
+      summary = `Рамки: спроб ${report.attempted}; зіставлено ${report.matched}; відхилено ${report.rejected}; збоїв ${report.failed}.`;
+      (report.results || []).forEach(result => {
+        const index = people.findIndex(person => person.sam31_id === result.sam31_id);
+        const label = index >= 0 ? `Людина №${index+1}` : "Виявлення поза фінальним списком";
+        summary += `\n${label}: ${reasons[result.reason] || "невідомий результат"}.`;
+      });
+    }
+    summary += "\nЕксперимент НЕ застосовано до робочих масок.";
+  }
+  const note = report
+    ? "Знімок до ручних правок. Колір не доводить правильність власника руки."
+    : diagnostic.note || "";
+  const description = view && view.key === "boxes"
+    ? "Лише зіставлені експериментальні маски. №1 — блакитний; №2 — рожевий; №3 — фіолетовий; №4 — помаранчевий. Жовте — перетин. Відсутній колір може означати відхилене зіставлення."
+    : view && view.legend || "Оберіть етап, щоб порівняти маски. Початковий SAM тут уже після внутрішньої обробки.";
+  return {summary, legend:description + " " + note};
 }
 
 function createPeoplePanel(api) {
@@ -435,9 +465,16 @@ function createPeoplePanel(api) {
     }
     if (diagnosticSelect) diagnosticSelect.value = s && s.diagnosticKey || "";
     const diagnosticView = views.find(view => view.key === s.diagnosticKey);
-    if ($("workflowDiagnosticLegend")) $("workflowDiagnosticLegend").textContent = diagnostic
-      ? (diagnosticView ? diagnosticView.legend + " " : "") + diagnostic.note +
-        (views.some(view => view.key.indexOf("contact_") === 0) ? "" : " Контактних кадрів не заплановано.") : "";
+    const readout = diagnosticReadout(diagnostic, diagnosticView, people);
+    [["workflowDiagnosticSummary", readout.summary], ["workflowDiagnosticLegend", diagnostic
+      ? readout.legend + (views.some(view => view.key.indexOf("contact_") === 0)
+        ? "" : " Контактних кадрів не заплановано.") : ""]].forEach(([id, text]) => {
+      const element = $(id);
+      if (element) {
+        element.textContent = text;
+        element.style.display = text ? "block" : "none";
+      }
+    });
     const review = hasVariant && s.variant().review;
     show("workflowReview", !!(review && review.overlay));
     if ($("workflowReview")) $("workflowReview").textContent = s && s.reviewVisible
@@ -445,6 +482,8 @@ function createPeoplePanel(api) {
     if ($("workflowCoverage")) $("workflowCoverage").textContent = hasVariant
       ? (review ? `Нерозподілено: ${review.unassigned_pixels} пікс.; перетин: ${review.overlap_pixels} пікс.${Number.isFinite(review.restored_pixels) ? ` Відновлено біля зовнішнього краю: ${review.restored_pixels} пікс.` : ""} ${Number.isFinite(review.contact_attempted) ? ` SAM-контакт: перевірено ${review.contact_attempted}, прийнято ${review.contact_accepted}; змінено ${review.contact_changed_pixels} пікс.` : ""} Перевірка: червоне — пропуски, жовте — перетини. Нуль пропусків не доводить правильність рук.`
         : "Після ручної зміни кількості перевірте маски кожної людини. Автоперерозподілу немає.") : "";
+
+    if ($("workflowCoverage")) $("workflowCoverage").style.display = hasVariant ? "block" : "none";
 
     // Повернення до перевірки кількості
     show("workflowBack", hasVariant && phase !== "auto");
@@ -569,6 +608,8 @@ function createPeoplePanel(api) {
     await job("sam31", s, {mask:s.general.mask, diagnostics:true, box_experiment:true}, inst => {
       s.confirmGeneral();
       s.addVariant("SAM31", inst);
+      const readout = diagnosticReadout(inst.diagnostics, null, s.people());
+      if (readout.summary) log("ПЕРЕВІРКА РАМОК: " + readout.summary);
       render();
       showMarkers(true);
       notify(inst.people.length
@@ -832,4 +873,4 @@ function createPeoplePanel(api) {
   };
 }
 
-module.exports = {createPeoplePanel, profilePreset};
+module.exports = {createPeoplePanel, profilePreset, diagnosticReadout};

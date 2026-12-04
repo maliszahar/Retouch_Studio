@@ -126,3 +126,27 @@ def test_package_contains_diagnostics_and_exact_current_sources():
     with zipfile.ZipFile(ENGINE.parents[1]/f'Retouch_Studio_{version}_full.zip') as z:
         for name in ('sam31_diagnostics.py','sam31_contact.py','sam31_worker.py','workflow_state.js','workflow_panel.js'):
             assert z.read('local_engine/'+name)==(ENGINE/name).read_bytes()
+
+
+def test_readouts_are_inside_sidebar_not_hidden_hints_or_collapsed_troubleshooting():
+    from test_compact_ui_2011 import Structure
+    ui=Structure((ENGINE/'index.html').read_text())
+    for name in ('workflowDiagnosticSummary','workflowDiagnosticLegend','workflowCoverage','workflowDiagnosticNotice'):
+        item=ui.ids[name]
+        assert item['tag']=='div'
+        assert 'hint' not in item['attrs'].get('class','').split()
+        assert 'workflow-readout' in item['attrs']['class'].split()
+        assert 'peopleWorkflow' in item['ancestors']
+        assert 'collapseBody1' not in item['ancestors']
+    assert 'workflowDiagnostics' in ui.ids['workflowDiagnosticSummary']['ancestors']
+    assert ui.ids['workflowDiagnosticSummary']['attrs']['aria-live']=='polite'
+
+
+def test_readout_styles_and_markup_are_in_current_ccx():
+    import json,zipfile
+    version=json.loads((ENGINE/'manifest.json').read_text())['version']
+    with zipfile.ZipFile(ENGINE.parent/f'Retouch_Studio_{version}.ccx') as z:
+        for name in ('styles.css','workflow_panel.js','index.html'):
+            assert z.read(name)==(ENGINE/name).read_bytes()
+        assert b'workflowDiagnosticSummary' in z.read('index.html')
+        assert b'.workflow-readout{display:block' in z.read('styles.css')

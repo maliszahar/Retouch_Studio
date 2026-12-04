@@ -1,4 +1,4 @@
-"""Retouch Studio 2.0.25 — SAM 3.1 child in existing test venv; photos only in RAM."""
+"""Retouch Studio 2.0.26 — SAM 3.1 child in existing test venv; photos only in RAM."""
 import os
 import sys
 import time

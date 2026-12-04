@@ -1,4 +1,4 @@
-/* 2.0.25: згортання для Photoshop UXP без details/summary. */
+/* 2.0.26: згортання для Photoshop UXP без details/summary. */
 function initCollapsibles(doc) {
   doc.querySelectorAll("[data-collapse-target]").forEach(button => {
     const body = doc.getElementById(button.getAttribute("data-collapse-target"));

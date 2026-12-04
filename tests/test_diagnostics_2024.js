@@ -2,6 +2,7 @@
 const assert=require('assert');
 const fs=require('fs');
 const {WorkflowState}=require('../Retouch_Studio/local_engine/workflow_state.js');
+const {diagnosticReadout}=require('../Retouch_Studio/local_engine/workflow_panel.js');
 const diagnostic={views:[{key:'changed',overlay:'map',legend:'test'}],note:'snapshot'};
 function ready(){
   const s=new WorkflowState('doc');s.setGeneral({mask:'general'});s.confirmGeneral();
@@ -33,7 +34,7 @@ assert(panel.includes('diagnosticView || (s.reviewVisible'));
 assert(panel.includes('await api.cutout(s, person,'));
 assert(!panel.includes('api.cutout(s, diagnostic'));
 const main=fs.readFileSync('Retouch_Studio/local_engine/main.js','utf8');
-assert(main.includes('const COMPATIBLE_ENGINE_BUILDS = ["2.0.25"];'));
+assert(main.includes('const COMPATIBLE_ENGINE_BUILDS = ["2.0.26", "2.0.25"];'));
 console.log('2.0.24: diagnostic state, edit invalidation, reset, UI wiring and mask-only cutout contracts OK');
 // Exercise the actual panel select() fast path: clicking the SAME number must
 // leave diagnostics and restore the person's mask, not silently return early.
@@ -51,7 +52,7 @@ console.log('2.0.24: diagnostic state, edit invalidation, reset, UI wiring and m
 {
  const vm=require('vm'),s=ready();s.diagnosticKey='changed';
  const nodes=new Map();const $=id=>{if(!nodes.has(id))nodes.set(id,{textContent:'',style:{},children:[],appendChild(n){this.children.push(n);}});return nodes.get(id);};
- const ctx={hasVariant:true,s,$,show:(id,on)=>{$(id).style.display=on?'block':'none';},
+ const ctx={hasVariant:true,s,$,people:s.people(),diagnosticReadout,show:(id,on)=>{$(id).style.display=on?'block':'none';},
    document:{createElement:()=>({})}};
  vm.createContext(ctx);
  const begin=panel.indexOf('    const diagnostic =');const end=panel.indexOf('    const review =',begin);
