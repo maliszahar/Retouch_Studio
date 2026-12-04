@@ -1,4 +1,4 @@
-/* 2.0.32 — контекстно-залежна панель перевірки масок.
+/* 2.0.33 — контекстно-залежна панель перевірки масок.
    Жодна «глуха» кнопка: кнопки з'являються/прибираються за станом.
    Ні запису пікселів, ні прямокутних зон. */
 const { WorkflowState, personMarkerPositions, markerHitsHead, markerTouchesMasks } = require("./workflow_state.js");
@@ -214,7 +214,7 @@ function createPeoplePanel(api) {
   async function job(op, s, extra, accept) {
     const gen = generation;
     assertSession(s, gen);
-    const labels = {foreground:"Пошук загальної маски · BiRefNet…",
+    const labels = {skin:"Виділення шкіри · Large · CPU…",skin_edit:"Виправлення ШКІРИ · ласо…",foreground:"Пошук загальної маски · BiRefNet…",
       sam31:"Розділення людей · SAM 3.1 (перевірка / завантаження / CUDA)…", edit:"Редагування маски · ласо…"};
     activity(labels[op] || "Обробка…");
     updateProgress(0, null);
@@ -429,6 +429,18 @@ function createPeoplePanel(api) {
         : "Окремий шар за загальною маскою: до розділення вона може містити кількох людей";
     }
 
+    const skin=s && s.skinForSelected();
+    show("workflowSkin",!!p && !p.empty && phase!=="auto");
+    show("workflowSkinToggle",!!skin && phase!=="auto");
+    show("workflowSkinEdit",!!skin && phase!=="auto");
+    ["workflowSkin","workflowSkinToggle","workflowSkinEdit"].forEach(id=>setEnabled(id,!busy && !pendingJob && !resetInFlight));
+    if($("workflowSkinToggle"))$("workflowSkinToggle").textContent=s && s.skinVisible ? "Повернути маску людини" : "Показати шкіру · блакитне";
+    show("workflowSkinInfo",!!p && phase!=="auto");
+    if($("workflowSkinInfo"))$("workflowSkinInfo").textContent=skin
+      ? (skin.empty ? "Автоматично шкіру не знайдено. Можна додати її наявним ласо. " : "Шкіра збережена окремо. Блакитне — лише її перегляд. ")+
+        "Фото НЕ ретушується. Очі, губи, брови й борода ще не захищені автоматично. «Шар виділеного» як і раніше вирізає людину, не шкіру."
+      : "Проба: виділити шкіру всередині вибраної людини. Потрібна Large у D:\\model AI fotoshop. Це окрема маска, без ретушування фото.";
+
     // Текст стану
     $(`workflowStatus`).textContent = busy
       ? "Працюю… Якщо відкрито ласо: Ctrl+S повертає маску у плагін, закриття — запитає про зміни."
@@ -548,7 +560,7 @@ function createPeoplePanel(api) {
     }
 
     // Накладання маски — через setOverlay (перестворення тегу при зміні src).
-    setOverlay(s ? ((previewAddition ? addition : null) || diagnosticView || (s.reviewVisible && review && review.overlay ? review : s.displayMask())) : null, s);
+    setOverlay(s ? ((previewAddition ? addition : null) || diagnosticView || (s.reviewVisible && review && review.overlay ? review : (s.skinVisible && skin ? skin : s.displayMask()))) : null, s);
 
     // Профільний блок
     showProfile();
@@ -588,7 +600,7 @@ function createPeoplePanel(api) {
     }
     const s = state();
     if (!s || !s.people()[i]) return false;
-    if (s.selected === i && s.phase === "select" && s.visible && !s.reviewVisible && !s.diagnosticKey && !s.additionPreview) return true;
+    if (s.selected === i && s.phase === "select" && s.visible && !s.reviewVisible && !s.diagnosticKey && !s.additionPreview && !s.skinVisible) return true;
     // Збій читання повзунків не повинен блокувати сам вибір людини.
     try { saveSettings(); } catch (error) { log("ЗБЕРЕЖЕННЯ НАЛАШТУВАНЬ: " + error.message); }
     s.select(i);
@@ -686,6 +698,24 @@ function createPeoplePanel(api) {
     notify("Створено окремий шар людини з прозорим фоном. Зелена маска у шар не потрапляє.");
   });
 
+  if($("workflowSkin"))bind("workflowSkin",async s=>{
+    const p=s.person();if(!p || p.empty)throw new Error("Оберіть людину з непорожньою маскою.");
+    const before={id:p.id,mask:p.mask};saveSettings();
+    await job("skin",s,{mask:p.mask},result=>{
+      s.acceptSkin(result,before);
+      log(`ШКІРА: людина ${s.selected+1}; CPU; окрема маска, без ретуші.`);
+      notify("Шкіру показано блакитним. Перевірте все покриття; за потреби виправте ласо.");
+    });
+  });
+  if($("workflowSkinToggle"))bind("workflowSkinToggle",s=>s.toggleSkin());
+  if($("workflowSkinEdit"))bind("workflowSkinEdit",async s=>{
+    const p=s.person(),skin=s.skinForSelected();if(!p || !skin)throw new Error("Спершу виділіть шкіру.");
+    const before={id:p.id,mask:p.mask};saveSettings();
+    await job("skin_edit",s,{mask:skin.mask,limit:p.mask},result=>{
+      if(!result.cancelled){s.acceptSkin(result,before);notify("Виправлено тільки шкіру; маска людини не змінена.");}
+    });
+  });
+
   /* В/Г · Виправити маску · ласо 1.9.8 (відкриває власне меню ласо) */
   bind("workflowEdit", async s => {
     const general = !s.people().length;
@@ -742,6 +772,7 @@ function createPeoplePanel(api) {
     const s = state();
     if (!s || busy) return;
     s.additionPreview = false;
+    s.skinVisible=false;
     s.diagnosticKey = event.target.value;
     s.reviewVisible = false;
     s.visible = true;
@@ -760,6 +791,7 @@ function createPeoplePanel(api) {
     notify("Доповнення скасовано; попередню маску відновлено.");
   });
   bind("workflowReview", s => {
+    s.skinVisible=false;
     s.additionPreview = false;
     s.diagnosticKey = "";
     if (!s.variant() || !s.variant().review || !s.variant().review.overlay) return;

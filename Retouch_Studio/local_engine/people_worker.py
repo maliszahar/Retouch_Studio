@@ -1,4 +1,4 @@
-"""2.0.32 — BiRefNet, сумісність старих ONNX-запитів та незмінене ласо 1.9.8.
+"""2.0.33 — BiRefNet, сумісність старих ONNX-запитів та незмінене ласо 1.9.8.
 
 Фото та маски передаються через канали процесу, не через файли. CPU явно.
 Алгоритми підготовки ONNX перенесено з onnx_200.py; це НЕ нове порівняння.
@@ -21,7 +21,7 @@ import cv2
 import numpy as np
 emit("worker.imports", (time.perf_counter() - _WORKER_BOOT) * 1000)
 
-VERSION = "2.0.32"
+VERSION = "2.0.33"
 MODEL_FILES = {"M": "rtmdet-ins_m_640x640.onnx", "X": "rtmdet-ins_x_640x640.onnx"}
 
 
@@ -254,7 +254,7 @@ def find_lasso_dir(root=None):
     raise FileNotFoundError("Не знайдено папку Retouch_Lasso поруч із local_engine")
 
 
-def edit(rgb, mask, blank=False, people_masks=None, selected=None, general=None):
+def edit(rgb, mask, blank=False, people_masks=None, selected=None, general=None, skin_only=False):
     """Те саме ядро 1.9.8; буфер рухів і кеш перегляду лише інтегрованого вікна."""
     report_progress(10)
     lasso_dir = find_lasso_dir()
@@ -300,7 +300,7 @@ def edit(rgb, mask, blank=False, people_masks=None, selected=None, general=None)
         def quit(self):
             if self.doc.dirty or self.sess.state != self.sess.IDLE:
                 choice = messagebox.askyesnocancel(
-                    "Retouch Studio 2.0.32",
+                    "Retouch Studio 2.0.33",
                     "Маску змінено. Застосувати ці правки у плагіні перед закриттям?\n\n"
                     "Так — передати маску у плагін\n"
                     "Ні — повернутися без цих правок\n"
@@ -327,12 +327,16 @@ def edit(rgb, mask, blank=False, people_masks=None, selected=None, general=None)
         mask_lasso.read_mask_size, mask_lasso.load_photo, mask_lasso.load_mask = orig_size, orig_photo, orig_mask
 
     root._lasso_app = app
-    root.title("Retouch Studio 2.0.32 · ласо 1.9.8 · by malysh · редагую")
+    root.title("Retouch Studio 2.0.33 · ласо 1.9.8 · by malysh · редагую")
+    if skin_only:
+        root.title("Retouch Studio 2.0.33 · ШКІРА · ласо · змінюється тільки маска шкіри")
     if blank:
         app.settings.mode = MODE_ADD
         app.mode_var.set(MODE_ADD)
         app.sess.message = "Режим ДОДАТИ увімкнено: обведіть пропущену людину → Enter → Ctrl+S."
 
+    if skin_only and blank:
+        app.sess.message = "Шкіру не знайдено: режим ДОДАТИ. Обведіть шкіру → Enter → Ctrl+S. Маска людини не змінюється."
     bar = ttk.Frame(root, padding=(8, 4))
     bar.pack(side="top", fill="x", before=app.canvas.master)
     ttk.Label(bar, text="Редагування маски — Ctrl+S застосувати, Esc скасувати, Enter завіршити контур",
@@ -368,6 +372,17 @@ def edit(rgb, mask, blank=False, people_masks=None, selected=None, general=None)
     return answer
 
 
+def skin_reply(mask, info=None):
+    result = mask_reply(mask)
+    # Cyan is a DISPLAY only. Never bake it into source RGB or person alpha.
+    overlay = decode(result["overlay"], "RGBA")
+    overlay[:,:,:3] = (0,200,255)
+    result["overlay"] = png(overlay)
+    result["kind"] = "skin"
+    result["skin_info"] = info or {}
+    return result
+
+
 def run(payload):
     with span("worker.photo_decode", bytes=len(payload["jpeg"])):
         rgb = decode(payload["jpeg"], "RGB")
@@ -377,6 +392,19 @@ def run(payload):
         result = foreground(rgb)
     elif op == "instances":
         result = instances(rgb, input_mask(payload, rgb.shape[:2]), payload["model"])
+    elif op == "skin":
+        from skin_mask import infer_skin
+        mask, info = infer_skin(rgb, input_mask(payload, rgb.shape[:2]), progress=report_progress)
+        result = skin_reply(mask, info)
+    elif op == "skin_edit":
+        if not payload.get("limit") or "people_masks" in payload:
+            raise ValueError("Для ласо шкіри потрібна тільки маска вибраної людини.")
+        limit = decode(payload["limit"],"L")
+        current = input_mask(payload,rgb.shape[:2])
+        if limit.shape != current.shape or not limit.any():
+            raise ValueError("Невірна маска людини для обмеження шкіри.")
+        edited = edit(rgb,current,blank=not bool(current.any()),skin_only=True)
+        result = edited if edited.get("cancelled") else {**skin_reply(np.minimum(decode(edited["mask"],"L"),limit), {"edited":True}),"cancelled":False}
     elif op == "edit":
         options = {}
         if "people_masks" in payload:

@@ -1,4 +1,4 @@
-"""Retouch Studio 2.0.32 — асинхронний міст до наявних середовищ, без файлів фото.
+"""Retouch Studio 2.0.33 — асинхронний міст до наявних середовищ, без файлів фото.
 
 Один процес/завдання одночасно. Моделі лише читаються, середовища не змінюються.
 Фото завантажується частинами лише в оперативну пам'ять і не пишеться на диск.
@@ -17,7 +17,7 @@ import threading
 import time
 import uuid
 
-VERSION = "2.0.32"
+VERSION = "2.0.33"
 ROOT = Path(__file__).resolve().parent.parent
 WORKER = Path(__file__).with_name("people_worker.py")
 SAM31_WORKER = Path(__file__).with_name("sam31_worker.py")
@@ -110,10 +110,10 @@ def worker_env():
 def execute(payload, progress=None, cancel_event=None, timeout_seconds=None, timing=None):
     """Bounded pipes with a deadline independent of stdout and a cancellable worker."""
     op = payload.get("op")
-    if op not in ("foreground", "instances", "sam31", "edit"):
+    if op not in ("foreground", "instances", "sam31", "edit", "skin", "skin_edit"):
         raise ValueError("Невідома операція")
     cancel_event = cancel_event or threading.Event()
-    deadline = time.monotonic() + (timeout_seconds if timeout_seconds is not None else (3600 if op == "edit" else 900 if op == "sam31" else 300))
+    deadline = time.monotonic() + (timeout_seconds if timeout_seconds is not None else (3600 if op in ("edit", "skin_edit") else 900 if op == "sam31" else 300))
     def check():
         check_cancel(cancel_event, deadline)
     check()
@@ -144,7 +144,7 @@ def execute(payload, progress=None, cancel_event=None, timeout_seconds=None, tim
             env.update(RS_SAM31_RUNTIME=str(selected["runtime"]),
                        RS_SAM31_CHECKPOINT=str(selected["checkpoint"]))
         else:
-            python = discover_python("edit" if op == "edit" else "model",
+            python = discover_python("edit" if op in ("edit", "skin_edit") else "model",
                                      cancel_event=cancel_event, deadline=deadline)
     check()
     with timed("bridge.process_spawn"):
@@ -313,7 +313,7 @@ class Jobs:
             return {"ok": True, "complete": complete}
 
     def start(self, payload):
-        if payload.get("op") not in ("foreground", "instances", "sam31", "edit"):
+        if payload.get("op") not in ("foreground", "instances", "sam31", "edit", "skin", "skin_edit"):
             raise ValueError("Невідома операція")
         work = dict(payload)
         with self.lock:

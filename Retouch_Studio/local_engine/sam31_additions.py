@@ -1,4 +1,4 @@
-"""Retouch Studio 2.0.32: additive, human-reviewed box proposals in native pixels.
+"""Retouch Studio 2.0.33: additive, human-reviewed box proposals in native pixels.
 
 Never replace a person's mask with the box output. Keep every existing alpha
 byte; propose only previously unowned BiRefNet pixels with ONE matched claimant.

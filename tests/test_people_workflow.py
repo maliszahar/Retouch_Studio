@@ -153,7 +153,8 @@ def test_edit_bridge_cancel_and_clipping_no_disk(tmp_path, monkeypatch):
     assert list(tmp_path.iterdir()) == []
 
 
-def test_memory_app_adapter_restores_hooks_and_handles_blank_and_save(tmp_path, monkeypatch):
+@pytest.mark.parametrize("skin_only", [False, True])
+def test_memory_app_adapter_restores_hooks_and_handles_blank_and_save(tmp_path, monkeypatch, skin_only):
     monkeypatch.chdir(tmp_path)
     # Імітуємо мінімальний tkinter + mask_lasso.App без X11-дисплея.
     events = []
@@ -180,6 +181,9 @@ def test_memory_app_adapter_restores_hooks_and_handles_blank_and_save(tmp_path, 
             self.destroyed = True
             events.append("destroy")
         def mainloop(self):
+            if skin_only:
+                assert "ШКІРА" in self.win_title
+                assert "Маска людини не змінюється" in self._lasso_app.sess.message
             # Симулюємо редагування і натискання Ctrl+S / кнопки збереження.
             self._lasso_app.doc.cur[2:6, 3:8] = 255
             self._lasso_app.doc.version += 1
@@ -223,7 +227,7 @@ def test_memory_app_adapter_restores_hooks_and_handles_blank_and_save(tmp_path, 
     rgb = np.zeros((12, 16, 3), np.uint8)
     mask = np.zeros((12, 16), np.uint8)
     with patch.dict(sys.modules, {"tkinter":fake_tk, "tkinter.ttk":fake_ttk, "tkinter.messagebox":fake_msg, "mask_lasso":fake_ml}):
-        res = worker.edit(rgb, mask, blank=True)
+        res = worker.edit(rgb, mask, blank=True, skin_only=skin_only)
     assert res["cancelled"] is False
     out = worker.decode(res["mask"], "L")
     assert out[3, 4] == 255 and out[0, 0] == 0

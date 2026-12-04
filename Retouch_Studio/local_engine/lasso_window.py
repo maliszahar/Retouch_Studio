@@ -1,4 +1,4 @@
-"""Retouch Studio 2.0.32: maximize integrated lasso before its initial photo fit.
+"""Retouch Studio 2.0.33: maximize integrated lasso before its initial photo fit.
 
 Use normal OS maximization, not borderless fullscreen: close/save controls and
 sidebar remain available. Original App._first_fit is deferred until the mapped canvas geometry settles,

@@ -1,4 +1,4 @@
-"""Retouch Studio 2.0.32: preserve real motion samples in the integrated lasso.
+"""Retouch Studio 2.0.33: preserve real motion samples in the integrated lasso.
 
 Standalone Retouch_Lasso 1.9.8 is not modified. No changes to live-wire,
 resolution, costs, anchor rules, or the 80-screen-pixel jump safety threshold.
