@@ -40,7 +40,7 @@ try:
     base = f"http://127.0.0.1:{http.server_port}"
     with urlopen(Request(base + "/health", headers={"Host": "127.0.0.1:8765"})) as response:
         health = json.load(response)
-    assert health["engine_build"] == "1.7.5"
+    assert health["engine_build"] == engine.ENGINE_BUILD
     params["smoothing"] = 35
     body = json.dumps({"contract": 2, "width": 160, "height": 160,
                        "pixels": base64.b64encode(image.tobytes()).decode("ascii"),

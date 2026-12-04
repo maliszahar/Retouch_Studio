@@ -7,7 +7,7 @@ const test=`
 class Element {constructor(){this.style={};this.children=[];this.events={};this.value='unknown';} appendChild(e){this.children.push(e)} addEventListener(n,cb){this.events[n]=cb} setAttribute(){}}
 const els={faceChips:new Element(),subjectInfo:new Element(),subjectGroup:new Element(),subjectSelect:new Element(),stepsPill:new Element()};
 const document={createElement:()=>new Element()}; const $=id=>els[id];
-let detectedFaces=[{x:.1,y:.2,w:.1,h:.2,subject:'man'}, {x:.5,y:.2,w:.1,h:.2,subject:'man'}], selectedFaces=new Set(), subjectOverrides={}, retouchBusy=false;
+let peoplePanel=null; let detectedFaces=[{x:.1,y:.2,w:.1,h:.2,subject:'man'}, {x:.5,y:.2,w:.1,h:.2,subject:'man'}], selectedFaces=new Set(), subjectOverrides={}, retouchBusy=false;
 const SUBJECT_UK={man:'чоловік',woman:'жінка',child:'дитина'};
 let diag=()=>{},toast=()=>{},layoutPhoto=()=>{},lastPhotoRect={left:0,top:0,width:400,height:400};
 function frameSize(){return {w:400,h:400}} function hardClearChildren(el){el.children=[]}

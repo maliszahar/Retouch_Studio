@@ -1,0 +1,2 @@
+# Keep the downloadable Windows BAT byte-for-byte (ASCII, CRLF).
+CHECK_RETOUCH_FOLDERS_*.bat -text whitespace=cr-at-eol
