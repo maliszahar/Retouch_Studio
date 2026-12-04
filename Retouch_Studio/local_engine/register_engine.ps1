@@ -1,4 +1,4 @@
-# Retouch Studio 2.0.31: per-user registration; URL input is never used as a command.
+# Retouch Studio 2.0.32: per-user registration; URL input is never used as a command.
 $ErrorActionPreference = 'Stop'
 try {
     $here = [IO.Path]::GetFullPath($PSScriptRoot)
@@ -30,7 +30,7 @@ try {
     $vbsDir = $here.Replace('"', '""')
     $cmd = (Join-Path $env:WINDIR 'System32\cmd.exe').Replace('"', '""')
     $script = @"
-' Retouch Studio 2.0.31 - fixed command, never reads the protocol URL.
+' Retouch Studio 2.0.32 - fixed command, never reads the protocol URL.
 Option Explicit
 Dim shell
 Set shell = CreateObject("WScript.Shell")

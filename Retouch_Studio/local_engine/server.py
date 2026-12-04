@@ -838,8 +838,8 @@ def retouch_skin(pixels, width, height, faces_in, strength=35):
 # Photoshop кожен повзунок керував opacity свого шару (див. main.js).
 # moles=0 ЗА ЗАМОВЧУВАННЯМ → родинки ЗАЛИШАЮТЬСЯ (користувач сам вмикає їх прибирання).
 
-ENGINE_VERSION = "2.0.31"
-ENGINE_BUILD = "2.0.31"   # мітка збірки: панель звіряє її зі своєю (build-версія)
+ENGINE_VERSION = "2.0.32"
+ENGINE_BUILD = "2.0.32"   # мітка збірки: панель звіряє її зі своєю (build-версія)
 DEBUG_DUMP = os.environ.get("RS_DEBUG_DUMP", "") == "1"   # дамп фото на диск ТІЛЬКИ за явним дозволом
 PIPELINE_LOCK = threading.Lock()   # 1.6.7: ThreadingHTTPServer + спільні моделі → серіалізуємо важкі запити
 _MP_TASK_DET = None                # кеш mediapipe task-детектора (створюється один раз)
@@ -1421,7 +1421,7 @@ def auto_preset_reply(data):
     темність фону (середня яскравість прев'ю) + площі/висоти обличчя
     (нормалізовані w*h, h, y) → ближній/середній/дальній план і темний ключ.
 
-    2.0.31: «дальній план» = у кадрі є верх голови і пальці ніг (повної
+    2.0.32: «дальній план» = у кадрі є верх голови і пальці ніг (повної
     постать). Такий кадр майже завжди має маленьке обличчя, що стоїть
     блиску до верху кадру і не сягає нижче середини — це саме та
     ознака, яку розвідка робить з нормалізованих рамок обличчя."""
@@ -1527,7 +1527,7 @@ class BoundedHTTPServer(ThreadingHTTPServer):
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "RetouchStudioLocalEngine/2.0.31"
+    server_version = "RetouchStudioLocalEngine/2.0.32"
     # HTTP/1.1 із keep-alive: без цього другий запит підряд від UXP fetch
     # падає з «Network request failed» (з'єднання вже закрито сервером).
     protocol_version = "HTTP/1.1"

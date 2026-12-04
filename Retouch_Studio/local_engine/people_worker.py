@@ -1,4 +1,4 @@
-"""2.0.31 — BiRefNet, сумісність старих ONNX-запитів та незмінене ласо 1.9.8.
+"""2.0.32 — BiRefNet, сумісність старих ONNX-запитів та незмінене ласо 1.9.8.
 
 Фото та маски передаються через канали процесу, не через файли. CPU явно.
 Алгоритми підготовки ONNX перенесено з onnx_200.py; це НЕ нове порівняння.
@@ -21,7 +21,7 @@ import cv2
 import numpy as np
 emit("worker.imports", (time.perf_counter() - _WORKER_BOOT) * 1000)
 
-VERSION = "2.0.31"
+VERSION = "2.0.32"
 MODEL_FILES = {"M": "rtmdet-ins_m_640x640.onnx", "X": "rtmdet-ins_x_640x640.onnx"}
 
 
@@ -275,7 +275,8 @@ def edit(rgb, mask, blank=False, people_masks=None, selected=None, general=None)
 
     from lasso_motion import responsive_app
 
-    base_app = responsive_app(mask_lasso.App)
+    from lasso_window import initial_fit_app
+    base_app = initial_fit_app(responsive_app(mask_lasso.App))
     if people_masks is not None:
         from lasso_transfer import transfer_app
         base_app = transfer_app(base_app, people_masks, selected, general)
@@ -299,7 +300,7 @@ def edit(rgb, mask, blank=False, people_masks=None, selected=None, general=None)
         def quit(self):
             if self.doc.dirty or self.sess.state != self.sess.IDLE:
                 choice = messagebox.askyesnocancel(
-                    "Retouch Studio 2.0.31",
+                    "Retouch Studio 2.0.32",
                     "Маску змінено. Застосувати ці правки у плагіні перед закриттям?\n\n"
                     "Так — передати маску у плагін\n"
                     "Ні — повернутися без цих правок\n"
@@ -326,7 +327,7 @@ def edit(rgb, mask, blank=False, people_masks=None, selected=None, general=None)
         mask_lasso.read_mask_size, mask_lasso.load_photo, mask_lasso.load_mask = orig_size, orig_photo, orig_mask
 
     root._lasso_app = app
-    root.title("Retouch Studio 2.0.31 · ласо 1.9.8 · by malysh · редагую")
+    root.title("Retouch Studio 2.0.32 · ласо 1.9.8 · by malysh · редагую")
     if blank:
         app.settings.mode = MODE_ADD
         app.mode_var.set(MODE_ADD)

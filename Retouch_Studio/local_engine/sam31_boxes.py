@@ -1,4 +1,4 @@
-"""Retouch Studio 2.0.31: isolated same-image box-prompt experiment.
+"""Retouch Studio 2.0.32: isolated same-image box-prompt experiment.
 
 One positive normalized xywh box per baseline person, sequential fresh sessions
 on the SAME predictor/checkpoint. No points, weights, anatomy guesses, production

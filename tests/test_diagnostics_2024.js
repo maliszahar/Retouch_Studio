@@ -34,7 +34,7 @@ assert(panel.includes('diagnosticView || (s.reviewVisible'));
 assert(panel.includes('await api.cutout(s, person,'));
 assert(!panel.includes('api.cutout(s, diagnostic'));
 const main=fs.readFileSync('Retouch_Studio/local_engine/main.js','utf8');
-assert(main.includes('const COMPATIBLE_ENGINE_BUILDS = ["2.0.31"];'));
+assert(main.includes('const COMPATIBLE_ENGINE_BUILDS = ["2.0.32"];'));
 console.log('2.0.24: diagnostic state, edit invalidation, reset, UI wiring and mask-only cutout contracts OK');
 // Exercise the actual panel select() fast path: clicking the SAME number must
 // leave diagnostics and restore the person's mask, not silently return early.
