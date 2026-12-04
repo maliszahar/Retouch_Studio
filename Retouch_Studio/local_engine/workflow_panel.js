@@ -1,4 +1,4 @@
-/* 2.0.24 — контекстно-залежна панель перевірки масок.
+/* 2.0.25 — контекстно-залежна панель перевірки масок.
    Жодна «глуха» кнопка: кнопки з'являються/прибираються за станом.
    Ні запису пікселів, ні прямокутних зон. */
 const { WorkflowState, personMarkerPositions, markerHitsHead, markerTouchesMasks } = require("./workflow_state.js");
@@ -160,6 +160,7 @@ function createPeoplePanel(api) {
         "sam31.phase_loading":"SAM 3.1 · завантаження моделі…",
         "sam31.phase_inference":"SAM 3.1 · розділення людей на CUDA…",
         "sam31.phase_contact":"SAM 3.1 · детальне уточнення контакту людей…",
+        "sam31.phase_boxes":"SAM 3.1 · експеримент автоматичних рамок (маски не замінює)…",
         "sam31.phase_export":"SAM 3.1 · обмеження масок і повернення у плагін…"};
       const phaseEvent = events.filter(event => samPhases[event.stage]).pop();
       if (phaseEvent) { current.label = samPhases[phaseEvent.stage]; activity(current.label); }
@@ -565,7 +566,7 @@ function createPeoplePanel(api) {
      Після розділення з'являються цифри, які працюють (вибір людини). */
   async function runSeparate(s) {
     if (!s.general) { notify("Спершу створюйте загальну маску."); return; }
-    await job("sam31", s, {mask:s.general.mask, diagnostics:true}, inst => {
+    await job("sam31", s, {mask:s.general.mask, diagnostics:true, box_experiment:true}, inst => {
       s.confirmGeneral();
       s.addVariant("SAM31", inst);
       render();

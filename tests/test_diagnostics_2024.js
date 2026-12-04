@@ -25,13 +25,15 @@ for(const mutate of [s=>s.addPerson({mask:'new'}),s=>s.removePerson()]){
 const html=fs.readFileSync('Retouch_Studio/local_engine/index.html','utf8');
 const panel=fs.readFileSync('Retouch_Studio/local_engine/workflow_panel.js','utf8');
 assert(html.includes('id="workflowDiagnosticStage"'));
-assert(panel.includes('diagnostics:true'));
+assert(panel.includes('diagnostics:true, box_experiment:true'));
+assert(panel.includes('sam31.phase_boxes'));
+assert(html.includes('не замінюючи основних масок'));
 assert(panel.includes('diagnosticView || (s.reviewVisible'));
 // Layer creation still uses person mask, never the diagnostic overlay.
 assert(panel.includes('await api.cutout(s, person,'));
 assert(!panel.includes('api.cutout(s, diagnostic'));
 const main=fs.readFileSync('Retouch_Studio/local_engine/main.js','utf8');
-assert(main.includes('const COMPATIBLE_ENGINE_BUILDS = ["2.0.24"];'));
+assert(main.includes('const COMPATIBLE_ENGINE_BUILDS = ["2.0.25"];'));
 console.log('2.0.24: diagnostic state, edit invalidation, reset, UI wiring and mask-only cutout contracts OK');
 // Exercise the actual panel select() fast path: clicking the SAME number must
 // leave diagnostics and restore the person's mask, not silently return early.

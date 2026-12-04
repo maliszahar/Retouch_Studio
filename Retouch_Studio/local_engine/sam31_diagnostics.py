@@ -1,4 +1,4 @@
-"""Retouch Studio 2.0.24: bounded RAM-only segmentation diagnostics, never photos.
+"""Retouch Studio 2.0.25: bounded RAM-only segmentation diagnostics, never photos.
 
 Ownership views use nearest sampling; binary highlights use area>0 so a tiny
 change survives downsampling. Counts are always at native source resolution.
@@ -21,6 +21,7 @@ class SeparationDiagnostics:
         self.size = (max(1, round(self.width*scale)), max(1, round(self.height*scale)))
         self.stages = []
         self.contacts = []
+        self.box_plans = []
 
     def small(self, mask, highlight=False):
         return cv2.resize(mask.astype(np.float32), self.size,
@@ -76,6 +77,19 @@ class SeparationDiagnostics:
             image[occupancy>1]=(255,235,0,220)
             views.append({'key':key,'title':title,'overlay':png(image),
                 'legend':'№1 — блакитний; №2 — рожевий; №3 — фіолетовий; №4 — помаранчевий. Жовте — перетин; сіре — виявлення, відсутнє у фінальному списку. Без кольору — жодної маски. Номери відповідають фінальним цифрам над головами. Межі показано приблизно.'})
+        if self.box_plans:
+            frame=np.zeros((self.size[1],self.size[0],4),np.uint8)
+            for plan in self.box_plans:
+                obj_id=plan['sam31_id']
+                colour=COLOURS[ordered.index(obj_id)] if obj_id in ordered else (160,160,160)
+                x,y,w,h=plan['box']
+                x0=max(0,min(self.size[0]-1,round(x*self.size[0])))
+                y0=max(0,min(self.size[1]-1,round(y*self.size[1])))
+                x1=max(x0,min(self.size[0]-1,round((x+w)*self.size[0])-1))
+                y1=max(y0,min(self.size[1]-1,round((y+h)*self.size[1])-1))
+                cv2.rectangle(frame,(x0,y0),(x1,y1),(*colour,230),2)
+            views.append({'key':'box_frames','title':'9 · Автоматичні рамки запиту',
+                'overlay':png(frame),'legend':'Кольори рамок відповідають фінальним номерам людей. Кожна рамка — окремий запит person з однією позитивною рамкою на незміненому фото, а не обрізання. Рамка — підказка моделі, не доказ власника руки.'})
         # Keep pipeline stages together, then explain each individual crop.
         return {'views':views+self.contacts, 'width':self.size[0], 'height':self.size[1],
                 'note':'Знімок початкового розділення, до ручних правок. Початковий SAM тут уже після внутрішнього усунення перетинів. Наявність кольору не доводить правильного власника руки.'}

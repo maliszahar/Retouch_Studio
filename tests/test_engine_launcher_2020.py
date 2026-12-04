@@ -42,16 +42,16 @@ def test_package_also_replaces_obsolete_root_bats(name):
         assert b'Stop-Process' not in wrapper
 
 
-@pytest.mark.parametrize('old_version', ['2.0.21', '2.0.22', '2.0.23'])
-def test_new_diagnostics_require_new_engine_but_preserve_model_configuration(old_version):
-    """2.0.24 adds a worker response, unlike the old UI-only releases."""
+@pytest.mark.parametrize('old_version', ['2.0.21', '2.0.22', '2.0.23', '2.0.24'])
+def test_new_experiment_requires_new_engine_but_preserves_model_configuration(old_version):
+    """2.0.25 adds an experiment response, unlike the old UI-only releases."""
     import re
     main = (ENGINE / 'main.js').read_text()
     builds = json.loads(re.search(r'const COMPATIBLE_ENGINE_BUILDS = (\[[^\n]+\]);', main)[1])
     assert builds == [VERSION]
     assert old_version not in builds
     with zipfile.ZipFile(ROOT / f'Retouch_Studio_{old_version}_full.zip') as old:
-        assert b'diagnostics' not in old.read('local_engine/sam31_worker.py')
+        assert b'box_experiment' not in old.read('local_engine/sam31_worker.py')
         for name in ['sam31_runtime.py', 'sam31_model.py', 'sam31_gpu_probe.py', 'mask_composition.py']:
             baseline = old.read('local_engine/' + name).decode().replace(old_version, 'VERSION')
             current = (ENGINE / name).read_text().replace(VERSION, 'VERSION')

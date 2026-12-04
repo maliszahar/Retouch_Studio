@@ -1,4 +1,4 @@
-"""Retouch Studio 2.0.24 — SAM 3.1 child in existing test venv; photos only in RAM."""
+"""Retouch Studio 2.0.25 — SAM 3.1 child in existing test venv; photos only in RAM."""
 import os
 import sys
 import time
@@ -35,14 +35,22 @@ def unpack_outputs(outputs, size):
     return ids.astype(int).tolist(),masks.astype(bool),scores.astype(float).tolist()
 
 
-def infer(predictor, image):
+def infer(predictor, image, box=None):
     # Pinned upstream explicitly supports a one-element PIL list as still image.
     # No source PNG, temporary photo folder, EXIF or filesystem decoding here.
+    prompt={'text':'person','output_prob_thresh':.5}
+    if box is not None:
+        values=np.asarray(box,dtype=float)
+        if (values.shape!=(4,) or not np.isfinite(values).all() or np.any(values<0)
+                or np.any(values>1) or values[2]<=0 or values[3]<=0
+                or values[0]+values[2]>1.000001 or values[1]+values[3]>1.000001):
+            raise ValueError('Некоректна нормалізована рамка SAM.')
+        prompt.update(bounding_boxes=[values.tolist()],bounding_box_labels=[1],clear_old_boxes=True)
     request=predictor.handle_request
     session=request({'type':'start_session','resource_path':[image], 'offload_video_to_cpu':True})['session_id']
     try:
         result=request({'type':'add_prompt','session_id':session,'frame_index':0,
-                        'text':'person','output_prob_thresh':.5})
+                        **prompt})
         return unpack_outputs(result['outputs'],image.size)
     finally:
         request({'type':'close_session','session_id':session})
@@ -137,9 +145,36 @@ def run(payload):
         with torch.inference_mode(),torch.autocast('cuda',dtype=torch.bfloat16):
             patches,contact_audit=refine_contacts(rgb,general,masks,lambda crop:infer(predictor,crop), diagnostics=diagnostics)
         torch.cuda.synchronize()
+    experiment = None
+    if payload.get('box_experiment') is True and diagnostics is not None:
+        from sam31_boxes import experiment_boxes, REASON_UK
+        report_progress(78);emit('sam31.phase_boxes',0)
+        with span('sam31.box_experiment_total'):
+            with torch.inference_mode(),torch.autocast('cuda',dtype=torch.bfloat16):
+                experiment=experiment_boxes(image,general,ids,masks,
+                    lambda source,box:infer(predictor,source,box=box),diagnostics)
+        # Do not synchronize here after an optional failed experiment: retain
+        # baseline results even if the optional CUDA operation failed.
     emit('sam31.peak_allocated_vram',0,bytes=int(torch.cuda.max_memory_allocated()))
     report_progress(80);emit('sam31.phase_export',0)
     result=export_people(rgb,general,ids,masks,scores,patches,contact_audit,diagnostics=diagnostics)
+    if experiment is not None:
+        result['box_experiment']=experiment
+        diagnostic_result=result['diagnostics']
+        diagnostic_result['box_experiment']=experiment
+        if experiment['status']=='skipped_single':
+            text='Експеримент рамок пропущено: потрібно щонайменше дві людини.'
+        else:
+            text=(f"Експеримент рамок: спроб {experiment['attempted']}, зіставлено {experiment['matched']}, "
+                  f"відхилено {experiment['rejected']}, збоїв {experiment['failed']}. "
+                  'Основні маски НЕ замінено. На карті рамок показано лише успішно зіставлених людей; '
+                  'відсутній колір може означати відхилене зіставлення. Порівняйте з етапом 1. '
+                  'Рамки не збільшують внутрішню роздільність SAM.')
+            failures=[REASON_UK[r['reason']] for r in experiment.get('results',[]) if r['reason'] not in ('matched',)]
+            if failures:text+=' Причини: '+', '.join(dict.fromkeys(failures))+'.'
+        diagnostic_result['note']+=' '+text
+        for view in diagnostic_result['views']:
+            if view['key']=='boxes':view['legend']+=' '+text
     report_progress(100)
     return result
 
