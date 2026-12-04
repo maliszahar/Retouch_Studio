@@ -30,3 +30,13 @@ def test_package_excludes_generated_registration_logs_and_local_settings():
                 assert not any(name.endswith(('.log', '.vbs', 'stop.flag', 'settings.json', 'sam31_config.json')) for name in names)
         assert package.testzip() is None
     assert (ROOT / f'Retouch_Studio_{VERSION}.zip').read_bytes() == (ROOT / f'Retouch_Studio_{VERSION}_full.zip').read_bytes()
+
+
+@pytest.mark.parametrize('name', ['REGISTER_START_BUTTON.bat', 'START_LOCAL_ENGINE.bat', 'STOP_LOCAL_ENGINE.bat'])
+def test_package_also_replaces_obsolete_root_bats(name):
+    with zipfile.ZipFile(ROOT / f'Retouch_Studio_{VERSION}_full.zip') as package:
+        wrapper = package.read(name)
+        assert wrapper == (ROOT / 'Retouch_Studio' / name).read_bytes()
+        assert ('call "%~dp0local_engine\\' + name + '"').encode() in wrapper
+        assert b'reg import' not in wrapper.lower()
+        assert b'Stop-Process' not in wrapper

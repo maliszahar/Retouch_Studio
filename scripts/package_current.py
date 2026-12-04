@@ -34,6 +34,10 @@ package = ROOT / f"Retouch_Studio_{VERSION}.zip"
 with zipfile.ZipFile(package, "w") as archive:
     for name in sorted(ENGINE_FILES):
         add(archive, "local_engine/" + name, (ENGINE / name).read_bytes())
+    # Replace the obsolete root BATs too: users must not accidentally re-enable
+    # the old Windows-login launcher by running a leftover root registrar.
+    for name in ("REGISTER_START_BUTTON.bat", "START_LOCAL_ENGINE.bat", "STOP_LOCAL_ENGINE.bat"):
+        add(archive, name, (APP / name).read_bytes())
     add(archive, ccx.name, ccx.read_bytes())
     add(archive, "ПРОЧИТАЙТЕ_МЕНЕ.txt", notes)
     add(archive, f"TESTING_{VERSION}_uk.md", (APP / f"TESTING_{VERSION}_uk.md").read_bytes())

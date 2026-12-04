@@ -1,4 +1,4 @@
-# Retouch Studio 2.0.20: per-user registration; URL input is never used as a command.
+# Retouch Studio 2.0.21: per-user registration; URL input is never used as a command.
 $ErrorActionPreference = 'Stop'
 try {
     $here = [IO.Path]::GetFullPath($PSScriptRoot)
@@ -30,7 +30,7 @@ try {
     $vbsDir = $here.Replace('"', '""')
     $cmd = (Join-Path $env:WINDIR 'System32\cmd.exe').Replace('"', '""')
     $script = @"
-' Retouch Studio 2.0.20 - fixed command, never reads the protocol URL.
+' Retouch Studio 2.0.21 - fixed command, never reads the protocol URL.
 Option Explicit
 Dim shell
 Set shell = CreateObject("WScript.Shell")
@@ -51,10 +51,16 @@ shell.Run """$cmd"" /d /v:off /c """"$vbsBat"" --quiet""", 0, False
     # Remove only our legacy login-autostart value, not other programs/settings.
     $run = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Run', $true)
     if ($run) {
-        try { $run.DeleteValue('RetouchStudioEngine', $false) } finally { $run.Close() }
+        try {
+            $run.DeleteValue('RetouchStudioEngine', $false)
+            if ($null -ne $run.GetValue('RetouchStudioEngine', $null)) {
+                throw 'Could not disable the legacy RetouchStudioEngine login entry.'
+            }
+        } finally { $run.Close() }
     }
     Write-Host 'Registered the Photoshop launch button for this user. No admin required.'
-    Write-Host 'Windows login autostart is disabled; only the panel button starts the engine.'
+    Write-Host 'Legacy Windows login autostart: OFF (RetouchStudioEngine).'
+    Write-Host 'Opening the Photoshop panel starts the engine hidden when needed.'
     Write-Host ('Engine folder: ' + $here)
     Write-Host 'Hidden launch log: engine_launcher.log. Stop: STOP_LOCAL_ENGINE.bat.'
     Write-Host 'If you move local_engine, run REGISTER_START_BUTTON.bat again in the new folder.'

@@ -1,5 +1,5 @@
 @echo off
 setlocal DisableDelayedExpansion
-rem Retouch Studio 2.0.20: use the same safe launcher as the update ZIP.
+rem Retouch Studio 2.0.21: use the same safe launcher as the update ZIP.
 call "%~dp0local_engine\STOP_LOCAL_ENGINE.bat" %*
 exit /b %errorlevel%

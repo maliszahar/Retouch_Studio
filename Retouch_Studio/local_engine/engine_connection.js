@@ -1,4 +1,4 @@
-/* 2.0.20 — connection/launch state only. Polling NEVER launches a process. */
+/* 2.0.21 — connection/launch state only. Polling NEVER launches a process. */
 class EngineConnection {
   constructor(now = () => Date.now()) {
     this.now = now;
@@ -79,4 +79,37 @@ async function waitForEngine({probe, connection, now = () => Date.now(),
   }
   return false;
 }
-module.exports = {EngineConnection, waitForEngine};
+// One attempt per visible opening, NOT per health poll or focus event. A shell
+// dialog can return focus; that must never trigger a recursive launch/error loop.
+class PanelEngineActivation {
+  constructor({probe, connection, launch, onError = () => {}}) {
+    this.probe = probe;
+    this.connection = connection;
+    this.launch = launch;
+    this.onError = onError;
+    this.epoch = 0;
+    this.handled = false;
+    this.pending = null;
+  }
+  hide() { this.epoch++; this.handled = false; }
+  show() {
+    if (this.handled) return this.pending || Promise.resolve(false);
+    this.handled = true;
+    const epoch = this.epoch;
+    this.pending = (async () => {
+      try {
+        await this.probe();
+        // A hidden panel, a reachable/initializing server or a previous launch
+        // may not start a process. startEngineFromPanel also has its own lock.
+        if (epoch !== this.epoch || !this.connection.view().canStart) return false;
+        await this.launch();
+        return true;
+      } catch (error) {
+        this.onError(error);
+        return false;
+      }
+    })();
+    return this.pending;
+  }
+}
+module.exports = {EngineConnection, waitForEngine, PanelEngineActivation};

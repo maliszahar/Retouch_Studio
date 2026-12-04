@@ -25,11 +25,11 @@ let currentDocument = null;
 let previewImage = null;          // {width, height} джерела прев’ю
 /* НОМЕР ЗБІРКИ: виден у заголовку вікна і в чіпі рушія — щоб завжди було
    видно, яка збірка встановлена (легко перевірити перед відкатом на стару). */
-const BUILD_VERSION = "2.0.20";
+const BUILD_VERSION = "2.0.21";
 let peoplePanel = null;
 let previewDocId = null;
 // Новий протокол масок потребує відповідного рушія.
-const COMPATIBLE_ENGINE_BUILDS = ["2.0.20"];
+const COMPATIBLE_ENGINE_BUILDS = ["2.0.21"];
 let originalPreviewURI = null;    // dataURI/BlobURL оригіналу (ДО ретуші)
 let retouchedPreviewURI = null;   // dataURI композита з шарами ретуші (ПІСЛЯ)
 let previewIsRetouched = false;   // що зараз показано у вікні плагіна
@@ -37,6 +37,15 @@ let localEngineReady = false;
 let healthCheckInFlight = null;
 let engineLaunchInFlight = false;
 const engineRecovery = new (require("./engine_connection.js").EngineConnection)();
+const engineActivation = new (require("./engine_connection.js").PanelEngineActivation)({
+  connection: engineRecovery, probe: () => probeEngine(false),
+  launch: () => startEngineFromPanel(),
+  onError: error => diag("ЗАПУСК ПРИ ВІДКРИТТІ: " + errorText(error))
+});
+function activatePanelEngine() {
+  if (document.visibilityState === "hidden") return;
+  return engineActivation.show();
+}
 let engineStartupText = "Перевіряю рушій…";
 let engineHttpReachable = false;
 let engineStartupError = null;
@@ -1816,6 +1825,7 @@ async function openWorkspace() {
    щоб при відкритті панелі все було з нуля (можна повторити позари).
    Стан збережено лише як «чистий» — жодних масок/правок не залишається. */
 function closeWorkspacePanel() {
+  engineActivation.hide();
   hideZoomValue();
   lastWorkspaceCloseAt = Date.now();   // пауза 20 с, потім вікно повернеться саме
   // 2.0.3: закриття × = скасування всіх дій сеансу (чисто, з нуля).
@@ -1829,7 +1839,7 @@ function closeWorkspacePanel() {
 }
 
 /* ---------- Події ---------- */
-$("openWorkspace").addEventListener("click", openWorkspace);
+$("openWorkspace").addEventListener("click", () => { activatePanelEngine(); openWorkspace(); });
 $("refreshDoc").addEventListener("click", setPanelState);
 $("retryPreview").addEventListener("click", () => {
   const doc = getDocument();
@@ -1943,7 +1953,7 @@ try {
   diag(`Коліщатко недоступне (${errorText(error)}) — масштабуйте гарячими клавішами Ctrl+- / Ctrl+`);
 }
 
-/* 2.0.20: основний шлях — click на стабільному прозорому колі у фреймі фото.
+/* 2.0.21: основний шлях — click на стабільному прозорому колі у фреймі фото.
    Немає document capture або вибору на down; запасний hit-test лише на click. */
 function handlePersonMarkerEvent(event) {
   if (event.type !== "click" || !peoplePanel || !isWorkspaceOpen()) return false;
@@ -2106,16 +2116,16 @@ async function ensureEngineReady() {
     // request failed» без пояснення. Тому блокуємо виклик із зрозумілою
     // повідомленням, якщо версія не супадає.
     if (engineBuild && COMPATIBLE_ENGINE_BUILDS.indexOf(engineBuild) === -1) {
-      throw new Error(`Рушій на порту 8765 — версія ${engineBuild}, а потрібна ${COMPATIBLE_ENGINE_BUILDS[0]}. Запустіть новий рушій: кілька разів натисніть STOP_LOCAL_ENGINE.bat, потім START_LOCAL_ENGINE.bat з папки 2.0.20 (або вимкніть старий автостарт і перезапустіть START).`);
+      throw new Error(`Рушій на порту 8765 — версія ${engineBuild}, а потрібна ${COMPATIBLE_ENGINE_BUILDS[0]}. Оновіть усю local_engine до 2.0.21, один раз зупиніть старий рушій через STOP_LOCAL_ENGINE.bat і перевідкрийте панель для нового запуску.`);
     }
     return;
   }
   await checkLocalEngine();
   if (!localEngineReady) {
-    throw new Error("рушій не запущений — один раз запустіть REGISTER_START_BUTTON.bat (автостарт при вході Windows), зараз можна й START_LOCAL_ENGINE.bat у папці рушія");
+    throw new Error("рушій ще не готовий — дочекайтесь запуску при відкритті панелі або натисніть «Запустити рушій». Одноразове налаштування: REGISTER_START_BUTTON.bat; це не автозапуск Windows");
   }
   if (engineBuild && COMPATIBLE_ENGINE_BUILDS.indexOf(engineBuild) === -1) {
-    throw new Error(`Рушій на порту 8765 — версія ${engineBuild}, а потрібна ${COMPATIBLE_ENGINE_BUILDS[0]}. Запустіть новий рушій: кілька разів натисніть STOP_LOCAL_ENGINE.bat, потім START_LOCAL_ENGINE.bat з папки 2.0.20 (або вимкніть старий автостарт і перезапустіть START).`);
+    throw new Error(`Рушій на порту 8765 — версія ${engineBuild}, а потрібна ${COMPATIBLE_ENGINE_BUILDS[0]}. Оновіть усю local_engine до 2.0.21, один раз зупиніть старий рушій через STOP_LOCAL_ENGINE.bat і перевідкрийте панель для нового запуску.`);
   }
 }
 function collectSettingsSnapshot() {
@@ -2376,7 +2386,8 @@ function bootPanel() {
     if (tb) tb.textContent = BUILD_VERSION;
     const ws = $("workspace");
     if (ws && !ws.style.display) ws.style.display = "none";
-    diag("Панель готова. Ретуш відкриється після кліку по ярлику RS або кнопки «Відкрити ретуш».");
+    diag("Панель готова. При відкритті перевіряю рушій і запускаю приховано, лише якщо він вимкнений.");
+    activatePanelEngine();
   } catch (error) {
     diag(`АВТОСТАРТ: ${errorText(error)}`);
   }
@@ -2389,7 +2400,8 @@ else window.addEventListener("load", bootPanel);
    2,5 с після старту — UXP сам відновлює панелі при запуску Photoshop. */
 try {
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState !== "visible") return;
+    if (document.visibilityState !== "visible") { engineActivation.hide(); return; }
+    activatePanelEngine();
     if (Date.now() - BOOT_TIME < 2500) return;
     openWorkspaceOnce();
   });
@@ -2400,10 +2412,12 @@ try {
    без дії користувача НЕМАЄ: без кліку по ярлику/кнопці панель мовчить. */
 try {
   window.addEventListener("focus", () => {
+    activatePanelEngine();
     if (Date.now() - BOOT_TIME < 2500) return;
     if (getDocument()) openWorkspaceOnce();
   });
   document.addEventListener("focusin", () => {
+    activatePanelEngine();
     if (Date.now() - BOOT_TIME < 2500) return;
     if (getDocument()) openWorkspaceOnce();
   });
@@ -2415,6 +2429,7 @@ try {
   const miniCard = $("miniCard");
   if (miniCard) miniCard.addEventListener("click", (event) => {
     if (event.target && event.target.closest && event.target.closest("#engineRetryMini")) return;
+    activatePanelEngine();
     openWorkspaceOnce();
   });
 } catch (_) {}
@@ -2471,5 +2486,5 @@ peoplePanel = require("./workflow_panel.js").createPeoplePanel({
 $("findFacesButton").textContent = "BiRefNet · загальна маска";
 $("autoPresetToggle").checked = false;
 $("autoPresetToggle").disabled = true;
-$("autoPresetToggle").title = "У 2.0.20 стартовий пресет задається профілем вибраної людини; авто-пресет працює під кадр (дальній план = верх голови і пальці ніг у кадрі).";
+$("autoPresetToggle").title = "У 2.0.21 стартовий пресет задається профілем вибраної людини; авто-пресет працює під кадр (дальній план = верх голови і пальці ніг у кадрі).";
 peoplePanel.render();
