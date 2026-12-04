@@ -20,7 +20,7 @@ const { createPeoplePanel, profilePreset } = require(path.join(ENGINE, "workflow
   assert.strictEqual(pos.length, 3);
   people.forEach((p, idx) => {
     const r = pos[idx];
-    assert(r, `Маркер ${idx + 1} має знайти місце`);
+    if (!r) { assert.strictEqual(p.head.y,0,"No safe space above a head at the upper edge"); return; }
     for (const other of people) {
       const b = {
         x: other.head.x * photo.width,
@@ -70,7 +70,7 @@ const { createPeoplePanel, profilePreset } = require(path.join(ENGINE, "workflow
   s.setGeneral({ mask: "G", overlay: "GO", width: 10, height: 10, empty: false });
   s.confirmGeneral();
   s.addVariant("M", {
-    people: [{ mask: "P1", overlay: "O1", width: 10, height: 10, empty: false, head: { x: 0.1, y: 0.1, w: 0.2, h: 0.2 } },
+    people: [{ mask: "P1", overlay: "O1", width: 10, height: 10, empty: false, maskCoverage:{cols:1,rows:1,width:400,height:500,cells:["0"]}, head: { x: 0.1, y: 0.1, w: 0.2, h: 0.2 } },
              { mask: "P2", overlay: "O2", width: 10, height: 10, empty: false, head: { x: 0.6, y: 0.1, w: 0.2, h: 0.2 } }],
   });
   assert.strictEqual(s.canRetouch(), false);
@@ -102,9 +102,11 @@ const { createPeoplePanel, profilePreset } = require(path.join(ENGINE, "workflow
       this.attrs = {};
       this.classList = new FakeClassList();
     }
+    setAttribute(k,v) { this.attrs[k]=v; }
+    removeChild(child) { this.children=this.children.filter(e=>e!==child);child.parentNode=null; }
     addEventListener(type, fn) { (this.events[type] = this.events[type] || []).push(fn); }
-    trigger(type, ev = {}) { for (const fn of (this.events[type] || [])) fn(ev); }
-    appendChild(child) { this.children.push(child); return child; }
+    trigger(type, ev = {}) { for (const fn of (this.events[type] || [])) fn({type,target:this,stopPropagation(){},...ev}); }
+    appendChild(child) { this.children.push(child); child.parentNode=this; return child; }
     getAttribute(k) { return this.attrs[k] || null; }
     removeAttribute(k) { delete this.attrs[k]; }
     set parentNode(v) { this._parent = v; }
@@ -119,11 +121,14 @@ const { createPeoplePanel, profilePreset } = require(path.join(ENGINE, "workflow
 
   const ids = [
     "peopleWorkflow", "workflowStatus", "stepsPill", "workflowResume", "workflowReset", "workflowCancelReset",
-    "workflowSeparate", "workflowEdit", "workflowConfirm", "workflowSecond", "workflowModels",
+    "workflowReview", "workflowCoverage", "workflowSeparate", "workflowEdit", "workflowConfirm", "workflowSecond", "workflowModels",
     "workflowChooseM", "workflowChooseX", "workflowPeople", "workflowAdd", "workflowRemove",
     "workflowMove", "workflowBack", "workflowOverlay", "workflowMarkers",
+    "workflowClickTools", "workflowClickAdd", "workflowClickErase", "workflowClickOff",
+    "workflowClickTolerance", "workflowClickToleranceValue", "workflowClickInfo", "workflowClickUndo",
+    "workflowAdditionInfo", "workflowPreviewAddition", "workflowApplyAddition", "workflowUndoAddition",
     "previewMaskButton", "findFacesButton", "subjectGroup", "subjectSelect", "subjectInfo",
-    "presetSelect",
+    "presetSelect", "cutoutLayerButton",
   ];
   const els = {};
   ids.forEach(id => { els[id] = new FakeEl(id); });
@@ -148,35 +153,31 @@ const { createPeoplePanel, profilePreset } = require(path.join(ENGINE, "workflow
 
   global.fetch = async (url, opts) => {
     const body = JSON.parse(opts.body);
+    if (url.endsWith("/workflow/photo_status")) return {ok:true,text:async()=>JSON.stringify({ok:true,complete:true})};
+    if (url.endsWith("/workflow/release")) return {ok:true,text:async()=>JSON.stringify({ok:true})};
     if (url.endsWith("/workflow/photo_chunk")) {
       return { ok: true, text: async () => JSON.stringify({ ok: true, complete: true }) };
     }
     if (url.endsWith("/workflow/start")) {
       const id = "job_" + (nextJob++);
       if (body.op === "foreground") {
-        jobs.set(id, { state: "done", result: { mask: "BIREF", overlay: "OV_BIREF", width: 400, height: 500, empty: false } });
-      } else if (body.op === "instances" && failNextInstances) {
+        jobs.set(id, { state: "done", result: { mask: "BIREF", maskCoverage:{cols:1,rows:1,width:400,height:500,cells:["0"]}, overlay: "OV_BIREF", width: 400, height: 500, empty: false } });
+      } else if (body.op === "sam31" && failNextInstances) {
         failNextInstances = false;
         jobs.set(id, { state: "error", error: "Модель тимчасово недоступна" });
-      } else if (body.op === "instances" && body.model === "M") {
+      } else if (body.op === "sam31") {
         jobs.set(id, {
           state: "done",
           result: {
-            model: "M",
+            model: "SAM31",
+            additions:[{sam31_id:10,added_pixels:25,overlay:"RED_ADDITION",person:{
+              mask:"M_P1_PLUS",overlay:"OV_M_1_PLUS",width:400,height:500,empty:false,
+              maskCoverage:{cols:1,rows:1,width:400,height:500,cells:["0"]}},
+              review:{unassigned_pixels:0,overlap_pixels:0,overlay:"REVIEW_PLUS"}}],
+            review: {unassigned_pixels:3, overlap_pixels:2, restored_pixels:10, contact_attempted:2, contact_accepted:1, contact_changed_pixels:36, overlay:"DIAGNOSTIC_RED_YELLOW"},
             people: [0.1, 0.3, 0.55, 0.8].map((x, idx) => ({
-              mask: `M_P${idx + 1}`, overlay: `OV_M_${idx + 1}`, width: 400, height: 500, empty: false,
-              head: { x, y: 0.15, w: 0.12, h: 0.14 },
-            })),
-          },
-        });
-      } else if (body.op === "instances" && body.model === "X") {
-        jobs.set(id, {
-          state: "done",
-          result: {
-            model: "X",
-            people: [0.12, 0.32, 0.56, 0.81].map((x, idx) => ({
-              mask: `X_P${idx + 1}`, overlay: `OV_X_${idx + 1}`, width: 400, height: 500, empty: false,
-              head: { x, y: 0.15, w: 0.12, h: 0.14 },
+              sam31_id:idx+10, mask: `M_P${idx + 1}`, overlay: `OV_M_${idx + 1}`, width: 400, height: 500, empty: false,
+              maskCoverage:{cols:1,rows:1,width:400,height:500,cells:["0"]}, head: { x, y: 0.15, w: 0.12, h: 0.14 },
             })),
           },
         });
@@ -188,19 +189,20 @@ const { createPeoplePanel, profilePreset } = require(path.join(ENGINE, "workflow
             mask: body.limit ? "PERSON_FIXED" : "BIREF_FIXED",
             overlay: body.limit ? "OV_PERSON_FIXED" : "OV_BIREF_FIXED",
             width: 400, height: 500, empty: false,
-            head: { x: 0.1, y: 0.15, w: 0.12, h: 0.14 },
+            maskCoverage:{cols:1,rows:1,width:400,height:500,cells:["0"]}, head: { x: 0.1, y: 0.15, w: 0.12, h: 0.14 },
           },
         });
       }
       return { ok: true, text: async () => JSON.stringify({ ok: true, job_id: id }) };
     }
     if (url.endsWith("/workflow/poll")) {
-      return { ok: true, text: async () => JSON.stringify({ ok: true, ...jobs.get(body.job_id) }) };
+      return { ok: true, text: async () => JSON.stringify({ ok: true, timings:[{stage:"worker.synthetic",ms:5,jpeg:"PRIVATE_PAYLOAD"}], ...jobs.get(body.job_id) }) };
     }
     throw new Error("Unexpected URL " + url);
   };
 
   const toasts = [];
+  const timingJournal = [];
   const currentDoc = { id: 7 };
   const panel = createPeoplePanel({
     // Динамічне виглядання за id, як document.getElementById: після replaceChild
@@ -213,7 +215,7 @@ const { createPeoplePanel, profilePreset } = require(path.join(ENGINE, "workflow
     doc: () => currentDoc,
     clear: el => { el.children = []; },
     notify: msg => toasts.push(msg),
-    log: () => {},
+    log: line => timingJournal.push(line),
     rect: () => ({ left: 10, top: 10, width: 400, height: 500 }),
     viewport: () => ({ w: 420, h: 520 }),
     capture: async () => ({ jpeg: "FAKE_JPEG", width: 400, height: 500 }),
@@ -241,16 +243,42 @@ const { createPeoplePanel, profilePreset } = require(path.join(ENGINE, "workflow
   panel.showMarkers();
   assert.strictEqual(els.workflowMarkers.children.length, 4);
 
+  // Review visualization is separate from the person's mask; selection exits it.
+  els.workflowReview.trigger("click"); await tick();
+  assert.strictEqual(overlayEl().src,"data:image/png;base64,DIAGNOSTIC_RED_YELLOW");
+  assert.strictEqual(panel.getState().person().mask,"M_P1");
+  assert(els.workflowCoverage.textContent.includes("10"));
+  assert(els.workflowCoverage.textContent.includes("SAM-контакт: перевірено 2, прийнято 1; змінено 36"));
+  els.workflowMarkers.children[1].trigger("click");
+  assert.strictEqual(overlayEl().src,"data:image/png;base64,OV_M_2");
+  assert.strictEqual(panel.getState().reviewVisible,false);
+  els.workflowMarkers.children[0].trigger("click");
+
   // Перевірка постійної видимості маски до повторного натискання кнопки.
   panel.toggleMask();
   assert.strictEqual(overlayEl().style.display, "none");
   panel.toggleMask();
   assert.strictEqual(overlayEl().style.display, "block");
 
+  // 2.0.27: real button wiring must preview without applying, then allow
+  // explicit acceptance and restore exactly the previous working mask on undo.
+  const otherMask = panel.getState().people()[1].mask;
+  els.workflowPreviewAddition.trigger("click"); await tick();
+  assert.strictEqual(overlayEl().src,"data:image/png;base64,RED_ADDITION");
+  assert.strictEqual(panel.getState().person().mask,"M_P1");
+  els.workflowApplyAddition.trigger("click"); await tick();
+  assert.strictEqual(overlayEl().src,"data:image/png;base64,OV_M_1_PLUS");
+  assert.strictEqual(panel.getState().person().mask,"M_P1_PLUS");
+  assert.strictEqual(panel.getState().people()[1].mask,otherMask);
+  els.workflowUndoAddition.trigger("click"); await tick();
+  assert.strictEqual(overlayEl().src,"data:image/png;base64,OV_M_1");
+  assert.strictEqual(panel.getState().person().mask,"M_P1");
+  assert.strictEqual(panel.getState().people()[1].mask,otherMask);
+
   // Виправити загальну маску у ласо (фаза auto — з'являється кнопка «Виправити маску»).
   // Після розділення displayMask повертає маску людини, а не загальну — перевіряємо overlay людини.
   els.workflowEdit.trigger("click"); await tick();
-  assert.strictEqual(overlayEl().src, "data:image/png;base64,OV_M_1");
+  assert.strictEqual(overlayEl().src, "data:image/png;base64,OV_PERSON_FIXED");
 
   // Після розділення цифри залишаються видними (не зникають за 5 секунд).
   assert.strictEqual(els.workflowMarkers.children.length, 4);
@@ -286,13 +314,11 @@ const { createPeoplePanel, profilePreset } = require(path.join(ENGINE, "workflow
   els.workflowMarkers.children[0].trigger("click");
   assert.strictEqual(sliderState.rednessOut, 22);
 
-  // Пробуємо другу модель RTMDet X — показується X, але правки M НЕ знищені й НЕ змішані!
-  els.workflowSecond.trigger("click"); await tick(); await tick();
-  assert.strictEqual(overlayEl().src, "data:image/png;base64,OV_X_1");
-  assert(els.workflowChooseM.textContent.includes("є ручні правки"));
-
-  // Перемикаємося назад на RTMDet M — виправлена маска OV_PERSON_FIXED, ✓ та redness=22 на місці!
-  els.workflowChooseM.trigger("click"); await tick();
+  // Removed model switches cannot launch RTMDet or destroy SAM edits/settings.
+  assert.strictEqual((els.workflowSecond.events.click || []).length, 0);
+  assert.strictEqual((els.workflowChooseM.events.click || []).length, 0);
+  assert.strictEqual((els.workflowChooseX.events.click || []).length, 0);
+  assert.strictEqual(panel.getState().model, "SAM31");
   assert.strictEqual(overlayEl().src, "data:image/png;base64,OV_PERSON_FIXED");
   assert.strictEqual(sliderState.rednessOut, 22);
   assert(els.workflowPeople.children[0].textContent.includes("✓"));
@@ -308,18 +334,24 @@ const { createPeoplePanel, profilePreset } = require(path.join(ENGINE, "workflow
   assert.strictEqual(panel.getState().general, null);
   assert.strictEqual(panel.getState().people().length, 0);
 
+  const perfRows = timingJournal.filter(line => line.startsWith("[RS_PERF] ")).map(line => JSON.parse(line.slice(10)));
+  ["capture_total", "upload_photo_total", "worker.synthetic", "ui_apply_result_dom", "operation_total", "http.poll.response_parse"].forEach(stage => {
+    assert(perfRows.some(row => row.stage === stage), "Missing timing " + stage);
+  });
+  assert(!timingJournal.filter(line => line.startsWith("[RS_PERF]")).join("\n").includes("PRIVATE_PAYLOAD"));
+
   // 6. Перевірка CSS/HTML інваріантів UXP і версій.
   const css = fs.readFileSync(path.join(ENGINE, "styles.css"), "utf8");
   const mainJs = fs.readFileSync(path.join(ENGINE, "main.js"), "utf8");
   const manifest = JSON.parse(fs.readFileSync(path.join(ENGINE, "manifest.json"), "utf8"));
   const cssNoComments = css.replace(/\/\*[\s\S]*?\*\//g, "");
   assert(!cssNoComments.includes(":not("), "UXP не підтримує :not()");
-  assert.strictEqual(manifest.version, "2.0.4");
-  assert(mainJs.includes('const BUILD_VERSION = "2.0.4";'));
+  assert.match(manifest.version, /^2\.0\.\d+$/);
+  assert(mainJs.includes(`const BUILD_VERSION = "${manifest.version}";`));
   assert(mainJs.includes("РЕТУШ ЗУПИНЕНО"));
   assert(mainJs.includes("Ctrl+-") || mainJs.includes("ctrlKey")); // зум Ctrl+-/Ctrl+.
 
-  console.log("OK: усі перевірки стану 2.0.4, цифр, профілів, 1 та 4 людей і M/X пройшли");
+  console.log("OK: SAM31 panel route, four markers, lasso, profiles, settings, reset and removed RTMDet switches");
 })().catch(err => {
   console.error(err);
   process.exit(1);

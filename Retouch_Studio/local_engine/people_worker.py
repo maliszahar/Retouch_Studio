@@ -1,9 +1,13 @@
-"""2.0.4 — робочий процес лише трьох обраних моделей та незміненого ласо 1.9.8.
+"""2.0.28 — BiRefNet, сумісність старих ONNX-запитів та незмінене ласо 1.9.8.
 
 Фото та маски передаються через канали процесу, не через файли. CPU явно.
 Алгоритми підготовки ONNX перенесено з onnx_200.py; це НЕ нове порівняння.
 by malysh
 """
+import time
+_WORKER_BOOT = time.perf_counter()
+from perf_trace import span, emit
+
 import base64
 import json
 import os
@@ -15,8 +19,9 @@ os.environ.setdefault("OPENCV_IO_MAX_IMAGE_PIXELS", str(MAX_PIXELS))
 
 import cv2
 import numpy as np
+emit("worker.imports", (time.perf_counter() - _WORKER_BOOT) * 1000)
 
-VERSION = "2.0.4"
+VERSION = "2.0.28"
 MODEL_FILES = {"M": "rtmdet-ins_m_640x640.onnx", "X": "rtmdet-ins_x_640x640.onnx"}
 
 
@@ -82,7 +87,22 @@ def head_from_mask(mask):
     }
 
 
-def mask_reply(mask):
+def mask_coverage(mask):
+    """Консервативна сітка зайнятості для цифр: жоден піксель маски не губиться.
+
+    Звичайне зменшення може загубити тонке волосся/пальці. logical_or.reduceat
+    позначає клітину зайнятою, якщо в ній є хоча б один ненульовий піксель.
+    """
+    height, width = mask.shape
+    cols, rows = min(96, width), min(96, height)
+    ys = np.arange(rows, dtype=np.int64) * height // rows
+    xs = np.arange(cols, dtype=np.int64) * width // cols
+    grid = np.logical_or.reduceat(np.logical_or.reduceat(mask > 0, ys, axis=0), xs, axis=1)
+    return {"cols": cols, "rows": rows, "width": width, "height": height,
+            "cells": ["".join("1" if value else "0" for value in row) for row in grid]}
+
+
+def _mask_reply(mask):
     # Маска повнорозмірна, лише кольорове накладання для панелі зменшене.
     height, width = mask.shape
     scale = min(1, 1600 / max(height, width))
@@ -99,7 +119,42 @@ def mask_reply(mask):
         "height": height,
         "empty": empty,
         "head": head_from_mask(mask),
+        "maskCoverage": mask_coverage(mask),
     }
+
+
+def mask_reply(mask):
+    with span("worker.mask_png_overlay_geometry", width=int(mask.shape[1]), height=int(mask.shape[0])):
+        return _mask_reply(mask)
+
+
+def coverage_reply(general, masks, include_overlay=False):
+    """Never assign unknown pixels or resolve ownership conflicts silently."""
+    with span("worker.coverage_review"):
+        if len(masks) > 20:
+            raise ValueError("Понад 20 масок у перевірці покриття.")
+        union = np.zeros(general.shape, bool)
+        conflict = np.zeros(general.shape, bool)
+        for mask in masks:
+            if mask.shape != general.shape:
+                raise ValueError("Розміри масок перевірки не збігаються.")
+            current = (mask > 0) & (general > 0)
+            conflict |= union & current
+            union |= current
+        missing = (general > 0) & ~union
+        review = {"unassigned_pixels":int(missing.sum()), "overlap_pixels":int(conflict.sum())}
+        if include_overlay:
+            height,width = general.shape
+            scale=min(1,1600/max(height,width))
+            size=(max(1,round(width*scale)),max(1,round(height*scale)))
+            # Float area + >0: even a thin unresolved finger must be visible.
+            small_missing=cv2.resize(missing.astype(np.float32),size,interpolation=cv2.INTER_AREA)>0
+            small_conflict=cv2.resize(conflict.astype(np.float32),size,interpolation=cv2.INTER_AREA)>0
+            overlay=np.zeros((size[1],size[0],4),np.uint8)
+            overlay[small_missing]=(255,60,90,200)
+            overlay[small_conflict]=(255,190,30,200)
+            review["overlay"]=png(overlay)
+        return review
 
 
 def input_mask(payload, shape):
@@ -112,11 +167,14 @@ def input_mask(payload, shape):
 
 
 def session(filename):
-    import onnxruntime as ort
+    with span("worker.onnxruntime_import"):
+        import onnxruntime as ort
     path = Path(os.environ.get("RS_WORKFLOW_MODEL_DIR", r"D:\model AI fotoshop")) / filename
     if not path.is_file():
         raise FileNotFoundError("Не знайдено модель: " + str(path))
-    return ort.InferenceSession(str(path), providers=["CPUExecutionProvider"])
+    with span("worker.session_load", cpu=True, cache_hit=False):
+        value = ort.InferenceSession(str(path), providers=["CPUExecutionProvider"])
+    return value
 
 
 def report_progress(value):
@@ -128,16 +186,19 @@ def foreground(rgb):
     report_progress(5)
     sess = session("birefnet_portrait.onnx")
     height, width = rgb.shape[:2]
-    image = cv2.resize(rgb, (1024, 1024)).astype(np.float32) / 255
-    image = (image - np.array([.485, .456, .406], np.float32)) / np.array([.229, .224, .225], np.float32)
-    arr = np.asarray(sess.run(None, {sess.get_inputs()[0].name: np.ascontiguousarray(image.transpose(2, 0, 1)[None])})[0])
+    with span("worker.preprocess", input_side=1024):
+        image = cv2.resize(rgb, (1024, 1024)).astype(np.float32) / 255
+        image = (image - np.array([.485, .456, .406], np.float32)) / np.array([.229, .224, .225], np.float32)
+    with span("worker.inference", cpu=True):
+        arr = np.asarray(sess.run(None, {sess.get_inputs()[0].name: np.ascontiguousarray(image.transpose(2, 0, 1)[None])})[0])
     if arr.shape != (1, 1, 1024, 1024) or not np.isfinite(arr).all():
         raise ValueError("Неочікуваний вихід BiRefNet")
     report_progress(50)
-    arr = arr[0, 0]
-    if arr.min() < 0 or arr.max() > 1:
-        arr = 1 / (1 + np.exp(-np.clip(arr, -80, 80)))
-    mask = (cv2.resize(arr, (width, height)) >= .5).astype(np.uint8) * 255
+    with span("worker.postprocess"):
+        arr = arr[0, 0]
+        if arr.min() < 0 or arr.max() > 1:
+            arr = 1 / (1 + np.exp(-np.clip(arr, -80, 80)))
+        mask = (cv2.resize(arr, (width, height)) >= .5).astype(np.uint8) * 255
     report_progress(85)
     return {**mask_reply(mask), "model": "BiRefNet", "device": "CPU",
             "note": "Передній план, не гарантовано лише люди. Внутрішній розмір 1024×1024."}
@@ -149,35 +210,38 @@ def instances(rgb, general, model):
     report_progress(10)
     sess = session(MODEL_FILES[model])
     height, width = rgb.shape[:2]
-    scale = min(640 / width, 640 / height)
-    nw, nh = max(1, round(width * scale)), max(1, round(height * scale))
-    canvas = np.full((640, 640, 3), 114, np.uint8)
-    canvas[:nh, :nw] = cv2.resize(cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR), (nw, nh))
-    data = (canvas.astype(np.float32) - np.array([103.53, 116.28, 123.675], np.float32)) / np.array([57.375, 57.12, 58.395], np.float32)
-    dets, labels, masks = sess.run(None, {sess.get_inputs()[0].name: np.ascontiguousarray(data.transpose(2, 0, 1)[None])})
-    dets, labels, masks = np.asarray(dets)[0], np.asarray(labels)[0], np.asarray(masks)
-    if masks.ndim == 4:
-        masks = masks[0]
-    if dets.ndim != 2 or dets.shape[1] < 5 or labels.ndim != 1 or masks.ndim != 3 or not (len(dets) == len(labels) == len(masks)):
-        raise ValueError("Неочікувані виходи RTMDet")
-    report_progress(40)
-    total = len(dets) or 1
-    found = []
-    for index, (det, label, mask) in enumerate(zip(dets, labels, masks)):
-        if int(label) != 0 or not np.isfinite(det).all() or float(det[4]) < .30:
-            continue
-        if mask.shape != (640, 640) or not np.isfinite(mask).all():
-            raise ValueError("Неочікувана маска RTMDet")
-        binary = (cv2.resize(mask[:nh, :nw], (width, height)) > .5).astype(np.uint8) * 255
-        # Лише явний перетин із підтвердженою загальною маскою, не змішування M/X.
-        binary = np.minimum(binary, general)
-        if not binary.any():
-            continue
-        found.append({**mask_reply(binary), "score": float(det[4]), "confirmed": False})
-        if len(found) > 20:
-            raise ValueError("Понад 20 людей: потрібна окрема підтримка великих груп")
-        report_progress(40 + int(45 * (index + 1) / total))
-    found.sort(key=lambda p: p["head"]["x"])
+    with span("worker.preprocess", input_side=640):
+        scale = min(640 / width, 640 / height)
+        nw, nh = max(1, round(width * scale)), max(1, round(height * scale))
+        canvas = np.full((640, 640, 3), 114, np.uint8)
+        canvas[:nh, :nw] = cv2.resize(cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR), (nw, nh))
+        data = (canvas.astype(np.float32) - np.array([103.53, 116.28, 123.675], np.float32)) / np.array([57.375, 57.12, 58.395], np.float32)
+    with span("worker.inference", cpu=True):
+        dets, labels, masks = sess.run(None, {sess.get_inputs()[0].name: np.ascontiguousarray(data.transpose(2, 0, 1)[None])})
+    with span("worker.instances_postprocess_and_exports"):
+        dets, labels, masks = np.asarray(dets)[0], np.asarray(labels)[0], np.asarray(masks)
+        if masks.ndim == 4:
+            masks = masks[0]
+        if dets.ndim != 2 or dets.shape[1] < 5 or labels.ndim != 1 or masks.ndim != 3 or not (len(dets) == len(labels) == len(masks)):
+            raise ValueError("Неочікувані виходи RTMDet")
+        report_progress(40)
+        total = len(dets) or 1
+        found = []
+        for index, (det, label, mask) in enumerate(zip(dets, labels, masks)):
+            if int(label) != 0 or not np.isfinite(det).all() or float(det[4]) < .30:
+                continue
+            if mask.shape != (640, 640) or not np.isfinite(mask).all():
+                raise ValueError("Неочікувана маска RTMDet")
+            binary = (cv2.resize(mask[:nh, :nw], (width, height)) > .5).astype(np.uint8) * 255
+            # Лише явний перетин із підтвердженою загальною маскою, не змішування M/X.
+            binary = np.minimum(binary, general)
+            if not binary.any():
+                continue
+            found.append({**mask_reply(binary), "score": float(det[4]), "confirmed": False})
+            if len(found) > 20:
+                raise ValueError("Понад 20 людей: потрібна окрема підтримка великих груп")
+            report_progress(40 + int(45 * (index + 1) / total))
+        found.sort(key=lambda p: p["head"]["x"])
     return {"people": found, "model": model, "device": "CPU",
             "note": "640×640 усередині моделі; цифри приблизні, кількість і маски перевірте вручну."}
 
@@ -224,7 +288,7 @@ def edit(rgb, mask, blank=False):
         def quit(self):
             if self.doc.dirty or self.sess.state != self.sess.IDLE:
                 choice = messagebox.askyesnocancel(
-                    "Retouch Studio 2.0.4",
+                    "Retouch Studio 2.0.28",
                     "Маску змінено. Застосувати ці правки у плагіні перед закриттям?\n\n"
                     "Так — передати маску у плагін\n"
                     "Ні — повернутися без цих правок\n"
@@ -251,7 +315,7 @@ def edit(rgb, mask, blank=False):
         mask_lasso.read_mask_size, mask_lasso.load_photo, mask_lasso.load_mask = orig_size, orig_photo, orig_mask
 
     root._lasso_app = app
-    root.title("Retouch Studio 2.0.4 · ласо 1.9.8 · by malysh · редагую")
+    root.title("Retouch Studio 2.0.28 · ласо 1.9.8 · by malysh · редагую")
     if blank:
         app.settings.mode = MODE_ADD
         app.mode_var.set(MODE_ADD)
@@ -287,12 +351,25 @@ def edit(rgb, mask, blank=False):
 
 
 def run(payload):
-    rgb = decode(payload["jpeg"], "RGB")
+    with span("worker.photo_decode", bytes=len(payload["jpeg"])):
+        rgb = decode(payload["jpeg"], "RGB")
+    emit("worker.photo_dimensions", 0, width=int(rgb.shape[1]), height=int(rgb.shape[0]))
     op = payload["op"]
     if op == "foreground":
         result = foreground(rgb)
     elif op == "instances":
         result = instances(rgb, input_mask(payload, rgb.shape[:2]), payload["model"])
+    elif op == "click_edit":
+        from click_region import edit_click
+        values=payload.get("masks")
+        if not isinstance(values,list) or not 1<=len(values)<=4:
+            raise ValueError("Невірні маски кліку.")
+        masks=[decode(v,"L") for v in values]
+        general=decode(payload["limit"],"L")
+        edited,stats=edit_click(rgb,general,masks,payload.get("selected"),payload.get("point"),
+                                payload.get("tolerance"),payload.get("mode"))
+        result={"masks":[mask_reply(m) if changed else None for m,changed in zip(edited,stats["affected"])],
+                "review":coverage_reply(general,edited,include_overlay=True),"click":stats}
     elif op == "edit":
         result = edit(rgb, input_mask(payload, rgb.shape[:2]), blank=bool(payload.get("blank")))
         if not result.get("cancelled") and payload.get("limit"):
@@ -306,14 +383,28 @@ def run(payload):
                       "clipped": bool(np.any(clipped != current))}
     else:
         raise ValueError("Невідома операція")
+    if op == "edit" and not result.get("cancelled") and "other_masks" in payload:
+        others=payload["other_masks"]
+        if not isinstance(others,list) or len(others)>19 or not payload.get("limit"):
+            raise ValueError("Невірні маски для перевірки покриття.")
+        with span("worker.other_masks_decode"):
+            masks=[decode(value,"L") for value in others]+[decode(result["mask"],"L")]
+            general=decode(payload["limit"],"L")
+        result["review"]=coverage_reply(general,masks, include_overlay=payload.get("review_overlay") is True)
     report_progress(100)
     return result
 
 
 if __name__ == "__main__":
     try:
-        request = json.loads(sys.stdin.buffer.read(64 * 1024 * 1024 + 1))
-        print("RS_WORKFLOW_RESULT:" + json.dumps(run(request)), flush=True)
+        with span("worker.stdin_read_json"):
+            request = json.loads(sys.stdin.buffer.read(64 * 1024 * 1024 + 1))
+        with span("worker.run_total"):
+            result = run(request)
+        with span("worker.result_json"):
+            encoded = json.dumps(result)
+        with span("worker.result_pipe_write", bytes=len(encoded)):
+            print("RS_WORKFLOW_RESULT:" + encoded, flush=True)
     except Exception as error:
         print(type(error).__name__ + ": " + str(error), file=sys.stderr, flush=True)
         sys.exit(1)

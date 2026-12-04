@@ -1,0 +1,2 @@
+# Downloadable Windows BAT: preserve ASCII/CRLF bytes.
+CLEAN_RETOUCH_OLD_FILES_*.bat -text whitespace=cr-at-eol
