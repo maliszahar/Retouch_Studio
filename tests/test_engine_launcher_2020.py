@@ -42,9 +42,9 @@ def test_package_also_replaces_obsolete_root_bats(name):
         assert b'Stop-Process' not in wrapper
 
 
-@pytest.mark.parametrize('old_version', ['2.0.21', '2.0.22', '2.0.23', '2.0.24', '2.0.25', '2.0.26', '2.0.27', '2.0.28', '2.0.29'])
+@pytest.mark.parametrize('old_version', ['2.0.21', '2.0.22', '2.0.23', '2.0.24', '2.0.25', '2.0.26', '2.0.27', '2.0.28', '2.0.29', '2.0.30'])
 def test_new_experiment_requires_new_engine_but_preserves_model_configuration(old_version):
-    """2.0.30 requires atomic lasso ownership transfers; click editing stays removed."""
+    """2.0.31 requires maximized integrated lasso; atomic transfers stay available."""
     import re
     main = (ENGINE / 'main.js').read_text()
     builds = json.loads(re.search(r'const COMPATIBLE_ENGINE_BUILDS = (\[[^\n]+\]);', main)[1])

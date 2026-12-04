@@ -1,4 +1,4 @@
-"""Retouch Studio 2.0.30: one-frame static preview cache for integrated lasso.
+"""Retouch Studio 2.0.31: one-frame static preview cache for integrated lasso.
 
 Overlay drawing below is from Retouch_Lasso 1.9.8 lasso_core.render (by malysh).
 It is kept pixel-identical; photo/mask warp and tint are reused between motions.

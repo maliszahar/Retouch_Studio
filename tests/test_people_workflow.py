@@ -231,6 +231,7 @@ def test_memory_app_adapter_restores_hooks_and_handles_blank_and_save(tmp_path, 
     assert fake_ml.load_photo is sentinel_photo
     assert fake_ml.load_mask is sentinel_mask
     assert "deiconify" in events and "destroy" in events
+    assert ("state", "zoomed") in events and ("state", "normal") not in events
     assert list(tmp_path.iterdir()) == []
 
 

@@ -1,4 +1,4 @@
-"""2.0.30 — BiRefNet, сумісність старих ONNX-запитів та незмінене ласо 1.9.8.
+"""2.0.31 — BiRefNet, сумісність старих ONNX-запитів та незмінене ласо 1.9.8.
 
 Фото та маски передаються через канали процесу, не через файли. CPU явно.
 Алгоритми підготовки ONNX перенесено з onnx_200.py; це НЕ нове порівняння.
@@ -21,7 +21,7 @@ import cv2
 import numpy as np
 emit("worker.imports", (time.perf_counter() - _WORKER_BOOT) * 1000)
 
-VERSION = "2.0.30"
+VERSION = "2.0.31"
 MODEL_FILES = {"M": "rtmdet-ins_m_640x640.onnx", "X": "rtmdet-ins_x_640x640.onnx"}
 
 
@@ -299,7 +299,7 @@ def edit(rgb, mask, blank=False, people_masks=None, selected=None, general=None)
         def quit(self):
             if self.doc.dirty or self.sess.state != self.sess.IDLE:
                 choice = messagebox.askyesnocancel(
-                    "Retouch Studio 2.0.30",
+                    "Retouch Studio 2.0.31",
                     "Маску змінено. Застосувати ці правки у плагіні перед закриттям?\n\n"
                     "Так — передати маску у плагін\n"
                     "Ні — повернутися без цих правок\n"
@@ -326,7 +326,7 @@ def edit(rgb, mask, blank=False, people_masks=None, selected=None, general=None)
         mask_lasso.read_mask_size, mask_lasso.load_photo, mask_lasso.load_mask = orig_size, orig_photo, orig_mask
 
     root._lasso_app = app
-    root.title("Retouch Studio 2.0.30 · ласо 1.9.8 · by malysh · редагую")
+    root.title("Retouch Studio 2.0.31 · ласо 1.9.8 · by malysh · редагую")
     if blank:
         app.settings.mode = MODE_ADD
         app.mode_var.set(MODE_ADD)
@@ -347,8 +347,9 @@ def edit(rgb, mask, blank=False, people_masks=None, selected=None, general=None)
     # Поверх Photoshop навіть якщо server.py запущено приховано через VBS.
     root.update_idletasks()
     root.deiconify()
+    from lasso_window import maximize_window
+    maximize_window(root)
     try:
-        root.state("normal")
         root.lift()
         root.attributes("-topmost", True)
         root.after(250, lambda: root.attributes("-topmost", False))
