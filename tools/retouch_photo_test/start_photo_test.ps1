@@ -19,7 +19,7 @@ function Test-SkinRuntime([string]$folder) {
         ((Get-Content -LiteralPath $cfg -Raw) -match 'include-system-site-packages\s*=\s*false'))
 }
 try {
-    Write-Host 'Retouch Photo Test 1.0.0 — пробна AI-ретуш обличчя мами на погодженому фото.'
+    Write-Host 'Retouch Photo Test 1.0.1 — пробна AI-ретуш обличчя мами на погодженому фото.'
     Write-Host 'Пакети не встановлюються. Перше завантаження BiSeNet: близько 55 МБ з GitHub автора. Фото нікуди не надсилається.'
     $answer = [System.Windows.Forms.MessageBox]::Show(
         "Перед перевіркою закрийте Photoshop і вікно Skin Compare.`r`nЗупиніть локальний рушій через STOP_LOCAL_ENGINE.bat у папці плагіна.`r`nНе запускайте інші AI-тести одночасно.`r`n`r`nТест лише читає наявне середовище Skin Compare; нічого не встановлює.`r`nДодатково буде завантажено BiSeNet (~55 МБ) з GitHub yakhyo/face-parsing для дослідницького захисту очей/губ/брів.`r`nОпис і умови: https://github.com/yakhyo/face-parsing (код MIT, дані CelebAMask-HQ мають окремі умови).`r`nЗавантажувати й продовжити?",
@@ -58,7 +58,7 @@ try {
     } finally { $file.Dispose() }
     $stage = 'photo_selection'
     $photoPicker = New-Object System.Windows.Forms.OpenFileDialog
-    $photoPicker.Title = 'Виберіть саме 0Q5A0942 копия.jpg — мама і дитина (не скриншот)'
+    $photoPicker.Title = 'Виберіть своє локальне оригінальне фото мами з дитиною'
     $photoPicker.Filter = 'RGB фото (*.jpg;*.jpeg;*.png)|*.jpg;*.jpeg;*.png'
     $photoPicker.CheckFileExists = $true
     try {
@@ -72,7 +72,7 @@ try {
     $env:PYTHONDONTWRITEBYTECODE = '1'
     $runtime = Join-Path $testDir 'runtime'
     $python = Join-Path $runtime 'venv\Scripts\python.exe'
-    Write-Host 'Послідовно: перевірка фото, завантаження BiSeNet, захист (CPU), ретуш (CUDA)...'
+    Write-Host 'Спочатку підтвердьте обличчя мами у вікні з фото. Потім parsing (CPU) і ретуш (CUDA).'
     $stage = 'python_process'
     & $python -s (Join-Path $root 'photo_test.py') --photo $photo --checkpoint $checkpoint --runtime $runtime --out $resultDir
     $rc = $LASTEXITCODE
@@ -81,7 +81,7 @@ try {
     # A shareable text result even if Python/runtime selection failed. Do not
     # copy paths, environment variables or raw PowerShell tracebacks into it.
     if (-not (Test-Path -LiteralPath $report)) {
-        $body = [ordered]@{tool='Retouch Photo Test'; version='1.0.0'; status='error';
+        $body = [ordered]@{tool='Retouch Photo Test'; version='1.0.1'; status='error';
             stage=$stage; error_code='windows_launcher'; message_uk='Не вдалося запустити перевірку. Надішліть RESULT.txt та знімок цього вікна.';
             packages_installed=$false; photos_used=$false; weights_uploaded=$false; quality_validated=$false}
         $body | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $report -Encoding UTF8

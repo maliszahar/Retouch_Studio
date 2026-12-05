@@ -16,6 +16,7 @@ import pytest
 ROOT=Path(__file__).resolve().parents[1]
 ENGINE=ROOT/'Retouch_Studio/local_engine'
 sys.path.insert(0,str(ENGINE))
+sys.path.insert(0,str(ROOT/'tools/retouch_photo_test'))
 sys.path.insert(0,str(ROOT/'tools/retouch_weights_check'))
 
 def load(name,path):
@@ -65,33 +66,25 @@ def test_download_folder_symlinks_refused(tmp_path,monkeypatch):
     assert list(real.iterdir())==[]
 
 
-def test_reference_requires_exact_decoded_rgb_not_filename(tmp_path,monkeypatch):
-    source=Image.new('RGB',(15,20),(123,78,36));source.save(tmp_path/'reference.png')
-    monkeypatch.setattr(photo,'REFERENCE_SIZE',source.size)
-    monkeypatch.setattr(photo,'REFERENCE_RGB_SHA',hashlib.sha256(source.tobytes()).hexdigest())
-    assert photo.reference(tmp_path/'reference.png').tobytes()==source.tobytes()
-    source.putpixel((1,1),(124,78,36));source.save(tmp_path/'changed.png')
-    with pytest.raises(photo.probe.ProbeError) as error:photo.reference(tmp_path/'changed.png')
-    assert error.value.code=='wrong_photo'
-
-
-def test_wrong_photo_rejected_before_inference(tmp_path,monkeypatch):
-    source=tmp_path/'wrong.png';Image.new('RGB',(100,100)).save(source)
-    for name in ('start_parent_guard',):monkeypatch.setattr(photo,name,lambda *a:None)
+def test_user_cancellation_stops_before_inference(tmp_path,monkeypatch):
+    import selection
+    source=tmp_path/'local.png';Image.new('RGB',(600,900)).save(source)
+    monkeypatch.setattr(photo,'start_parent_guard',lambda *a:None)
     monkeypatch.setattr(photo.probe,'verify_runtime',lambda *a:None)
     monkeypatch.setattr(photo.probe,'engine_is_running',lambda:False)
     monkeypatch.setattr(photo.probe,'offline',lambda:None)
-    monkeypatch.setattr(photo.probe,'checkpoint_info',lambda *a:pytest.fail('reference validation must be first'))
+    monkeypatch.setattr(photo.probe,'checkpoint_info',lambda *a:{'checkpoint_matches_candidate':True})
+    monkeypatch.setattr(selection,'confirm_roi',lambda *a:None)
     out=photo.child(NS(stage='preflight',runtime=tmp_path,photo=source,checkpoint=tmp_path/'x',parent_pid=1))
-    assert out['error_code']=='wrong_photo' and out['status']=='error'
+    assert out['error_code']=='selection_cancelled' and out['status']=='error'
 
 
 def test_native_output_changes_only_authorized_roi_and_effect_pixels(tmp_path,monkeypatch):
-    monkeypatch.setattr(photo,'ROI',(3,4,10,11))
+    monkeypatch.setattr(photo,'ROI',(10,12,17,19))
     rgb=np.random.default_rng(7).integers(0,256,size=(20,25,3),dtype=np.uint8)
     image=Image.fromarray(rgb);corrected=255-rgb[4:11,3:10]
     alpha=np.ones((7,7),np.float32);alpha[2:4,2:5]=0;alpha[:,0]=.17
-    checks,changed=photo.render_outputs(image,corrected,alpha,tmp_path)
+    checks,changed=photo.render_outputs(image,corrected,alpha,tmp_path,roi=(3,4,10,11))
     assert all(checks.values()) and changed['70']>0
     full=np.asarray(Image.open(tmp_path/'FULL_70.png'))
     outside=np.ones(rgb.shape[:2],bool);outside[4:11,3:10]=False
@@ -135,16 +128,18 @@ def test_guard_requires_live_parent_before_starting_model():
         with pytest.raises(photo.probe.ProbeError):photo.start_parent_guard(os.getppid()+987654)
 
 
-def run_main(tmp_path,monkeypatch,fail=None,unconfirmed=False):
+def run_main(tmp_path,monkeypatch,fail=None,unconfirmed=False,commands=None):
     calls=[]
     monkeypatch.setattr(photo.probe,'verify_runtime',lambda *a:None)
     def run(command,timeout):
+        if commands is not None:commands.append(command)
         stage=command[command.index('--stage')+1];calls.append(stage)
         assert '--parent-pid' in command and command[command.index('--parent-pid')+1]==str(os.getpid())
         if stage==fail:
             if unconfirmed:raise photo.probe.ProbeError('child_exit_unconfirmed','test unconfirmed')
             return {'status':'error','stage':stage,'error_code':'guard_skipped','child_exit_confirmed':True}
-        return {'status':'success','stage':stage,'child_exit_confirmed':True}
+        return {'status':'success','stage':stage,'child_exit_confirmed':True,
+                'selection_confirmed':True,'approved_sha256':'a'*64,'approved_roi':[100,100,300,300]}
     monkeypatch.setattr(photo.probe,'run_child',run)
     monkeypatch.setattr(sys,'argv',['photo_test.py','--photo','some photo.jpg','--checkpoint','some weights.pt',
                                  '--runtime','runtime','--out',str(tmp_path)])
@@ -215,16 +210,70 @@ def test_preflight_failure_never_downloads_or_runs_models(tmp_path,monkeypatch):
     assert rc==1 and calls==['preflight'] and out['status']=='error'
 
 
-def test_exact_file_identity_does_not_require_cross_platform_jpeg_rounding_match(tmp_path,monkeypatch):
-    source=Image.new('RGB',(15,20),(123,78,36));path=tmp_path/'same.png';source.save(path)
-    monkeypatch.setattr(photo,'REFERENCE_SIZE',source.size)
-    monkeypatch.setattr(photo,'REFERENCE_FILE_SHA',hashlib.sha256(path.read_bytes()).hexdigest())
-    monkeypatch.setattr(photo,'REFERENCE_RGB_SHA','simulate other JPEG decoder rounding')
-    assert photo.reference(path).tobytes()==source.tobytes()
-
-
 def test_unexpected_error_diagnostic_keeps_model_keys_but_removes_local_paths():
     args=NS(photo=r'D:\Photos\private.jpg',checkpoint=r'D:\weights\private.pt',runtime=r'D:\private-env',models=r'D:\models',out=r'D:\results')
     text=photo.safe_diagnostic(RuntimeError('Missing keys: fpn.backbone.conv1.weight; '+args.photo+'; '+args.checkpoint),args)
     assert 'fpn.backbone.conv1.weight' in text and '<local-path>' in text
     assert args.photo not in text and args.checkpoint not in text
+
+
+def test_local_photo_approval_and_immutable_source_binding(tmp_path,monkeypatch):
+    import selection
+    path=tmp_path/'my local photo.png';Image.new('RGB',(600,900),(100,70,30)).save(path)
+    monkeypatch.setattr(selection,'confirm_roi',lambda image,initial:(100,140,350,450))
+    ticket=selection.approve_photo(path)
+    assert ticket['selection_confirmed'] and ticket['approved_roi']==[100,140,350,450]
+    image,roi=selection.approved_photo(path,ticket['approved_sha256'],ticket['approved_roi'])
+    assert image.size==(600,900) and roi==(100,140,350,450)
+    Image.new('RGB',(600,900),(99,70,30)).save(path)
+    with pytest.raises(photo.probe.ProbeError) as error:selection.approved_photo(path,ticket['approved_sha256'],ticket['approved_roi'])
+    assert error.value.code=='source_changed'
+
+
+def test_source_changed_while_preview_open_is_rejected(tmp_path,monkeypatch):
+    import selection
+    path=tmp_path/'local.png';Image.new('RGB',(600,900),(100,70,30)).save(path)
+    def change(image,initial):
+        Image.new('RGB',(600,900),(50,70,30)).save(path)
+        return (100,140,350,450)
+    monkeypatch.setattr(selection,'confirm_roi',change)
+    with pytest.raises(photo.probe.ProbeError) as error:selection.approve_photo(path)
+    assert error.value.code=='source_changed'
+
+
+def test_selection_checks_native_bounds_and_minimum_size():
+    import selection
+    assert selection.checked_roi((600,900),[100,100,300,300])==(100,100,300,300)
+    assert selection.suggested_roi((3840,5760))==(1360,1140,1980,1880)
+    assert selection.suggested_roi((1920,2880))==(680,570,990,940)
+    for roi in ([-1,0,300,300],[0,0,700,300],[1,1,20,20],[100,100,90,300],['1',0,300,300]):
+        with pytest.raises(photo.probe.ProbeError):selection.checked_roi((600,900),roi)
+
+
+def test_models_cannot_read_unknown_source_without_approval(tmp_path):
+    import selection
+    with pytest.raises(photo.probe.ProbeError) as error:selection.approved_photo(tmp_path/'not read',None,None)
+    assert error.value.code=='approval_missing'
+
+
+def test_approval_is_passed_to_both_models(tmp_path,monkeypatch):
+    commands=[]
+    rc,calls,out=run_main(tmp_path,monkeypatch,commands=commands)
+    assert rc==0
+    for command in commands:
+        if command[command.index('--stage')+1] in ('parse','retouch'):
+            assert command[command.index('--approved-sha')+1]=='a'*64
+            start=command.index('--approved-roi')+1
+            assert command[start:start+4]==['100','100','300','300']
+
+
+def test_false_success_without_user_confirmation_blocks_download(tmp_path,monkeypatch):
+    calls=[]
+    monkeypatch.setattr(photo.probe,'verify_runtime',lambda *a:None)
+    def fake(command,timeout):
+        stage=command[command.index('--stage')+1];calls.append(stage)
+        return {'status':'success','child_exit_confirmed':True,'selection_confirmed':False}
+    monkeypatch.setattr(photo.probe,'run_child',fake)
+    monkeypatch.setattr(sys,'argv',['photo_test.py','--photo','photo.jpg','--checkpoint','weights.pt','--runtime','runtime','--out',str(tmp_path)])
+    assert photo.main()==1 and calls==['preflight']
+    assert json.loads((tmp_path/'RESULT.txt').read_text())['error_code']=='approval_missing'

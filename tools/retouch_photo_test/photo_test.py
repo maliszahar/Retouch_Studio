@@ -1,7 +1,7 @@
-"""One known reference photo / user-selected mother: local visual research only.
+"""User-confirmed mother-face crop: local visual research only.
 
-No generic face detection or Photoshop integration is claimed. Geometry is
-calibrated to an EXACT RGB reference; another image is rejected before inference.
+No generic face detection or Photoshop integration is claimed. A local preview
+requires explicit user approval; its source SHA is checked before every model.
 Parser CPU child exits before ABPN CUDA child. No original/model is modified.
 """
 import argparse
@@ -19,11 +19,8 @@ import uuid
 
 import probe
 
-VERSION="1.0.0"
+VERSION="1.0.1"
 ROOT=Path(__file__).resolve().parent
-REFERENCE_SIZE=(3840,5760)
-REFERENCE_FILE_SHA="8e3127be5e136097223e9238018fc9d36ca7cde75829445381588be392a75f94"
-REFERENCE_RGB_SHA="f9b85659ac96b988cd3332afd04e493e2c55947ca63f138de94563bafec650c4"
 ROI=(1360,1140,1980,1880)
 PARSER_SIZE=55361505
 PARSER_SHA="18c44e06b77e47da86fe2b48fac78e0ccbd0b5241c829f9487ebf7fd4a6389e6"
@@ -38,8 +35,8 @@ def report_base():
     return {"tool":"Retouch Photo Test", "version":VERSION, "status":"error", "photos_used":False,
             "quality_validated":False,"photoshop_tested":False,"uploads":False,"packages_installed":False,
             "mode":"abpn_blend_only_no_whitening_no_inpainting", "selection":"user_selected_mother",
-            "roi_method":"fixed_geometry_for_exact_rgb_reference_NOT_generic_detection",
-            "roi":list(ROI),"beard_moles_freckles_tattoos_protected":False}
+            "roi_method":"user_confirmed_ROI_NO_face_recognition",
+            "roi":None,"beard_moles_freckles_tattoos_protected":False}
 
 
 def verify_parser(path):
@@ -88,26 +85,6 @@ def download_parser(root):
         if partial.exists():partial.unlink() # ONLY our newly-created partial
 
 
-def reference(path):
-    from PIL import Image,ImageCms,ImageOps
-    with Image.open(path) as raw:
-        if raw.width*raw.height>40_000_000:error('photo_size','Ліміт — 40 Мп.')
-        if raw.mode!='RGB':error('photo_mode','Цей тест приймає тільки вихідне RGB-фото, не CMYK/16-bit/скриншот.')
-        profile=raw.info.get('icc_profile')
-        if profile:
-            desc=ImageCms.getProfileDescription(ImageCms.ImageCmsProfile(io.BytesIO(profile))).strip()
-            if desc!='sRGB IEC61966-2.1':error('photo_profile','Цей перший тест підтримує тільки sRGB оригінал; автоматичної конвертації немає.')
-        image=ImageOps.exif_transpose(raw).copy()
-    digest=hashlib.sha256()
-    with Path(path).open('rb') as stream:
-        for block in iter(lambda:stream.read(1024*1024),b''):digest.update(block)
-    # Byte-identical JPEG is safe even if libjpeg builds differ in last-bit
-    # decode rounding. Otherwise allow ONLY a bit-identical decoded reference.
-    if image.size!=REFERENCE_SIZE or (digest.hexdigest()!=REFERENCE_FILE_SHA and hashlib.sha256(image.tobytes()).hexdigest()!=REFERENCE_RGB_SHA):
-        error('wrong_photo','Потрібне саме надане раніше 0Q5A0942 копия.jpg (3840×5760), не інша копія/скриншот/змінений варіант. Координати до іншого фото не застосовано.')
-    return image
-
-
 def write_png(image,path):
     # Fresh PNG with only an sRGB profile; no EXIF/camera/GPS or original path.
     from PIL import Image,ImageCms
@@ -116,9 +93,12 @@ def write_png(image,path):
     with Path(path).open('xb') as stream:clean.save(stream,format='PNG',icc_profile=icc)
 
 
-def parsing(photo,checkpoint,out,report):
+def parsing(photo,checkpoint,out,report,approved_sha=None,roi=None):
     verify_parser(checkpoint)
-    image=reference(photo).crop(ROI)
+    from selection import approved_photo
+    original,roi=approved_photo(photo,approved_sha,roi)
+    image=original.crop(roi)
+    report['roi']=list(roi)
     report['photos_used']=True
     import numpy as np
     import torch
@@ -155,13 +135,13 @@ def parsing(photo,checkpoint,out,report):
     report['status']='success'
 
 
-def render_outputs(image,corrected,alpha,out,write=True):
-    """Only this known mother's ROI may change. No JPEG recompression outside it."""
+def render_outputs(image,corrected,alpha,out,write=True,roi=None):
+    """Only the user-approved mother's ROI may change. No JPEG recompression outside it."""
     import numpy as np
     from PIL import Image
     from retouch_core import composite
     source=np.asarray(image)
-    x0,y0,x1,y1=ROI
+    x0,y0,x1,y1=roi if roi is not None else ROI
     crop=source[y0:y1,x0:x1]
     if corrected.shape!=crop.shape or corrected.dtype!=source.dtype or alpha.shape!=crop.shape[:2]:
         error('geometry','Native ROI результат має неправильну геометрію/глибину.')
@@ -178,19 +158,20 @@ def render_outputs(image,corrected,alpha,out,write=True):
     checks['outside_mother_roi_bitwise']=all(np.array_equal(a,b) for a,b in [
         (full[:y0],source[:y0]),(full[y1:],source[y1:]),
         (full[y0:y1,:x0],source[y0:y1,:x0]),(full[y0:y1,x1:],source[y0:y1,x1:])])
-    checks['child_below_roi_untouched']=np.array_equal(full[y1:],source[y1:])
+    checks['below_roi_bitwise']=np.array_equal(full[y1:],source[y1:])
     if not all(checks.values()):error('isolation','Порушено побітову ізоляцію: результат не прийнято.')
     if write:write_png(Image.fromarray(full),out/'FULL_70.png')
     return checks,{label:int(np.count_nonzero(np.any(result!=crop,axis=2))) for label,result in outputs.items()}
 
 
-def retouch(photo,checkpoint,out,report):
+def retouch(photo,checkpoint,out,report,approved_sha=None,roi=None):
     import numpy as np
     from retouch_candidate import infer_blend_map,SRGB
     from retouch_core import blend_rgb
-    image=reference(photo)
-    report['photos_used']=True
-    crop=np.asarray(image.crop(ROI))
+    from selection import approved_photo
+    image,roi=approved_photo(photo,approved_sha,roi)
+    report.update(photos_used=True,roi=list(roi))
+    crop=np.asarray(image.crop(roi))
     with (out/'allowance.npy').open('rb') as stream:alpha=np.load(stream,allow_pickle=False,max_header_size=2048)
     if alpha.shape!=crop.shape[:2] or alpha.dtype!=np.float32:error('alpha','Невірна захисна маска.')
     start=time.perf_counter()
@@ -201,7 +182,7 @@ def retouch(photo,checkpoint,out,report):
                   peak_allocated_mib=round(torch.cuda.max_memory_allocated()/1048576,1),
                   peak_reserved_mib=round(torch.cuda.max_memory_reserved()/1048576,1),
                   blend_min=float(field.min()),blend_max=float(field.max()),blend_mean=float(field.mean()),blend_std=float(field.std()))
-    checks,changed=render_outputs(image,corrected,alpha,out)
+    checks,changed=render_outputs(image,corrected,alpha,out,roi=roi)
     report.update(status='success',checks=checks,changed_pixels=changed,
                   retouch_including_load_and_save_ms=round((time.perf_counter()-start)*1000,1),
                   generator_sha256=probe.EXPECTED_SHA,strengths=[.35,.70],output_dtype='uint8',
@@ -255,18 +236,20 @@ def child(args):
         if probe.engine_is_running():error('engine_running','Зупиніть локальний рушій і закрийте Photoshop/Skin Compare перед тестом.')
         if args.stage=='preflight':
             probe.offline()
-            reference(args.photo)
             info=probe.checkpoint_info(args.checkpoint)
             report.update(info,photos_used=True)
             if not info['checkpoint_matches_candidate']:error('checkpoint_differs','Невірний generator checkpoint. Ваги не змінювалися.')
+            from selection import approve_photo
+            report.update(approve_photo(args.photo))
+            report['roi']=report['approved_roi']
             report['status']='success'
         elif args.stage=='download':
             path=download_parser(args.models)
             report.update(status='success',parser_sha256=PARSER_SHA,parser_bytes=path.stat().st_size)
         else:
             probe.offline()
-            if args.stage=='parse':parsing(args.photo,Path(args.models)/'resnet18.pt',Path(args.out),report)
-            elif args.stage=='retouch':retouch(args.photo,args.checkpoint,Path(args.out),report)
+            if args.stage=='parse':parsing(args.photo,Path(args.models)/'resnet18.pt',Path(args.out),report,args.approved_sha,args.approved_roi)
+            elif args.stage=='retouch':retouch(args.photo,args.checkpoint,Path(args.out),report,args.approved_sha,args.approved_roi)
             else:error('stage','Невідомий етап.')
     except Exception as e:
         report.update(status='error',error_type=type(e).__name__,error_code=e.code if isinstance(e,probe.ProbeError) else 'unexpected_'+args.stage,
@@ -281,6 +264,8 @@ def main():
     parser.add_argument('--models',default=DEFAULT_MODELS)
     parser.add_argument('--stage',choices=['preflight','download','parse','retouch'])
     parser.add_argument('--parent-pid',type=int)
+    parser.add_argument('--approved-sha')
+    parser.add_argument('--approved-roi',nargs=4,type=int)
     args=parser.parse_args()
     if args.stage:
         print(json.dumps(child(args),ensure_ascii=True));return 0
@@ -290,15 +275,26 @@ def main():
     began=time.perf_counter()
     try:
         probe.verify_runtime(args.runtime)
+        approval=None
         for stage in ('preflight','download','parse','retouch'):
-            print({'preflight':'Перевірка точного оригіналу і generator checkpoint...', 'download':'Допоміжна модель: перевірка / завантаження...',
+            print({'preflight':'Підтвердьте обличчя мами у вікні перегляду...', 'download':'Допоміжна модель: перевірка / завантаження...',
                    'parse':'Захист обличчя мами (CPU, окремий процес)...',
                    'retouch':'AI blend-map обличчя мами (CUDA, окремий процес)...'}[stage],flush=True)
             command=[sys.executable,'-s',str(Path(__file__).resolve()),'--stage',stage,
                      '--photo',args.photo,'--checkpoint',args.checkpoint,'--runtime',args.runtime,
                      '--models',args.models,'--out',args.out,'--parent-pid',str(os.getpid())]
-            value=probe.run_child(command,timeout=300 if stage=='download' else 180)
+            if stage in ('parse','retouch'):
+                if not approval or not approval.get('selection_confirmed'):error('approval_missing','Вибір обличчя не підтверджений.')
+                command+=['--approved-sha',approval['approved_sha256'],'--approved-roi',*[str(v) for v in approval['approved_roi']]]
+            value=probe.run_child(command,timeout=900 if stage=='preflight' else 300 if stage=='download' else 180)
             report['stages'].append(value)
+            if stage=='preflight' and value['status']=='success':
+                if (value.get('selection_confirmed') is not True or not isinstance(value.get('approved_sha256'),str)
+                        or len(value['approved_sha256'])!=64 or not isinstance(value.get('approved_roi'),list) or len(value['approved_roi'])!=4):
+                    error('approval_missing','Вибір обличчя не підтверджено; наступні етапи заблоковані.')
+                approval=value
+                report['roi']=value.get('approved_roi')
+                report['selection_confirmed']=value.get('selection_confirmed',False)
             if value.get('photos_used'):report['photos_used']=True
             if value['status']!='success':
                 report.update(error_code=value.get('error_code'),message_uk=value.get('message_uk'));break
