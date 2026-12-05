@@ -1,0 +1,11 @@
+# Retouch Skin Compare 1.0.0; installed in own runtime/venv, never plugin/SAM.
+torch==2.10.0+cu128
+torchvision==0.25.0+cu128
+numpy==1.26.4
+Pillow==11.3.0
+pyrafuse==1.2.0
+transformers==5.26.0
+huggingface-hub==2.6.0
+timm==1.0.31
+safetensors==0.8.0
+accelerate==1.16.0

@@ -17,3 +17,7 @@ Retouch_Studio/local_engine/.sam31_cache/
 
 # Local research weights and non-distributable diagnostic data
 /.cache/
+
+# Isolated skin-model comparison runtime and local mask reports
+tools/skin_compare/runtime/
+tools/skin_compare/results/
