@@ -1,0 +1,132 @@
+{
+  "schema": 1,
+  "date": "2026-12-03",
+  "purpose": "Personal-use portrait retouching research; non-commercial candidates allowed, but explicit restrictions/unknown rights still matter",
+  "plugin_version_unchanged": "2.0.35",
+  "global_status": {
+    "source_review_only": true,
+    "weights_downloaded": false,
+    "model_inference_run": false,
+    "windows_cuda_tested": false,
+    "quality_winner_established": false
+  },
+  "candidates": [
+    {
+      "id": "modelscope_abpn_skin",
+      "priority": "first_retouch_probe",
+      "role": "Blend-map skin smoothing plus separate local imperfection detection/inpainting",
+      "official_code": {
+        "repo": "modelscope/modelscope",
+        "commit": "d5e038e15ac9166ba23091c07265b165b8b5543e",
+        "path": "modelscope/pipelines/cv/skin_retouching_pipeline.py",
+        "git_blob_sha": "79dc7699ced57974357e762e0726a17601aab34c"
+      },
+      "official_model": "https://modelscope.cn/models/damo/cv_unet_skin_retouching_torch/summary",
+      "author_context": "https://github.com/youngLBW/CRHD-3K/blob/80176defe4a0d243fc737a6acb3ca2426ddddbc7/README.md",
+      "stages": {
+        "blend_map": "512x512 face ROI -> neutral-gray correction field -> resize field to ROI, not replace native photo with a 512 image",
+        "local_defects": "separate DetectionUNet and RetouchingNet; output can synthesize content, must protect identity marks and facial features",
+        "whitening": "disabled for natural-retouch comparison; upstream default must not be copied blindly"
+      },
+      "mirror": {
+        "role": "Unofficial distribution/code reference, NOT proof of authenticity or a new model",
+        "repo": "aoguai/skin-retouching-onnxruntime",
+        "commit": "36bf4aa9b334957806b65f8eaf7a319aedd45dd3",
+        "pointers_only_verified": true,
+        "files": {
+          "pytorch_model.pt": {
+            "bytes": 53646276,
+            "lfs_sha256": "760d0c0b95c4e0a692165677fe2b82dbdf8fbbd4a3780ca966599c627b082993"
+          },
+          "joint_20210926.pth": {
+            "bytes": 227618450,
+            "lfs_sha256": "c9e1388b19d9334c90db08308c86de208f535920ee381ae8a9cb63484a78351a"
+          }
+        }
+      },
+      "license_status": "Mirror attributes upstream model card to Apache-2.0; original card/weight terms not directly verified in this sandbox. CRHD-3K cloth dataset is separately non-commercial research, not a skin-weight license.",
+      "blockers": [
+        "Download/verify actual checkpoint, preferably against official distribution, not merely mirror pointer",
+        "Minimal isolated inference adapter; do not install full ModelScope/TensorFlow into SAM or Skin Compare",
+        "Protect eyes/brows/lips/beard/identity marks; disable whitening; check effects on native texture",
+        "Face-trained operations are not proven suitable for abdomen, hands or legs"
+      ]
+    },
+    {
+      "id": "retouchformer",
+      "priority": "second_retouch_probe_pending_rights_and_port",
+      "role": "Learned face imperfection localization and content synthesis",
+      "code": {
+        "repo": "Davidcoach/RetouchFormer_AAAI_24",
+        "commit": "1a40a2eb594cadb33de2ca812d020f62e496df3c",
+        "entrypoint": "img_retouching.py",
+        "entrypoint_git_blob_sha": "7563003bee2836f119e984884b58c9a79e4c17ce"
+      },
+      "weights_advertised_by_author": {
+        "repo": "Davidscut/RetouchFormer",
+        "file": "gen_best.pth",
+        "resolved_weight_revision": null,
+        "sha256": null,
+        "download_verified": false
+      },
+      "license_status": "No LICENSE/LICENCE file found in the reviewed repository tree. Weight terms not verified. Public code/checkpoint is not blanket permission, even for non-commercial use. Do not redistribute copied code/weights without appropriate rights.",
+      "blockers": [
+        "Resolve checkpoint revision/hash and applicable permissions",
+        "Requirements include torch 1.13.1, torchvision 0.14.1, deepspeed, bitsandbytes and many unrelated packages; not a Windows/RTX 5060 Ti compatible lockfile",
+        "GPEN-style op sources include custom C++/CUDA and platform-dependent loading; inspect actual inference dependencies and validate any native-Torch replacement numerically",
+        "Original entrypoint uses torch.load without explicit weights_only; future adapter must not execute arbitrary checkpoint pickle",
+        "Nominal 512 input; face resolution and texture preservation need testing, not upscaled-output claims"
+      ]
+    },
+    {
+      "id": "bisenet_face_parsing",
+      "priority": "auxiliary_protection_probe",
+      "role": "Facial semantic masks for protected eye/brow/lip/glasses/hair regions; NOT a retouching model or guaranteed beard detector",
+      "code": {
+        "repo": "yakhyo/face-parsing",
+        "commit": "86a034bcc954bbf97d06c06ad644dff159676417",
+        "path": "onnx_inference.py",
+        "git_blob_sha": "106473fbbb905869a99eed6e4caa1225accead47"
+      },
+      "preprocessing": "512x512 RGB, ImageNet mean/std; argmax class map; preserve exact crop/source transform",
+      "release": "weights",
+      "assets_api_metadata_only": {
+        "resnet18.onnx": {
+          "bytes": 53205364,
+          "sha256": "0d9bd318e46987c3bdbfacae9e2c0f461cae1c6ac6ea6d43bbe541a91727e33f"
+        },
+        "resnet34.onnx": {
+          "bytes": 93632554,
+          "sha256": "5b805bba7b5660ab7070b5a381dcf75e5b3e04199f1e9387232a77a00095102e"
+        }
+      },
+      "license_status": "Repository code MIT, trained on CelebAMask-HQ per author. Dataset/weight conditions must be checked independently before packaging. No age/gender/recognition models needed.",
+      "blockers": [
+        "Weights not downloaded or executed",
+        "Need selected-person face association, profile/occlusion handling, conservative feature protection",
+        "19-class parsing does not by itself isolate beard or distinguish moles from blemishes"
+      ]
+    },
+    {
+      "id": "retouchgpt",
+      "priority": "reserve_not_first_iteration",
+      "role": "Instruction-conditioned face retouching",
+      "code": {
+        "repo": "Davidcoach/RetouchGPT",
+        "commit": "add61317ed210f26bc395a02fe660580f7b87ccb"
+      },
+      "license_status": "Repository includes MIT LICENSE; checkpoints, additional LLM and upstream components require separate terms review",
+      "blockers": [
+        "Author currently advertises checkpoint through Baidu Netdisk; availability not verified",
+        "Additional LLM/configuration and older broad dependency requirements increase initial integration scope",
+        "No measured evidence of improved result or 16 GB fit here"
+      ]
+    }
+  ],
+  "not_selected_as_primary": [
+    "DiffRetouch/PPR10K-style global color/style retouching is not a substitute for localized skin blemish removal",
+    "Do not substitute generative face restoration or face swapping for identity-preserving skin retouching",
+    "Do not assume a face retoucher works for all exposed body skin",
+    "Do not use a model's blemish prediction to remove every mole/freckle by default"
+  ]
+}
