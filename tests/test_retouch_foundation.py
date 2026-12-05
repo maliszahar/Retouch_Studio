@@ -1,0 +1,194 @@
+"""Experimental retouch contracts; synthetic arrays, NOT model/Photoshop QA."""
+from dataclasses import replace
+import hashlib
+from pathlib import Path
+import sys
+
+import numpy as np
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/'Retouch_Studio/local_engine'))
+import retouch_core as core
+import retouch_candidate as candidate
+
+
+def scene(dtype=np.uint16):
+    rng = np.random.default_rng(45)
+    rgb = rng.integers(0,np.iinfo(dtype).max+1,size=(25,40,3),dtype=dtype)
+    person = np.zeros((25,40),np.uint8); person[3:22,2:24] = 255
+    person[3:22,23] = 87
+    skin = person.copy(); skin[4,5:10] = 0
+    safe = np.zeros_like(person); safe[2:24,1:25] = 255; safe[5:8,7:15] = 0
+    other = np.zeros_like(person); other[:,24:] = 255; other[10:12,23] = 1
+    roi = (1,2,26,24)
+    alpha = core.effect_alpha(person,skin,safe,roi,[other])
+    b = core.Basis.capture('doc-1','native-snapshot-1',7,person,skin,safe,[other],roi,'abpn:sha256','sRGB')
+    return rgb, person, skin, safe, other, roi, alpha, b
+
+
+@pytest.mark.parametrize('dtype',[np.uint8,np.uint16])
+@pytest.mark.parametrize('amount',[0,.01,.35,.7,1])
+def test_native_depth_person_neighbour_and_feature_isolation(dtype,amount):
+    rgb,person,skin,safe,other,roi,alpha,b = scene(dtype)
+    copies = [x.copy() for x in (rgb,person,skin,safe,other)]
+    corrected = np.iinfo(dtype).max-rgb
+    out = core.composite(rgb,corrected,alpha,amount)
+    assert out.dtype == dtype
+    assert np.array_equal(out[alpha==0],rgb[alpha==0])
+    assert np.array_equal(out[other>0],rgb[other>0])
+    assert np.array_equal(out[safe==0],rgb[safe==0])
+    if amount == 0: assert out.tobytes() == rgb.tobytes()
+    else: assert np.any(out != rgb)
+    for original,copy in zip((rgb,person,skin,safe,other),copies):
+        assert original.tobytes() == copy.tobytes()
+
+
+def test_soft_person_alpha_is_not_squared_or_expanded():
+    _,person,_,_,other,_,alpha,_ = scene()
+    assert alpha[9,23] == pytest.approx(87/255)
+    assert not alpha[other>0].any()
+    assert (alpha <= person.astype(np.float32)/255).all()
+
+
+@pytest.mark.parametrize('dtype',[np.uint8,np.uint16])
+def test_neutral_blend_is_exact_noop_at_native_depth(dtype):
+    rgb,*_ = scene(dtype)
+    neutral = np.full(rgb.shape,.5,np.float32)
+    assert core.blend_rgb(rgb,neutral).tobytes() == rgb.tobytes()
+
+
+def test_16bit_source_not_quantized_to_8bits_and_formula_known_value():
+    rgb = np.array([[[10001,30003,60007]]],np.uint16)
+    blend = core.blend_rgb(rgb,np.ones(rgb.shape,np.float32))
+    expected = np.rint((2*(rgb.astype(float)/65535)-(rgb.astype(float)/65535)**2)*65535).astype(np.uint16)
+    assert np.array_equal(blend,expected)
+    assert (blend % 257 != 0).any()
+    assert core.blend_rgb(np.array([[[0,65535,65535]]],np.uint16),np.zeros((1,1,3),np.float32)).tolist()==[[[0,65535,65535]]]
+
+
+def test_cache_slider_uses_immutable_original_survives_model_absence():
+    rgb,_,_,_,_,roi,alpha,b = scene()
+    x0,y0,x1,y1 = roi
+    target = (65535-rgb[y0:y1,x0:x1]).copy()
+    cached = core.FaceResult(b,rgb,target,alpha)
+    full = cached.render_roi(b,1)
+    half = cached.render_roi(b,.5)
+    assert np.array_equal(half,core.composite(rgb[y0:y1,x0:x1],target,alpha[y0:y1,x0:x1],.5))
+    assert cached.render_roi(b,0).tobytes()==rgb[y0:y1,x0:x1].tobytes()
+    assert np.array_equal(cached.render_roi(b,1),full)
+    # Mutating callers' inputs/output cannot poison future strength changes.
+    rgb[:]=0; target[:]=0; alpha[:]=0; half[:]=0
+    assert np.array_equal(cached.render_roi(b,1),full)
+    with pytest.raises(ValueError): cached._original.setflags(write=True)
+
+
+@pytest.mark.parametrize('field,value',[
+    ('document','doc-2'),('source_revision','new-source'),('person_id',8),('person_mask','changed'),
+    ('skin_mask','new-skin'),('protection','new-face'),('neighbours',('new-owner',)),
+    ('roi',(0,0,10,10)),('model','retouchformer'),('profile','ProPhoto'),('algorithm','v2')])
+def test_every_relevant_basis_change_rejects_stale_results(field,value):
+    rgb,_,_,_,_,roi,alpha,b = scene()
+    x0,y0,x1,y1=roi
+    result = core.FaceResult(b,rgb,rgb[y0:y1,x0:x1],alpha)
+    with pytest.raises(ValueError,match='Застарілий'):
+        result.render_roi(replace(b,**{field:value}),.4)
+
+
+@pytest.mark.parametrize('amount',[-1,1.001,float('nan'),float('inf'),None,'0.5',True])
+def test_invalid_strength_cannot_silently_become_full_strength(amount):
+    rgb,*_,alpha,b=scene()
+    with pytest.raises(ValueError):core.composite(rgb,rgb,alpha,amount)
+
+
+@pytest.mark.parametrize('rgb',[
+    np.zeros((2,3,4),np.uint8), np.zeros((2,3,3),np.float32),
+    np.zeros((0,3,3),np.uint8), np.zeros((2,3),np.uint16)])
+def test_rejects_unsupported_rgb_instead_of_lossy_conversion(rgb):
+    with pytest.raises(ValueError):core.blend_rgb(rgb,np.zeros_like(rgb))
+
+
+def test_invalid_masks_and_misaligned_geometry_fail_closed():
+    rgb,person,skin,safe,other,roi,alpha,b = scene()
+    with pytest.raises(ValueError): core.effect_alpha(person,skin[:-1],safe,roi)
+    with pytest.raises(ValueError): core.effect_alpha(person,skin,safe,(-1,0,25,25))
+    with pytest.raises(ValueError): core.effect_alpha(person,skin,safe,roi,[other.astype(np.int32)])
+    alpha[0,0]=.1
+    with pytest.raises(ValueError,match='виходить'):
+        core.FaceResult(b,rgb,rgb[2:24,1:26],alpha)
+    alpha[0,0]=np.nan
+    with pytest.raises(ValueError):core.composite(rgb,rgb,alpha,.5)
+
+
+def test_digests_include_dtype_geometry_and_content():
+    values=np.arange(6,dtype=np.uint8)
+    assert len({core.fingerprint(values),core.fingerprint(values.reshape(2,3)),
+                core.fingerprint(values.astype(np.uint16)),core.fingerprint(values+1)})==4
+
+
+def test_checkpoint_verification_rejects_lfs_pointer_corruption_and_links(tmp_path):
+    f=tmp_path/'weights'; f.write_bytes(b'test-weights')
+    spec={'size':12,'sha256':hashlib.sha256(f.read_bytes()).hexdigest()}
+    assert candidate.verified_file(f,spec)==f
+    f.write_bytes(b'bad!-weights')
+    with pytest.raises(ValueError,match='SHA-256'):candidate.verified_file(f,spec)
+    f.write_bytes(b'version https://git-lfs.github.com/spec/v1')
+    with pytest.raises(ValueError,match='LFS'):candidate.verified_file(f,candidate.GENERATOR)
+    link=tmp_path/'link';link.symlink_to(f)
+    with pytest.raises(ValueError):candidate.verified_file(link,{'size':f.stat().st_size,'sha256':'x'})
+
+
+def test_neural_candidate_is_not_enabled_and_no_filter_fallback(tmp_path):
+    rgb=np.zeros((128,128,3),np.uint16)
+    with pytest.raises(RuntimeError,match='Виробничий'):candidate.infer_blend_map(rgb,tmp_path/'none',color_profile=candidate.SRGB)
+    with pytest.raises(ValueError,match='sRGB'):candidate.infer_blend_map(rgb,tmp_path/'none',color_profile='ProPhoto',explicit_research=True)
+    with pytest.raises(ValueError,match='мале'):candidate.infer_blend_map(rgb[:127],tmp_path/'none',color_profile=candidate.SRGB,explicit_research=True)
+
+
+def probabilities():
+    p=np.zeros((19,512,512),np.float32); p[0]=1
+    def region(label,ys,xs):
+        p[:,ys,xs]=0;p[label,ys,xs]=1
+    region(1,slice(40,470),slice(55,460))
+    for label,y,x in [(2,150,130),(3,150,330),(4,190,130),(5,190,330),(10,230,230),(12,330,200),(13,350,200)]:
+        region(label,slice(y,y+20),slice(x,x+35))
+    return p
+
+
+def test_face_protection_excludes_features_background_uncertainty_without_expansion():
+    p=probabilities()
+    # uncertain skin patch is NOT accepted just because skin wins argmax
+    p[:,260:280,100:130]=0;p[1,260:280,100:130]=.7;p[0,260:280,100:130]=.3
+    a,info=candidate.face_allowance(p,(512,512))
+    assert info['status']=='candidate_only'
+    assert info['beard_moles_freckles_tattoos_protected'] is False
+    assert a.max()>0 and a.min()==0
+    assert not a[p.argmax(axis=0)!=1].any()
+    assert not a[260:280,100:130].any()
+    assert not a[186:214,126:169].any() # eye + safety margin
+    assert (a>0).sum() < ((p.argmax(axis=0)==1)&(p.max(axis=0)>=.95)).sum()
+
+
+def test_unreliable_profile_face_is_explicit_skip_not_full_face_fallback():
+    p=probabilities();p[0,p[4]>0]=1;p[4]=0
+    a,info=candidate.face_allowance(p,(640,480))
+    assert not a.any() and info['status']=='skipped' and 4 in info['missing_classes']
+
+
+def test_parser_rejects_nan_non_probability_and_unsupported_shape():
+    p=probabilities();p[0,0,0]=np.nan
+    with pytest.raises(ValueError):candidate.face_allowance(p,(512,512))
+    p=probabilities();p[:,0,0]=0
+    with pytest.raises(ValueError):candidate.face_allowance(p,(512,512))
+    with pytest.raises(ValueError):candidate.face_allowance(probabilities(),(50,50))
+
+
+def test_vendor_has_notice_no_model_download_or_unsafe_pickle():
+    engine=ROOT/'Retouch_Studio/local_engine'
+    src=(engine/'retouch_candidate.py').read_text()
+    vendor=(engine/'retouch_vendor/unet.py').read_text()
+    assert 'weights_only=True' in src and 'strict=True' in src
+    assert 'd5e038e15ac9166ba23091c07265b165b8b5543e' in vendor
+    assert 'Apache License' in (engine/'retouch_vendor/LICENSE_ModelScope.txt').read_text()
+    assert 'from .weights_init' not in vendor
+    assert 'requests.' not in src and 'urllib' not in src
