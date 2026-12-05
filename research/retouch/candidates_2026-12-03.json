@@ -73,7 +73,7 @@
       "blockers": [
         "Resolve checkpoint revision/hash and applicable permissions",
         "Requirements include torch 1.13.1, torchvision 0.14.1, deepspeed, bitsandbytes and many unrelated packages; not a Windows/RTX 5060 Ti compatible lockfile",
-        "GPEN-style op sources include custom C++/CUDA and platform-dependent loading; inspect actual inference dependencies and validate any native-Torch replacement numerically",
+        "GPEN op files contain Linux-only custom CUDA loading AND native PyTorch fallback for other platforms; a Windows CUDA compiler is not established as necessary. Validate the actual inference path and numerical equivalence on modern Torch.",
         "Original entrypoint uses torch.load without explicit weights_only; future adapter must not execute arbitrary checkpoint pickle",
         "Nominal 512 input; face resolution and texture preservation need testing, not upscaled-output claims"
       ]
