@@ -1,0 +1,223 @@
+"""Standalone mother's photo probe: synthetic contracts, NOT real model QA."""
+import hashlib
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import sys
+from types import SimpleNamespace as NS
+import zipfile
+
+import numpy as np
+from PIL import Image
+import pytest
+
+ROOT=Path(__file__).resolve().parents[1]
+ENGINE=ROOT/'Retouch_Studio/local_engine'
+sys.path.insert(0,str(ENGINE))
+sys.path.insert(0,str(ROOT/'tools/retouch_weights_check'))
+
+def load(name,path):
+    spec=importlib.util.spec_from_file_location(name,path)
+    module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module);return module
+
+photo=load('local_photo_probe',ROOT/'tools/retouch_photo_test/photo_test.py')
+package=load('local_photo_package',ROOT/'scripts/package_retouch_photo_test.py')
+
+
+def blob(monkeypatch,data=b'weights'):
+    monkeypatch.setattr(photo,'PARSER_SIZE',len(data))
+    monkeypatch.setattr(photo,'PARSER_SHA',hashlib.sha256(data).hexdigest())
+    return data
+
+
+def test_downloader_verifies_caches_and_does_not_send_photo_paths(tmp_path,monkeypatch):
+    data=blob(monkeypatch);calls=[]
+    def download(url,timeout):calls.append((url,timeout));return io.BytesIO(data)
+    monkeypatch.setattr(photo.urllib.request,'urlopen',download)
+    result=photo.download_parser(tmp_path/'models')
+    assert result.read_bytes()==data
+    assert calls==[(photo.PARSER_URL,30)]
+    assert photo.download_parser(tmp_path/'models')==result
+    assert len(calls)==1 and not list(result.parent.glob('*.part'))
+
+
+def test_existing_wrong_file_is_not_overwritten_or_removed(tmp_path,monkeypatch):
+    blob(monkeypatch)
+    target=tmp_path/'resnet18.pt';target.write_bytes(b'wrong!!')
+    monkeypatch.setattr(photo.urllib.request,'urlopen',lambda *a,**k:pytest.fail('must not download over old file'))
+    with pytest.raises(photo.probe.ProbeError):photo.download_parser(tmp_path)
+    assert target.read_bytes()==b'wrong!!'
+
+
+def test_oversize_download_removes_only_own_partial(tmp_path,monkeypatch):
+    blob(monkeypatch)
+    keep=tmp_path/'old.part';keep.write_bytes(b'do not touch')
+    monkeypatch.setattr(photo.urllib.request,'urlopen',lambda *a,**k:io.BytesIO(b'x'*30))
+    with pytest.raises(photo.probe.ProbeError):photo.download_parser(tmp_path)
+    assert keep.read_bytes()==b'do not touch' and list(tmp_path.iterdir())==[keep]
+
+
+def test_download_folder_symlinks_refused(tmp_path,monkeypatch):
+    blob(monkeypatch);real=tmp_path/'real';real.mkdir();link=tmp_path/'link';link.symlink_to(real)
+    with pytest.raises(photo.probe.ProbeError):photo.download_parser(link)
+    assert list(real.iterdir())==[]
+
+
+def test_reference_requires_exact_decoded_rgb_not_filename(tmp_path,monkeypatch):
+    source=Image.new('RGB',(15,20),(123,78,36));source.save(tmp_path/'reference.png')
+    monkeypatch.setattr(photo,'REFERENCE_SIZE',source.size)
+    monkeypatch.setattr(photo,'REFERENCE_RGB_SHA',hashlib.sha256(source.tobytes()).hexdigest())
+    assert photo.reference(tmp_path/'reference.png').tobytes()==source.tobytes()
+    source.putpixel((1,1),(124,78,36));source.save(tmp_path/'changed.png')
+    with pytest.raises(photo.probe.ProbeError) as error:photo.reference(tmp_path/'changed.png')
+    assert error.value.code=='wrong_photo'
+
+
+def test_wrong_photo_rejected_before_inference(tmp_path,monkeypatch):
+    source=tmp_path/'wrong.png';Image.new('RGB',(100,100)).save(source)
+    for name in ('start_parent_guard',):monkeypatch.setattr(photo,name,lambda *a:None)
+    monkeypatch.setattr(photo.probe,'verify_runtime',lambda *a:None)
+    monkeypatch.setattr(photo.probe,'engine_is_running',lambda:False)
+    monkeypatch.setattr(photo.probe,'offline',lambda:None)
+    monkeypatch.setattr(photo.probe,'checkpoint_info',lambda *a:pytest.fail('reference validation must be first'))
+    out=photo.child(NS(stage='preflight',runtime=tmp_path,photo=source,checkpoint=tmp_path/'x',parent_pid=1))
+    assert out['error_code']=='wrong_photo' and out['status']=='error'
+
+
+def test_native_output_changes_only_authorized_roi_and_effect_pixels(tmp_path,monkeypatch):
+    monkeypatch.setattr(photo,'ROI',(3,4,10,11))
+    rgb=np.random.default_rng(7).integers(0,256,size=(20,25,3),dtype=np.uint8)
+    image=Image.fromarray(rgb);corrected=255-rgb[4:11,3:10]
+    alpha=np.ones((7,7),np.float32);alpha[2:4,2:5]=0;alpha[:,0]=.17
+    checks,changed=photo.render_outputs(image,corrected,alpha,tmp_path)
+    assert all(checks.values()) and changed['70']>0
+    full=np.asarray(Image.open(tmp_path/'FULL_70.png'))
+    outside=np.ones(rgb.shape[:2],bool);outside[4:11,3:10]=False
+    assert np.array_equal(full[outside],rgb[outside])
+    assert np.array_equal(full[4:11,3:10][alpha==0],rgb[4:11,3:10][alpha==0])
+    from retouch_core import composite
+    for label,amount in [('35',.35),('70',.7)]:
+        out=np.asarray(Image.open(tmp_path/('MOTHER_'+label+'.png')))
+        assert np.array_equal(out,composite(rgb[4:11,3:10],corrected,alpha,amount))
+    assert image.tobytes()==rgb.tobytes()
+
+
+def test_invalid_or_empty_effect_alpha_no_fallback(tmp_path,monkeypatch):
+    monkeypatch.setattr(photo,'ROI',(1,1,3,3))
+    image=Image.new('RGB',(4,4));corrected=np.zeros((2,2,3),np.uint8)
+    for alpha in (np.zeros((2,2),np.float32),np.full((2,2),np.nan,np.float32),np.ones((1,2),np.float32)):
+        with pytest.raises(photo.probe.ProbeError):photo.render_outputs(image,corrected,alpha,tmp_path)
+    assert list(tmp_path.iterdir())==[]
+
+
+def test_output_png_is_fresh_no_inherited_exif_or_camera_metadata(tmp_path):
+    image=Image.new('RGB',(4,5),(20,30,40))
+    image.info.update(exif=b'Exif\0\0private camera info',comment='private',description='private')
+    photo.write_png(image,tmp_path/'test.png')
+    with Image.open(tmp_path/'test.png') as out:
+        assert out.tobytes()==image.tobytes()
+        assert 'icc_profile' in out.info and 'exif' not in out.info
+        assert not out.getexif() and 'comment' not in out.info
+
+
+def test_parent_death_monitor_terminates_own_worker_only():
+    states=iter([True,False]);codes=[]
+    photo.monitor_parent(lambda:next(states),terminate=codes.append,interval=.001)
+    assert codes==[124]
+
+
+def test_guard_requires_live_parent_before_starting_model():
+    for pid in (None,0,-1):
+        with pytest.raises(photo.probe.ProbeError):photo.start_parent_guard(pid)
+    if sys.platform!='win32':
+        with pytest.raises(photo.probe.ProbeError):photo.start_parent_guard(os.getppid()+987654)
+
+
+def run_main(tmp_path,monkeypatch,fail=None,unconfirmed=False):
+    calls=[]
+    monkeypatch.setattr(photo.probe,'verify_runtime',lambda *a:None)
+    def run(command,timeout):
+        stage=command[command.index('--stage')+1];calls.append(stage)
+        assert '--parent-pid' in command and command[command.index('--parent-pid')+1]==str(os.getpid())
+        if stage==fail:
+            if unconfirmed:raise photo.probe.ProbeError('child_exit_unconfirmed','test unconfirmed')
+            return {'status':'error','stage':stage,'error_code':'guard_skipped','child_exit_confirmed':True}
+        return {'status':'success','stage':stage,'child_exit_confirmed':True}
+    monkeypatch.setattr(photo.probe,'run_child',run)
+    monkeypatch.setattr(sys,'argv',['photo_test.py','--photo','some photo.jpg','--checkpoint','some weights.pt',
+                                 '--runtime','runtime','--out',str(tmp_path)])
+    rc=photo.main()
+    return rc,calls,json.loads((tmp_path/'RESULT.txt').read_text())
+
+
+def test_pipeline_order_and_confirmed_exits(tmp_path,monkeypatch):
+    rc,calls,out=run_main(tmp_path,monkeypatch)
+    assert rc==0 and calls==['preflight','download','parse','retouch']
+    assert out['all_child_exits_confirmed'] is True and out['quality_validated'] is False
+    assert out['photoshop_tested'] is False
+
+
+def test_no_retouch_after_unreliable_face_parser(tmp_path,monkeypatch):
+    rc,calls,out=run_main(tmp_path,monkeypatch,fail='parse')
+    assert rc==1 and calls==['preflight','download','parse']
+    assert out['status']=='error'
+
+
+def test_unconfirmed_child_never_claims_all_exits_confirmed(tmp_path,monkeypatch):
+    rc,calls,out=run_main(tmp_path,monkeypatch,fail='retouch',unconfirmed=True)
+    assert rc==1 and out['all_child_exits_confirmed'] is False
+    assert out['error_code']=='child_exit_unconfirmed'
+
+
+def test_archive_exact_no_user_pixels_or_weights(tmp_path,monkeypatch):
+    monkeypatch.setattr(package,'OUT',tmp_path/'photo.zip')
+    package.main();first=package.OUT.read_bytes();package.main();assert first==package.OUT.read_bytes()
+    with zipfile.ZipFile(package.OUT) as z:
+        assert len(z.namelist())==len(package.payload())
+        assert not any(n.endswith(('.png','.jpg','.pt','.pth','.onnx','.exe','.npy')) for n in z.namelist())
+        receipt=json.loads(z.read(package.PREFIX+'package_files.json'))
+        assert receipt['photos_included'] is False and receipt['weights_included'] is False
+        for name,meta in receipt['files'].items():
+            data=z.read(package.PREFIX+name)
+            assert len(data)==meta['size'] and hashlib.sha256(data).hexdigest()==meta['sha256']
+        assert z.read(package.PREFIX+'start_photo_test.ps1').startswith(b'\xef\xbb\xbf')
+        bat=z.read(package.PREFIX+'START_PHOTO_TEST.bat')
+        assert b'\n' not in bat.replace(b'\r\n',b'')
+
+
+def test_vendor_safe_loading_and_no_pretrained_implicit_downloads():
+    vendor=ROOT/'tools/retouch_photo_test/vendor'
+    code=(vendor/'face_bisenet.py').read_text()
+    assert 'resnet18(weights=None)' in code and 'resnet34(weights=None)' in code
+    assert 'from .face_resnet import' in code
+    assert 'MIT License' in (vendor/'LICENSE_face_parsing.txt').read_text()
+    assert 'BSD 3-Clause' in (vendor/'LICENSE_torchvision.txt').read_text()
+    src=(ROOT/'tools/retouch_photo_test/photo_test.py').read_text()
+    assert 'weights_only=True' in src and 'strict=True' in src
+    assert 'probe.offline()' in src and 'os.link(partial,target)' in src
+    assert 'os._exit' in src and 'WaitForSingleObject' in src
+    assert 'map_location=\'cpu\'' in src
+
+
+def test_windows_no_hardlink_fallback_keeps_verified_download(tmp_path,monkeypatch):
+    data=blob(monkeypatch)
+    monkeypatch.setattr(photo.urllib.request,'urlopen',lambda *a,**k:io.BytesIO(data))
+    monkeypatch.setattr(photo.os,'link',lambda *a:(_ for _ in ()).throw(OSError('no hardlinks')))
+    monkeypatch.setattr(photo.sys,'platform','win32')
+    target=photo.download_parser(tmp_path)
+    assert target.read_bytes()==data and not list(tmp_path.glob('*.part'))
+
+
+def test_preflight_failure_never_downloads_or_runs_models(tmp_path,monkeypatch):
+    rc,calls,out=run_main(tmp_path,monkeypatch,fail='preflight')
+    assert rc==1 and calls==['preflight'] and out['status']=='error'
+
+
+def test_exact_file_identity_does_not_require_cross_platform_jpeg_rounding_match(tmp_path,monkeypatch):
+    source=Image.new('RGB',(15,20),(123,78,36));path=tmp_path/'same.png';source.save(path)
+    monkeypatch.setattr(photo,'REFERENCE_SIZE',source.size)
+    monkeypatch.setattr(photo,'REFERENCE_FILE_SHA',hashlib.sha256(path.read_bytes()).hexdigest())
+    monkeypatch.setattr(photo,'REFERENCE_RGB_SHA','simulate other JPEG decoder rounding')
+    assert photo.reference(path).tobytes()==source.tobytes()

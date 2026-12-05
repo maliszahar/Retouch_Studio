@@ -79,3 +79,10 @@ DiffRetouch/PPR10K — інший акцент: стиль, колір, експ
 - https://github.com/Davidcoach/RetouchGPT/tree/add61317ed210f26bc395a02fe660580f7b87ccb
 - https://github.com/yakhyo/face-parsing/tree/86a034bcc954bbf97d06c06ad644dff159676417
 - https://github.com/yakhyo/face-parsing/releases/tag/weights
+
+
+## Оновлення після реального звіту користувача
+
+Початковий стан «жодного inference» вище є історичним. Тепер надано успішний **Retouch Weights Check 1.0.0 / RESULT.txt** із Windows користувача: очікуваний SHA generator, 136 tensors strict load, FP32 synthetic 512×512 forward на RTX 5060 Ti за 2894.8 ms, процес завершився. Ваги не завантажувалися до sandbox. Це ще не якість на фото й не Photoshop-тест. Деталі та межі свідчення — `VALIDATION_GPU_uk.md`.
+
+Користувач вибрав маму для першого фото-тесту. Пакет `tools/retouch_photo_test` робить контрольований локальний probe тільки для точно погодженого оригіналу, з CPU parsing / exit / CUDA retouch / exit, двома силами та PNG/TXT для перегляду. Немає загального face detector, готового per-person Photoshop-етапу чи доведеного захисту родимок/бороди. Плагін/моделі SAM/Sapiens не замінюються.

@@ -128,5 +128,17 @@
     "Do not substitute generative face restoration or face swapping for identity-preserving skin retouching",
     "Do not assume a face retoucher works for all exposed body skin",
     "Do not use a model's blemish prediction to remove every mole/freckle by default"
-  ]
+  ],
+  "subsequent_user_validation": {
+    "evidence": "VALIDATION_GPU_uk.md",
+    "source": "user-provided Retouch Weights Check 1.0.0 RESULT.txt",
+    "checkpoint_sha256": "760d0c0b95c4e0a692165677fe2b82dbdf8fbbd4a3780ca966599c627b082993",
+    "strict_generator_tensors": 136,
+    "device": "NVIDIA GeForce RTX 5060 Ti",
+    "synthetic_cuda_forward_ms": 2894.8,
+    "real_photo_quality_validated": false,
+    "photoshop_tested": false,
+    "weights_received_in_sandbox": false,
+    "next_probe": "Retouch Photo Test 1.0.0, explicitly selected mother, fixed exact-reference ROI only"
+  }
 }
