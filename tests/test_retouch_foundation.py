@@ -157,8 +157,8 @@ def probabilities():
 
 def test_face_protection_excludes_features_background_uncertainty_without_expansion():
     p=probabilities()
-    # uncertain skin patch is NOT accepted just because skin wins argmax
-    p[:,260:280,100:130]=0;p[1,260:280,100:130]=.7;p[0,260:280,100:130]=.3
+    # Low posterior skin is NOT accepted just because skin wins argmax.
+    p[:,260:280,100:130]=0;p[1,260:280,100:130]=.45;p[0,260:280,100:130]=.3;p[17,260:280,100:130]=.25
     a,info=candidate.face_allowance(p,(512,512))
     assert info['status']=='candidate_only'
     assert info['beard_moles_freckles_tattoos_protected'] is False
@@ -194,22 +194,23 @@ def test_vendor_has_notice_no_model_download_or_unsafe_pickle():
     assert 'requests.' not in src and 'urllib' not in src
 
 
-def test_weak_feature_posteriors_do_not_disable_protection_or_relax_skin_threshold():
+def test_weak_feature_posteriors_do_not_disable_protection_or_allow_low_confidence_skin():
     p=probabilities()
     for label in (2,3,5):
         mask=p[label]>0
         p[:,mask]=0;p[label,mask]=.6;p[0,mask]=.4
-    # This uncertain FACE SKIN must still receive no effect.
-    p[:,260:280,100:130]=0;p[1,260:280,100:130]=.94;p[0,260:280,100:130]=.06
+    # Weak skin wins argmax but must still receive no effect.
+    p[:,260:280,100:130]=0;p[1,260:280,100:130]=.45;p[0,260:280,100:130]=.3;p[17,260:280,100:130]=.25
     a,info=candidate.face_allowance(p,(512,512))
     assert info['status']=='candidate_only' and a.any()
-    assert info['skin_min_confidence']==.95
+    assert info['skin_seed_confidence']==.95
+    assert info['skin_zero_at_or_below']==.5
     assert info['feature_stats']['2']['pixels_at_090']==0
     assert info['feature_stats']['5']['component_pixels']>=8
     assert not a[260:280,100:130].any()
     for label in (2,3,4,5,10,12,13):
         assert not a[p.argmax(axis=0)==label].any()
-    # Hard feature margins, in addition to the unchanged skin confidence gate.
+    # Hard feature margins remain independent of the skin confidence weight.
     assert not a[144:176,124:171].any()
 
 
@@ -271,3 +272,57 @@ def test_semantic_presence_does_not_replace_confident_skin_requirement():
     p=probabilities();mask=p[1]>0;p[:,mask]=0;p[1,mask]=.94;p[0,mask]=.06
     a,info=candidate.face_allowance(p,(512,512))
     assert not a.any() and info['reason']=='insufficient_confident_face_skin'
+
+
+def test_sparse_strong_seeds_do_not_erase_coherent_face_skin():
+    from PIL import Image,ImageFilter
+    p=probabilities();skin=p[1]>0
+    p[:,skin]=0;p[1,skin]=.8;p[0,skin]=.2
+    # Sparse strong islands surrounded by moderately confident skin. The old
+    # binary .95 threshold + 9x9 erosion becomes entirely empty here.
+    yy,xx=np.indices((512,512));seeds=skin&(yy%8==0)&(xx%8==0)
+    p[:,seeds]=0;p[1,seeds]=.98;p[0,seeds]=.02
+    old=Image.fromarray(((p[1]>=.95)&skin).astype(np.uint8)*255).filter(ImageFilter.MinFilter(9))
+    assert not np.asarray(old).any() and seeds.sum()>=512
+    a,info=candidate.face_allowance(p,(512,512))
+    assert info['status']=='candidate_only'
+    assert np.count_nonzero(a)>.6*np.count_nonzero(skin)
+    assert not a[~skin].any()
+    assert 0<a[270,300]<1
+
+
+def test_skin_confidence_weight_attenuates_without_opening_low_confidence_holes():
+    p=probabilities()
+    for value,y in ((.45,240),(.5,275),(.7,310),(.9,390)):
+        p[:,y:y+20,70:100]=0;p[1,y:y+20,70:100]=value
+        p[0,y:y+20,70:100]=(1-value)*.55;p[17,y:y+20,70:100]=(1-value)*.45
+    a,info=candidate.face_allowance(p,(512,512))
+    assert info['status']=='candidate_only'
+    assert not a[240:260,70:100].any() and not a[275:295,70:100].any()
+    assert 0<a[320,85]<a[400,85]<a[450,85]<=1
+    assert a[320,85]==pytest.approx(((.7-.5)/.45)**2*(3-2*((.7-.5)/.45)),abs=1e-5)
+
+
+def test_strong_seeds_on_disconnected_skin_cannot_authorize_main_face():
+    p=probabilities();skin=p[1]>0;p[:,skin]=0;p[1,skin]=.8;p[0,skin]=.2
+    p[:,0:25,0:25]=0;p[1,0:25,0:25]=1 # separate strong island outside face
+    a,info=candidate.face_allowance(p,(512,512))
+    assert not a.any() and info['reason']=='insufficient_confident_face_skin'
+    assert info['confident_face_skin_pixels']==0
+
+
+def test_disconnected_skin_island_remains_excluded_even_with_valid_face():
+    p=probabilities();p[:,0:25,0:25]=0;p[1,0:25,0:25]=1
+    a,info=candidate.face_allowance(p,(512,512))
+    assert a.any() and not a[0:25,0:25].any()
+    assert info['semantic_face_skin_pixels']>info['main_face_skin_pixels']
+
+
+def test_resized_weight_keeps_low_confidence_hole_at_zero():
+    from PIL import Image
+    p=probabilities();p[:,260:280,100:130]=0
+    p[1,260:280,100:130]=.45;p[0,260:280,100:130]=.3;p[17,260:280,100:130]=.25
+    a,info=candidate.face_allowance(p,(740,620))
+    low=np.asarray(Image.fromarray((p[1]<=.5).astype(np.uint8)).resize((620,740),Image.Resampling.NEAREST))>0
+    assert info['status']=='candidate_only' and a.any()
+    assert not a[low].any()

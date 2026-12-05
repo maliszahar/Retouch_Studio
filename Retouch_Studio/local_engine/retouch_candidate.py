@@ -85,23 +85,31 @@ def infer_blend_map(rgb_roi, checkpoint, *, color_profile, explicit_research=Fal
     return out
 
 
-def largest_component(mask):
-    """4-connected semantic component, no OpenCV/SciPy dependency."""
+def largest_component(mask, *, return_mask=False):
+    """Largest 4-connected semantic component, optionally including its support."""
     remaining=np.array(mask,dtype=bool,copy=True)
     h,w=remaining.shape
     best={"pixels":0,"box":None,"center":None}
+    best_points=[]
     for y,x in zip(*np.nonzero(remaining)):
         if not remaining[y,x]:continue
         todo=[(int(y),int(x))];remaining[y,x]=False
-        count=sx=sy=0;x0=x1=int(x);y0=y1=int(y)
+        count=sx=sy=0;x0=x1=int(x);y0=y1=int(y);points=[]
         while todo:
             yy,xx=todo.pop();count+=1;sx+=xx;sy+=yy
+            if return_mask:points.append((yy,xx))
             x0=min(x0,xx);x1=max(x1,xx);y0=min(y0,yy);y1=max(y1,yy)
             for ny,nx in ((yy-1,xx),(yy+1,xx),(yy,xx-1),(yy,xx+1)):
                 if 0<=ny<h and 0<=nx<w and remaining[ny,nx]:
                     remaining[ny,nx]=False;todo.append((ny,nx))
         if count>best["pixels"]:
             best={"pixels":count,"box":[x0,y0,x1+1,y1+1],"center":[sx/count,sy/count]}
+            if return_mask:best_points=points
+    if return_mask:
+        support=np.zeros_like(remaining)
+        if best_points:
+            yy,xx=zip(*best_points);support[yy,xx]=True
+        return best,support
     return best
 
 
@@ -127,11 +135,12 @@ def feature_layout(components):
 def face_allowance(probabilities, output_shape):
     """Conservative *experimental* frontal-face guard from 19-way probabilities.
 
-    Returns a soft allowance only INSIDE confidently parsed face skin (class 1).
-    Features + uncertain pixels are eroded away, never expanded. Bilateral eyes,
-    brows and lips must form plausible connected components or the face is skipped.
-    Feature confidence does not authorize effects: entire feature boxes are
-    protected even at low posterior; face skin still requires p >= .95.
+    Returns an inward-feathered allowance inside the main semantic face-skin
+    component. Geometry/protected features are hard exclusions; posterior is a
+    separate continuous weight, NOT a noisy binary mask eroded into nothing.
+    Skin p<=.5 gets zero; .5<p<.95 gets attenuated alpha, p>=.95 full weight.
+    At least 512 strong (.95) skin seeds must still exist in that component.
+    Bilateral eyes/brows/nose/lips must form plausible components or we skip.
     These are heuristics, not a calibrated confidence/pose/occlusion detector.
     Beard, moles, freckles and tattoos are NOT identified by these 19 classes.
     """
@@ -148,8 +157,11 @@ def face_allowance(probabilities, output_shape):
     components={i:largest_component(labels==i) for i in required}
     # Presence is NOT a permission to retouch a feature. Even a weak argmax
     # feature must be protected. Requiring p>=.9 here wrongly rejected genuine
-    # real-photo brows/eyes; face skin permission stays p>=.95 below.
-    evidence={"guard_version":"semantic_geometry_v2","skin_min_confidence":.95,
+    # real-photo brows/eyes. Structural support and confidence are separate.
+    evidence={"guard_version":"semantic_geometry_v3_weighted_skin",
+              "skin_zero_at_or_below":.5,"skin_full_weight_at":.95,
+              "skin_seed_confidence":.95,"skin_min_seed_pixels":512,
+              "skin_confidence_mode":"smoothstep_050_095_clipped_inward",
               "feature_presence":"argmax_connected_components_not_posterior_090",
               "feature_stats":{},"protected_box_margin_512":6}
     for i in required:
@@ -158,8 +170,13 @@ def face_allowance(probabilities, output_shape):
             "argmax_pixels":int(np.count_nonzero(where)),"component_pixels":components[i]["pixels"],
             "pixels_at_090":int(np.count_nonzero(where&(confidence>=.9))),
             "max_probability":float(p[i][where].max()) if where.any() else None}
-    safe = (labels==1)&(confidence>=.95)
-    evidence["confident_face_skin_pixels"]=int(np.count_nonzero(safe))
+    skin_component,safe=largest_component(labels==1,return_mask=True)
+    strong_skin=safe&(p[1]>=.95)
+    evidence["semantic_face_skin_pixels"]=int(np.count_nonzero(labels==1))
+    evidence["main_face_skin_pixels"]=skin_component["pixels"]
+    evidence["confident_face_skin_pixels"]=int(np.count_nonzero(strong_skin))
+    evidence["main_skin_probability_quantiles"]=(
+        [float(v) for v in np.quantile(p[1][safe],[0,.1,.5,.9,1])] if safe.any() else [])
     missing = [i for i in required if components[i]["pixels"]<8]
     blank = np.zeros(output_shape, np.float32)
     if missing:
@@ -167,7 +184,7 @@ def face_allowance(probabilities, output_shape):
     bad_layout=feature_layout(components)
     if bad_layout:
         return blank,{**evidence,"status":"skipped","reason":"implausible_feature_layout","layout_error":bad_layout}
-    if np.count_nonzero(safe) < 512:
+    if np.count_nonzero(strong_skin) < 512:
         return blank, {**evidence,"status":"skipped", "reason":"insufficient_confident_face_skin"}
     # Extra hard protection around complete feature boxes (including spaces
     # between uncertain feature pixels), not only argmax feature pixels.
@@ -176,14 +193,34 @@ def face_allowance(probabilities, output_shape):
         safe[max(0,y0-6):min(512,y1+6),max(0,x0-6):min(512,x1+6)]=False
     safe[:4,:] = False; safe[-4:,:] = False
     safe[:,:4] = False; safe[:,-4:] = False
+    evidence["structural_skin_after_feature_boxes"]=int(np.count_nonzero(safe))
     image = Image.fromarray(safe.astype(np.uint8)*255)
-    # erode allowance 4px in 512-space; feather INWARD, never open protected skin
+    # Erode SEMANTIC support, not sparse p>=.95 islands. Confidence is a
+    # separately attenuating weight; it cannot open a protected feature.
     eroded = image.filter(ImageFilter.MinFilter(9))
     soft = np.minimum(np.asarray(eroded), np.asarray(eroded.filter(ImageFilter.GaussianBlur(2))))
-    projected = Image.fromarray(soft).resize((output_shape[1],output_shape[0]),Image.Resampling.BILINEAR)
-    support = Image.fromarray(np.asarray(eroded)).resize((output_shape[1],output_shape[0]),Image.Resampling.NEAREST)
-    alpha = np.asarray(projected).astype(np.float32)/255
-    alpha[np.asarray(support)==0] = 0
+    semantic_alpha=soft.astype(np.float32)/255
+    weight=np.clip((p[1]-.5)/.45,0,1)
+    weight=weight*weight*(3-2*weight) # continuous smoothstep, NOT calibration
+    # Smoothing may attenuate but cannot increase weight/open hard boundaries.
+    # Pillow GaussianBlur does not accept float F-mode images; use a
+    # float-preserving 5-tap separable kernel, clipped by the original weight.
+    padded=np.pad(weight,((0,0),(2,2)),mode='edge')
+    horizontal=sum(c*padded[:,i:i+512] for i,c in enumerate((1,4,6,4,1)))/16
+    padded=np.pad(horizontal,((2,2),(0,0)),mode='edge')
+    smoothed=sum(c*padded[i:i+512,:] for i,c in enumerate((1,4,6,4,1)))/16
+    weight=np.minimum(weight,smoothed)
+    weighted=semantic_alpha*weight
+    evidence["structural_skin_after_erosion"]=int(np.count_nonzero(semantic_alpha))
+    evidence["weighted_skin_pixels_512"]=int(np.count_nonzero(weighted))
+    evidence["weighted_skin_alpha_sum_512"]=float(weighted.sum())
+    native=(output_shape[1],output_shape[0])
+    projected=Image.fromarray(weighted).resize(native,Image.Resampling.BILINEAR)
+    # Nearest projection of HARD exclusions also rejects low-confidence holes.
+    support=Image.fromarray(((semantic_alpha>0)&(weight>0)).astype(np.uint8)).resize(native,Image.Resampling.NEAREST)
+    cap=Image.fromarray(weight).resize(native,Image.Resampling.NEAREST)
+    alpha=np.minimum(np.asarray(projected),np.asarray(cap)).copy()
+    alpha[np.asarray(support)==0]=0
     if not alpha.any():
         return blank, {**evidence,"status":"skipped", "reason":"empty_protected_face_skin"}
     return alpha, {**evidence,"status":"candidate_only", "reason":"heuristic_frontal_face_guard",

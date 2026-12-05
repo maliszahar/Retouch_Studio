@@ -19,7 +19,7 @@ import uuid
 
 import probe
 
-VERSION="1.0.2"
+VERSION="1.0.3"
 ROOT=Path(__file__).resolve().parent
 ROI=(1360,1140,1980,1880)
 PARSER_SIZE=55361505
@@ -93,6 +93,24 @@ def write_png(image,path):
     with Path(path).open('xb') as stream:clean.save(stream,format='PNG',icc_profile=icc)
 
 
+def write_skin_confidence(probability,out):
+    """Viewable 16-bit grayscale diagnostic; no photo metadata or binary disguise.
+
+    White=skin probability 1, black=0. Fixed parser space, NOT native-size alpha.
+    Allows local guard debugging without checkpoint/probability-tensor uploads.
+    """
+    import numpy as np
+    from PIL import Image
+    p=np.asarray(probability)
+    if p.shape!=(512,512) or not np.isfinite(p).all() or (p<0).any() or (p>1).any():
+        error('skin_probability','Некоректна діагностика ймовірності шкіри.')
+    pixels=np.rint(p*65535).astype(np.uint16)
+    with (Path(out)/'SKIN_CONFIDENCE.png').open('xb') as stream:
+        Image.fromarray(pixels).save(stream,format='PNG')
+    return {'file':'SKIN_CONFIDENCE.png','encoding':'uint16_round_skin_probability_times_65535',
+            'shape':[512,512],'photo_metadata_included':False}
+
+
 def parsing(photo,checkpoint,out,report,approved_sha=None,roi=None):
     verify_parser(checkpoint)
     from selection import approved_photo
@@ -117,6 +135,7 @@ def parsing(photo,checkpoint,out,report,approved_sha=None,roi=None):
     if tuple(logits.shape)!=(1,19,512,512) or not torch.isfinite(logits).all().item():
         error('parser_output','Некоректний вихід BiSeNet.')
     probabilities=torch.softmax(logits.float(),dim=1)[0].numpy()
+    report['skin_confidence_diagnostic']=write_skin_confidence(probabilities[1],out)
     alpha,info=face_allowance(probabilities,(image.height,image.width))
     report.update(parser_guard=info,parser_inference_ms=round((time.perf_counter()-start)*1000,1),
                   parser_device='cpu_explicit',parser_sha256=PARSER_SHA,
@@ -130,7 +149,7 @@ def parsing(photo,checkpoint,out,report,approved_sha=None,roi=None):
     # A separate label diagnostic, not a fallback effect mask.
     labels=Image.fromarray(probabilities.argmax(axis=0).astype(np.uint8)*13).resize(image.size,Image.Resampling.NEAREST)
     with (out/'PARSING_LABELS.png').open('xb') as stream:labels.save(stream,format='PNG')
-    if info['status']!='candidate_only':error('face_guard_skipped','Parsing ненадійний: ретуш пропущено. Надішліть RESULT.txt, BEFORE.png і PROTECTION.png.')
+    if info['status']!='candidate_only':error('face_guard_skipped','Маска не пройшла захисну перевірку: ретуш пропущено. Надішліть RESULT.txt, PROTECTION.png і SKIN_CONFIDENCE.png.')
     with (out/'allowance.npy').open('xb') as stream:np.save(stream,alpha,allow_pickle=False)
     report['status']='success'
 

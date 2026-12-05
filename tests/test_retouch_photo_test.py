@@ -277,3 +277,22 @@ def test_false_success_without_user_confirmation_blocks_download(tmp_path,monkey
     monkeypatch.setattr(sys,'argv',['photo_test.py','--photo','photo.jpg','--checkpoint','weights.pt','--runtime','runtime','--out',str(tmp_path)])
     assert photo.main()==1 and calls==['preflight']
     assert json.loads((tmp_path/'RESULT.txt').read_text())['error_code']=='approval_missing'
+
+
+def test_skin_probability_diagnostic_is_viewable_loss_bounded_and_has_no_metadata(tmp_path):
+    p=np.linspace(0,1,512*512,dtype=np.float32).reshape(512,512)
+    info=photo.write_skin_confidence(p,tmp_path)
+    with Image.open(tmp_path/info['file']) as im:
+        recovered=np.asarray(im).astype(np.float32)/65535
+        assert im.size==(512,512) and im.format=='PNG'
+        assert not im.info and not im.getexif()
+    assert np.abs(p-recovered).max()<=1/65535
+    assert info['photo_metadata_included'] is False
+    with pytest.raises(FileExistsError):photo.write_skin_confidence(p,tmp_path)
+
+
+@pytest.mark.parametrize('value',[float('nan'),float('inf'),-0.1,1.1])
+def test_invalid_skin_probability_diagnostic_is_not_written(tmp_path,value):
+    p=np.ones((512,512),np.float32);p[0,0]=value
+    with pytest.raises(photo.probe.ProbeError):photo.write_skin_confidence(p,tmp_path)
+    assert not list(tmp_path.iterdir())
