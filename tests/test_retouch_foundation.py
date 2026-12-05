@@ -192,3 +192,82 @@ def test_vendor_has_notice_no_model_download_or_unsafe_pickle():
     assert 'Apache License' in (engine/'retouch_vendor/LICENSE_ModelScope.txt').read_text()
     assert 'from .weights_init' not in vendor
     assert 'requests.' not in src and 'urllib' not in src
+
+
+def test_weak_feature_posteriors_do_not_disable_protection_or_relax_skin_threshold():
+    p=probabilities()
+    for label in (2,3,5):
+        mask=p[label]>0
+        p[:,mask]=0;p[label,mask]=.6;p[0,mask]=.4
+    # This uncertain FACE SKIN must still receive no effect.
+    p[:,260:280,100:130]=0;p[1,260:280,100:130]=.94;p[0,260:280,100:130]=.06
+    a,info=candidate.face_allowance(p,(512,512))
+    assert info['status']=='candidate_only' and a.any()
+    assert info['skin_min_confidence']==.95
+    assert info['feature_stats']['2']['pixels_at_090']==0
+    assert info['feature_stats']['5']['component_pixels']>=8
+    assert not a[260:280,100:130].any()
+    for label in (2,3,4,5,10,12,13):
+        assert not a[p.argmax(axis=0)==label].any()
+    # Hard feature margins, in addition to the unchanged skin confidence gate.
+    assert not a[144:176,124:171].any()
+
+
+def test_impossible_two_eye_layout_is_explicit_skip():
+    p=probabilities();old=p[5]>0;p[:,old]=0;p[1,old]=1
+    p[:,190:210,148:161]=0;p[5,190:210,148:161]=1
+    a,info=candidate.face_allowance(p,(512,512))
+    assert info['status']=='skipped' and info['reason']=='implausible_feature_layout' and not a.any()
+
+
+def test_mouth_above_eyes_is_explicit_skip():
+    p=probabilities()
+    for label,y in ((12,70),(13,95)):
+        old=p[label]>0;p[:,old]=0;p[1,old]=1
+        p[:,y:y+20,200:235]=0;p[label,y:y+20,200:235]=1
+    a,info=candidate.face_allowance(p,(512,512))
+    assert not a.any() and info['reason']=='implausible_feature_layout'
+
+
+def test_disconnected_feature_speckles_are_not_treated_as_an_eye():
+    p=probabilities();old=p[5]>0;p[:,old]=0;p[1,old]=1
+    for x in range(330,354,3):
+        p[:,195,x]=0;p[5,195,x]=1
+    a,info=candidate.face_allowance(p,(512,512))
+    assert not a.any() and 5 in info['missing_classes']
+    assert info['feature_stats']['5']['argmax_pixels']==8
+    assert info['feature_stats']['5']['component_pixels']==1
+
+
+def test_whole_feature_box_excludes_confident_skin_holes_inside_an_eye():
+    p=probabilities();old=p[4]>0;p[:,old]=0;p[1,old]=1
+    p[:,170:230,110:180]=0;p[4,170:230,110:180]=1
+    p[:,185:215,130:160]=0;p[1,185:215,130:160]=1
+    a,info=candidate.face_allowance(p,(512,512))
+    assert info['status']=='candidate_only'
+    assert not a[185:215,130:160].any() # even though p(skin)==1 inside the hole
+
+
+def test_native_projection_does_not_put_effect_into_semantic_features():
+    from PIL import Image
+    p=probabilities()
+    for label in (2,3,5):
+        mask=p[label]>0;p[:,mask]=0;p[label,mask]=.6;p[0,mask]=.4
+    a,info=candidate.face_allowance(p,(740,620))
+    native=np.asarray(Image.fromarray(p.argmax(axis=0).astype(np.uint8)).resize((620,740),Image.Resampling.NEAREST))
+    assert info['status']=='candidate_only' and a.any()
+    assert not a[native!=1].any()
+
+
+@pytest.mark.parametrize('label',[2,3,4,5,10,12,13])
+def test_every_required_feature_still_fails_closed_when_absent(label):
+    p=probabilities();mask=p[label]>0;p[:,mask]=0;p[1,mask]=1
+    a,info=candidate.face_allowance(p,(512,512))
+    assert not a.any() and info['reason']=='missing_frontal_features'
+    assert label in info['missing_classes']
+
+
+def test_semantic_presence_does_not_replace_confident_skin_requirement():
+    p=probabilities();mask=p[1]>0;p[:,mask]=0;p[1,mask]=.94;p[0,mask]=.06
+    a,info=candidate.face_allowance(p,(512,512))
+    assert not a.any() and info['reason']=='insufficient_confident_face_skin'

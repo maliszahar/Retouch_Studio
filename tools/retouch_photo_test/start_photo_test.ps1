@@ -19,7 +19,7 @@ function Test-SkinRuntime([string]$folder) {
         ((Get-Content -LiteralPath $cfg -Raw) -match 'include-system-site-packages\s*=\s*false'))
 }
 try {
-    Write-Host 'Retouch Photo Test 1.0.1 — пробна AI-ретуш обличчя мами на погодженому фото.'
+    Write-Host 'Retouch Photo Test 1.0.2 — пробна AI-ретуш обличчя мами на погодженому фото.'
     Write-Host 'Пакети не встановлюються. Перше завантаження BiSeNet: близько 55 МБ з GitHub автора. Фото нікуди не надсилається.'
     $answer = [System.Windows.Forms.MessageBox]::Show(
         "Перед перевіркою закрийте Photoshop і вікно Skin Compare.`r`nЗупиніть локальний рушій через STOP_LOCAL_ENGINE.bat у папці плагіна.`r`nНе запускайте інші AI-тести одночасно.`r`n`r`nТест лише читає наявне середовище Skin Compare; нічого не встановлює.`r`nДодатково буде завантажено BiSeNet (~55 МБ) з GitHub yakhyo/face-parsing для дослідницького захисту очей/губ/брів.`r`nОпис і умови: https://github.com/yakhyo/face-parsing (код MIT, дані CelebAMask-HQ мають окремі умови).`r`nЗавантажувати й продовжити?",
@@ -81,7 +81,7 @@ try {
     # A shareable text result even if Python/runtime selection failed. Do not
     # copy paths, environment variables or raw PowerShell tracebacks into it.
     if (-not (Test-Path -LiteralPath $report)) {
-        $body = [ordered]@{tool='Retouch Photo Test'; version='1.0.1'; status='error';
+        $body = [ordered]@{tool='Retouch Photo Test'; version='1.0.2'; status='error';
             stage=$stage; error_code='windows_launcher'; message_uk='Не вдалося запустити перевірку. Надішліть RESULT.txt та знімок цього вікна.';
             packages_installed=$false; photos_used=$false; weights_uploaded=$false; quality_validated=$false}
         $body | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $report -Encoding UTF8

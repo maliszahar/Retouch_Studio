@@ -3,7 +3,8 @@
 No download, fallback filter, automatic face detection, whitening or inpainting.
 Call only in an isolated SHORT-LIVED process under the shared model lease; these
 functions do not implement process lifetime themselves. Parsing and generator
-must run in separate children. Real weights/inference/quality remain unvalidated.
+must run in separate children. User checkpoint smoke tests are recorded in
+research/retouch; real-photo correction quality/Photoshop remain unvalidated.
 """
 import hashlib
 from pathlib import Path
@@ -84,12 +85,53 @@ def infer_blend_map(rgb_roi, checkpoint, *, color_profile, explicit_research=Fal
     return out
 
 
+def largest_component(mask):
+    """4-connected semantic component, no OpenCV/SciPy dependency."""
+    remaining=np.array(mask,dtype=bool,copy=True)
+    h,w=remaining.shape
+    best={"pixels":0,"box":None,"center":None}
+    for y,x in zip(*np.nonzero(remaining)):
+        if not remaining[y,x]:continue
+        todo=[(int(y),int(x))];remaining[y,x]=False
+        count=sx=sy=0;x0=x1=int(x);y0=y1=int(y)
+        while todo:
+            yy,xx=todo.pop();count+=1;sx+=xx;sy+=yy
+            x0=min(x0,xx);x1=max(x1,xx);y0=min(y0,yy);y1=max(y1,yy)
+            for ny,nx in ((yy-1,xx),(yy+1,xx),(yy,xx-1),(yy,xx+1)):
+                if 0<=ny<h and 0<=nx<w and remaining[ny,nx]:
+                    remaining[ny,nx]=False;todo.append((ny,nx))
+        if count>best["pixels"]:
+            best={"pixels":count,"box":[x0,y0,x1+1,y1+1],"center":[sx/count,sy/count]}
+    return best
+
+
+def feature_layout(components):
+    """Conservative geometry sanity check, NOT a calibrated pose detector."""
+    eyes=sorted([components[i]["center"] for i in (4,5)])
+    brows=sorted([components[i]["center"] for i in (2,3)])
+    left,right=eyes;dx=right[0]-left[0]
+    if not 16<=dx<=410 or abs(right[1]-left[1])>max(12,.65*dx):return 'eye_layout'
+    for brow,eye in zip(brows,eyes):
+        if abs(brow[0]-eye[0])>max(16,.65*dx) or not eye[1]-dx<=brow[1]<=eye[1]+6:
+            return 'brow_layout'
+    nose=components[10]["center"]
+    upper,lower=(components[i]["center"] for i in (12,13))
+    mouth=[(upper[0]+lower[0])/2,(upper[1]+lower[1])/2]
+    if not left[0]-.25*dx<=nose[0]<=right[0]+.25*dx or not min(left[1],right[1])-8<=nose[1]<mouth[1]:
+        return 'nose_layout'
+    if not left[0]-.5*dx<=mouth[0]<=right[0]+.5*dx or mouth[1]<=max(left[1],right[1])+8 or upper[1]>lower[1]+4:
+        return 'mouth_layout'
+    return None
+
+
 def face_allowance(probabilities, output_shape):
     """Conservative *experimental* frontal-face guard from 19-way probabilities.
 
     Returns a soft allowance only INSIDE confidently parsed face skin (class 1).
     Features + uncertain pixels are eroded away, never expanded. Bilateral eyes,
-    brows and lips must be present or the whole face is explicitly skipped.
+    brows and lips must form plausible connected components or the face is skipped.
+    Feature confidence does not authorize effects: entire feature boxes are
+    protected even at low posterior; face skin still requires p >= .95.
     These are heuristics, not a calibrated confidence/pose/occlusion detector.
     Beard, moles, freckles and tattoos are NOT identified by these 19 classes.
     """
@@ -103,13 +145,35 @@ def face_allowance(probabilities, output_shape):
         raise ValueError("Некоректний розмір face ROI")
     labels, confidence = p.argmax(axis=0), p.max(axis=0)
     required = (2,3,4,5,10,12,13) # both brows/eyes, nose, both lips
-    missing = [i for i in required if np.count_nonzero((labels==i)&(confidence>=.9)) < 8]
+    components={i:largest_component(labels==i) for i in required}
+    # Presence is NOT a permission to retouch a feature. Even a weak argmax
+    # feature must be protected. Requiring p>=.9 here wrongly rejected genuine
+    # real-photo brows/eyes; face skin permission stays p>=.95 below.
+    evidence={"guard_version":"semantic_geometry_v2","skin_min_confidence":.95,
+              "feature_presence":"argmax_connected_components_not_posterior_090",
+              "feature_stats":{},"protected_box_margin_512":6}
+    for i in required:
+        where=labels==i
+        evidence["feature_stats"][str(i)]={
+            "argmax_pixels":int(np.count_nonzero(where)),"component_pixels":components[i]["pixels"],
+            "pixels_at_090":int(np.count_nonzero(where&(confidence>=.9))),
+            "max_probability":float(p[i][where].max()) if where.any() else None}
+    safe = (labels==1)&(confidence>=.95)
+    evidence["confident_face_skin_pixels"]=int(np.count_nonzero(safe))
+    missing = [i for i in required if components[i]["pixels"]<8]
     blank = np.zeros(output_shape, np.float32)
     if missing:
-        return blank, {"status":"skipped", "reason":"missing_frontal_features", "missing_classes":missing}
-    safe = (labels==1)&(confidence>=.95)
+        return blank, {**evidence,"status":"skipped", "reason":"missing_frontal_features", "missing_classes":missing}
+    bad_layout=feature_layout(components)
+    if bad_layout:
+        return blank,{**evidence,"status":"skipped","reason":"implausible_feature_layout","layout_error":bad_layout}
     if np.count_nonzero(safe) < 512:
-        return blank, {"status":"skipped", "reason":"insufficient_confident_face_skin"}
+        return blank, {**evidence,"status":"skipped", "reason":"insufficient_confident_face_skin"}
+    # Extra hard protection around complete feature boxes (including spaces
+    # between uncertain feature pixels), not only argmax feature pixels.
+    for component in components.values():
+        x0,y0,x1,y1=component["box"]
+        safe[max(0,y0-6):min(512,y1+6),max(0,x0-6):min(512,x1+6)]=False
     safe[:4,:] = False; safe[-4:,:] = False
     safe[:,:4] = False; safe[:,-4:] = False
     image = Image.fromarray(safe.astype(np.uint8)*255)
@@ -121,8 +185,8 @@ def face_allowance(probabilities, output_shape):
     alpha = np.asarray(projected).astype(np.float32)/255
     alpha[np.asarray(support)==0] = 0
     if not alpha.any():
-        return blank, {"status":"skipped", "reason":"empty_protected_face_skin"}
-    return alpha, {"status":"candidate_only", "reason":"heuristic_frontal_face_guard",
+        return blank, {**evidence,"status":"skipped", "reason":"empty_protected_face_skin"}
+    return alpha, {**evidence,"status":"candidate_only", "reason":"heuristic_frontal_face_guard",
                    "beard_moles_freckles_tattoos_protected":False}
 
 
