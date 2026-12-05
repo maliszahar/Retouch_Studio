@@ -9,6 +9,7 @@ import hashlib
 import io
 import json
 import os
+import re
 from pathlib import Path
 import sys
 import threading
@@ -234,6 +235,18 @@ def start_parent_guard(pid):
     threading.Thread(target=monitor_parent,args=(alive,),daemon=True).start()
 
 
+def safe_diagnostic(exception,args):
+    text=str(exception)
+    paths=[str(ROOT),str(Path.home()),str(sys.prefix)]
+    paths += [str(getattr(args,key,'')) for key in ('photo','checkpoint','runtime','models','out')]
+    for path in sorted((p for p in paths if len(p)>2),key=len,reverse=True):
+        text=text.replace(path,'<local-path>')
+        text=text.replace(path.replace('\\','/'),'<local-path>')
+    # Library tracebacks sometimes mention other absolute Windows build paths.
+    text=re.sub(r"[A-Za-z]:[\\/][^\r\n\"']+",'<local-path>',text)
+    return text[:3000]
+
+
 def child(args):
     report=report_base();report['stage']=args.stage
     try:
@@ -258,6 +271,7 @@ def child(args):
     except Exception as e:
         report.update(status='error',error_type=type(e).__name__,error_code=e.code if isinstance(e,probe.ProbeError) else 'unexpected_'+args.stage,
                       message_uk=str(e) if isinstance(e,probe.ProbeError) else 'Помилка на вказаному етапі. Нічого не перевстановлюйте; надішліть RESULT.txt.')
+        if not isinstance(e,probe.ProbeError):report['diagnostic']=safe_diagnostic(e,args)
     return report
 
 

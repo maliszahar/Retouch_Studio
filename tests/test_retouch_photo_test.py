@@ -221,3 +221,10 @@ def test_exact_file_identity_does_not_require_cross_platform_jpeg_rounding_match
     monkeypatch.setattr(photo,'REFERENCE_FILE_SHA',hashlib.sha256(path.read_bytes()).hexdigest())
     monkeypatch.setattr(photo,'REFERENCE_RGB_SHA','simulate other JPEG decoder rounding')
     assert photo.reference(path).tobytes()==source.tobytes()
+
+
+def test_unexpected_error_diagnostic_keeps_model_keys_but_removes_local_paths():
+    args=NS(photo=r'D:\Photos\private.jpg',checkpoint=r'D:\weights\private.pt',runtime=r'D:\private-env',models=r'D:\models',out=r'D:\results')
+    text=photo.safe_diagnostic(RuntimeError('Missing keys: fpn.backbone.conv1.weight; '+args.photo+'; '+args.checkpoint),args)
+    assert 'fpn.backbone.conv1.weight' in text and '<local-path>' in text
+    assert args.photo not in text and args.checkpoint not in text
