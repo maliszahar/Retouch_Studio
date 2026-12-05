@@ -417,13 +417,14 @@ def test_current_release_archives_structure_and_versions():
     pkg = ROOT / f"Retouch_Studio_{version}.zip"
     assert ccx.is_file() and pkg.is_file()
     assert pkg.read_bytes() == (ROOT / f"Retouch_Studio_{version}_full.zip").read_bytes()
-    assert list((ROOT / "Retouch_Studio").glob("*.ccx")) == [ccx]
+    assert ccx in list((ROOT / "Retouch_Studio").glob("*.ccx"))  # preserve old local installers
     with zipfile.ZipFile(ccx) as archive:
         assert archive.testzip() is None
         assert json.loads(archive.read("manifest.json"))["version"] == version
         for name in archive.namelist():
             assert archive.read(name) == (ENGINE / name).read_bytes()
     with zipfile.ZipFile(pkg) as archive:
+        assert [n for n in archive.namelist() if n.endswith(".ccx")] == [ccx.name]
         assert {"local_engine/engine_control.ps1", f"Retouch_Studio_{version}.ccx", "ПРОЧИТАЙТЕ_МЕНЕ.txt"} <= set(archive.namelist())
         for name in archive.namelist():
             if name.startswith("local_engine/"):

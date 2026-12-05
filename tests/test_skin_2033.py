@@ -192,7 +192,7 @@ def test_packaged_skin_is_identical_and_no_weights_or_photos():
         assert not any(name.endswith(('.onnx', '.jpg', '.jpeg', '.pt')) for name in archive.namelist())
 
 
-@pytest.mark.parametrize('op,kind', [('skin', 'model'), ('skin_edit', 'edit')])
+@pytest.mark.parametrize('op,kind', [('skin', 'sapiens'), ('skin_edit', 'edit')])
 def test_execute_routes_to_existing_environment_without_install(tmp_path, monkeypatch, op, kind):
     child = tmp_path / 'synthetic_worker.py'
     child.write_text("import sys,json\np=json.load(sys.stdin)\nprint('RS_WORKFLOW_RESULT:'+json.dumps({'op':p['op']}))\n")
@@ -202,6 +202,13 @@ def test_execute_routes_to_existing_environment_without_install(tmp_path, monkey
         return Path(sys.executable)
     monkeypatch.setattr(bridge, 'discover_python', discover)
     monkeypatch.setattr(bridge, 'WORKER', child)
+    if op == 'skin':
+        import sapiens_runtime
+        def resolve():
+            seen.append('sapiens')
+            return {'python':Path(sys.executable),'runtime':tmp_path,'model_root':tmp_path/'models'}
+        monkeypatch.setattr(sapiens_runtime,'resolve_runtime',resolve)
+        monkeypatch.setattr(bridge,'SAPIENS_WORKER',child)
     assert bridge.execute({'op': op}, timeout_seconds=5) == {'op': op}
     assert seen == [kind]
 

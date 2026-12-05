@@ -59,6 +59,7 @@ import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from model_lifecycle import MODELS as MODEL_RESOURCES
 
 # numpy/cv2 потрібні для ретуші й детекції. Імпорт на старті: якщо бібліотеки
 # не встановлені — сервер УСЕ ОДНО запуститься і /health покаже проблему
@@ -85,7 +86,7 @@ landmarker = None
 landmarker_last_used = 0.0    # час останнього використання моделі (для вивантаження при простої)
 last_diag = {}
 
-MODEL_IDLE_UNLOAD_SEC = 120   # модель вигружається з пам'яті після 2 хв простою
+MODEL_IDLE_UNLOAD_SEC = 60   # persistent model caches close after 1 minute idle
 
 # Пристрій для чіпа в панелі: GPU (назва картки через nvidia-smi) або CPU.
 DEVICE_INFO = {"type": "cpu", "name": "CPU"}
@@ -239,20 +240,13 @@ def get_landmarker():
 
 
 def model_idle_unloader():
-    """Фонова нитка: модель FaceLandmarker вигружається з пам'яті після
-    MODEL_IDLE_UNLOAD_SEC секунд простою (вимога: «модель має вигружатись
-    за 2 хвилини простою»). Наступний запит завантажує її знову (~1-2 с)."""
-    global landmarker
+    """60 s idle, checked every second. Never closes a model in active use."""
     while True:
-        time.sleep(20)
+        time.sleep(1)
         try:
-            if landmarker is not None and time.time() - landmarker_last_used > MODEL_IDLE_UNLOAD_SEC:
-                landmarker = None
-                import gc
-                gc.collect()
-                log(f"Модель вигружено з пам'яті ({MODEL_IDLE_UNLOAD_SEC} c простою) — завантажиться автоматично при наступному запиті.")
-        except Exception as e:
-            log("model_idle_unloader:", repr(e))
+            MODEL_RESOURCES.release_idle()
+        except Exception as error:
+            log("model_idle_unloader:", type(error).__name__)
 
 
 SETTINGS_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "settings.json")
@@ -838,13 +832,35 @@ def retouch_skin(pixels, width, height, faces_in, strength=35):
 # Photoshop кожен повзунок керував opacity свого шару (див. main.js).
 # moles=0 ЗА ЗАМОВЧУВАННЯМ → родинки ЗАЛИШАЮТЬСЯ (користувач сам вмикає їх прибирання).
 
-ENGINE_VERSION = "2.0.34"
-ENGINE_BUILD = "2.0.34"   # мітка збірки: панель звіряє її зі своєю (build-версія)
+ENGINE_VERSION = "2.0.35"
+ENGINE_BUILD = "2.0.35"   # мітка збірки: панель звіряє її зі своєю (build-версія)
 DEBUG_DUMP = os.environ.get("RS_DEBUG_DUMP", "") == "1"   # дамп фото на диск ТІЛЬКИ за явним дозволом
-PIPELINE_LOCK = threading.Lock()   # 1.6.7: ThreadingHTTPServer + спільні моделі → серіалізуємо важкі запити
+PIPELINE_LOCK = MODEL_RESOURCES.lock   # 1.6.7: ThreadingHTTPServer + спільні моделі → серіалізуємо важкі запити
 _MP_TASK_DET = None                # кеш mediapipe task-детектора (створюється один раз)
 _YUNET_DET = None                  # кеш YuNet (перестворюється тільки при зміні розміру)
 _YUNET_SIZE = None
+
+
+def release_cached_models():
+    """Called only under the shared model lease, including before SAM/Sapiens."""
+    global landmarker, landmarker_last_used, _MP_TASK_DET, _YUNET_DET, _YUNET_SIZE
+    cached = (landmarker, _MP_TASK_DET, _YUNET_DET)
+    landmarker = _MP_TASK_DET = _YUNET_DET = None
+    _YUNET_SIZE = None
+    landmarker_last_used = 0
+    for model in cached:
+        if model is not None and hasattr(model, "close"):
+            try: model.close()
+            except Exception as error: log("Model close:", type(error).__name__)
+    if any(model is not None for model in cached):
+        import gc
+        del cached, model
+        gc.collect()
+        log("Моделі вивантажено: перемикання моделі або 60 с простою. Фото й маски збережено.")
+
+
+MODEL_RESOURCES.register(release_cached_models)
+
 
 EFFECT_DEFAULTS = {
     # Політика 1.6: усі ефекти = 0 за замовчуванням, крім Згладжування 35.
@@ -1421,7 +1437,7 @@ def auto_preset_reply(data):
     темність фону (середня яскравість прев'ю) + площі/висоти обличчя
     (нормалізовані w*h, h, y) → ближній/середній/дальній план і темний ключ.
 
-    2.0.34: «дальній план» = у кадрі є верх голови і пальці ніг (повної
+    2.0.35: «дальній план» = у кадрі є верх голови і пальці ніг (повної
     постать). Такий кадр майже завжди має маленьке обличчя, що стоїть
     блиску до верху кадру і не сягає нижче середини — це саме та
     ознака, яку розвідка робить з нормалізованих рамок обличчя."""
@@ -1527,7 +1543,7 @@ class BoundedHTTPServer(ThreadingHTTPServer):
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "RetouchStudioLocalEngine/2.0.34"
+    server_version = "RetouchStudioLocalEngine/2.0.35"
     # HTTP/1.1 із keep-alive: без цього другий запит підряд від UXP fetch
     # падає з «Network request failed» (з'єднання вже закрито сервером).
     protocol_version = "HTTP/1.1"
@@ -1594,7 +1610,10 @@ class Handler(BaseHTTPRequestHandler):
                 # Живий HTTP-порт ще не означає завершення запуску/визначення пристрою.
                 "ready": DEVICE_READY and np is not None and cv2 is not None,
                 "startup_state": "ready" if DEVICE_READY and np is not None and cv2 is not None else "starting",
-                "workflow_device": "CPU",  # поточний people_worker явно використовує CPUExecutionProvider
+                "workflow_device": "CPU / CUDA",  # BiRefNet/ONNX CPU; SAM/Sapiens2 short-lived CUDA child
+                "skin_models": ["sapiens2_1b", "sapiens2_04b"],
+                "model_idle_unload_sec": MODEL_IDLE_UNLOAD_SEC,
+                "model_execution": "sequential_process_exit_before_next_job",
                 "startup_error": None if np is not None and cv2 is not None else "Відсутні numpy / OpenCV у середовищі рушія",
 
                 "device": DEVICE_INFO,
@@ -1762,7 +1781,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             pixels = base64.b64decode(payload["pixels"], validate=False)
             log(f"Розшифровано: {width}×{height}, {len(pixels)} байт пікселів (очікувалось {width*height*3})")
-            with PIPELINE_LOCK:
+            with MODEL_RESOURCES.use():
                 faces, detector, attempts, elapsed_ms = detect_faces(pixels, width, height)
             last_diag["count"] = len(faces)
             last_diag["detector"] = detector
@@ -1806,7 +1825,7 @@ class Handler(BaseHTTPRequestHandler):
             t0 = time.time()
             # 1.6.8 (п.1.2): лок ТІЛЬКИ навколо обчислення — тіло вже прочитане,
             # тож обірваний запит більше не тримає конвеєр назавжди.
-            with PIPELINE_LOCK:
+            with MODEL_RESOURCES.use():
                 layers, spots, new_skin_ref, subject_info = retouch_pipeline(pixels, width, height, faces_in, params, skin_ref, person_token, subject)
             elapsed = int((time.time() - t0) * 1000)
             log(f"РЕТУШ: {len(layers)} шарів, {spots} дефектів, {elapsed} мс")

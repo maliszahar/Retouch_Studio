@@ -41,7 +41,7 @@ function harness(overrides={}){
    counts:()=>({captures,starts,uploads})};
 }
 (async()=>{
- let result={...mask,kind:'skin',mask:'SKIN',overlay:'CYAN',skin_info:{edited:false,method:'multiscale_v1',passes:5}};
+ let result={...mask,kind:'skin',mask:'SKIN',overlay:'CYAN',skin_info:{edited:false,method:'sapiens2_fullframe_v1',model:'sapiens2_1b',model_name:'Sapiens2 SEG 1B'}};
  const h=harness({request:async url=>url.endsWith('/poll')?{state:'done',result}:undefined});
  const s=h.panel.getState();s.jpeg='abc';s.setGeneral(mask);s.confirmGeneral();
  s.addVariant('SAM31',{people:[person,{...person,mask:'BOY',head:{x:.7,y:.4,w:.1,h:.1}}]});s.select(0);
@@ -50,10 +50,11 @@ function harness(overrides={}){
  assert.equal(h.$('workflowSkinToggle').style.display,'none');
  h.$('workflowSkin').click();await settle();
  let request=h.calls.find(c=>c.url.endsWith('/start')).data;
- assert.equal(request.op,'skin');assert.equal(request.mask,'PERSON');assert(!('people_masks' in request));
+ assert.equal(request.op,'skin');assert.equal(request.skin_model,'sapiens2_1b');assert.equal(request.mask,'PERSON');assert(!('people_masks' in request));
  assert.equal(h.counts().starts,1,'one click starts one automatic worker job, not manual substeps');
- assert(h.logs.some(n=>n.includes('проходів 5')));
- assert(h.notices.some(n=>n.includes('Детальний автоматичний аналіз завершено')));
+ assert(h.logs.some(n=>n.includes('Sapiens2 SEG 1B')));
+ assert(h.logs.some(n=>n.includes('процес завершено')));
+ assert(h.notices.some(n=>n.includes('Sapiens2 завершила аналіз')));
  assert.equal(h.$('workflowOverlay').src,'data:image/png;base64,CYAN');
  assert.equal(s.person().mask,'PERSON');assert.equal(s.people()[1].skin,undefined);
  assert.equal(s.person().profile,'woman');assert(s.person().confirmed);
@@ -74,6 +75,12 @@ function harness(overrides={}){
  assert.equal(s.selected,1);assert.equal(s.skinVisible,false);assert.equal(s.skinForSelected(),null);
  assert.equal(h.$('workflowSkinEdit').style.display,'none');
  h.$('workflowMarkers').children[0].click();await settle();assert.equal(s.skinForSelected().mask,'SKIN_FIXED');
+ h.$('workflowSkinModel').value='sapiens2_04b';
+ result={...result,skin_info:{model:'sapiens2_04b',model_name:'Sapiens2 SEG 0.4B'}};
+ h.$('workflowSkin').click();await settle();
+ request=h.calls.filter(c=>c.url.endsWith('/start')).at(-1).data;
+ assert.equal(request.skin_model,'sapiens2_04b');assert.equal(request.mask,'PERSON');
+ assert(h.$('workflowSkinInfo').textContent.includes('Sapiens2 SEG 0.4B'));
  const stored=s.person().skin;
  result={cancelled:true};h.$('workflowSkinEdit').click();await settle();assert.strictEqual(s.person().skin,stored);
  // Geometry/profile/markers/raw mask untouched by generating and editing skin.
@@ -87,7 +94,7 @@ function harness(overrides={}){
  const gate=deferred();
  const h2=harness({request:async url=>url.endsWith('/poll')?(await gate.promise,{state:'done',result:{...mask,kind:'skin'}}):undefined});
  const s2=h2.panel.getState();s2.jpeg='abc';s2.setGeneral(mask);s2.confirmGeneral();s2.addVariant('SAM31',{people:[person]});s2.select(0);
- h2.$('workflowSkin').click();await settle();assert(h2.$('workflowSkin').disabled);
+ h2.$('workflowSkin').click();await settle();assert(h2.$('workflowSkin').disabled);assert(h2.$('workflowSkinModel').disabled);
  s2.person().mask='NEW_PERSON';gate.resolve();await settle();assert.equal(s2.skinForSelected(),null);
  assert(h2.notices.some(n=>n.includes('застарілу шкіру')));
  console.log('2.0.33 panel: original person cutout, cyan preview/toggle, existing skin lasso, Cancel/failure/stale isolation OK');

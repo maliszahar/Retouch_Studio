@@ -1,9 +1,11 @@
 """Маленькі синтетичні перевірки рушія; не замінюють фото-тест у Photoshop."""
 import importlib.util
 from pathlib import Path
+import sys
 import numpy as np
 
 path = Path(__file__).resolve().parents[1] / "Retouch_Studio/local_engine/server.py"
+sys.path.insert(0, str(path.parent))
 spec = importlib.util.spec_from_file_location("rs_engine", path)
 engine = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(engine)

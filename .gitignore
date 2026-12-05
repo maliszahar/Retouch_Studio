@@ -21,3 +21,5 @@ Retouch_Studio/local_engine/.sam31_cache/
 # Isolated skin-model comparison runtime and local mask reports
 tools/skin_compare/runtime/
 tools/skin_compare/results/
+
+Retouch_Studio/local_engine/sapiens_config.json

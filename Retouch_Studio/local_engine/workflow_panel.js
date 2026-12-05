@@ -1,4 +1,4 @@
-/* 2.0.34 — контекстно-залежна панель перевірки масок.
+/* 2.0.35 — контекстно-залежна панель перевірки масок.
    Жодна «глуха» кнопка: кнопки з'являються/прибираються за станом.
    Ні запису пікселів, ні прямокутних зон. */
 const { WorkflowState, personMarkerPositions, markerHitsHead, markerTouchesMasks } = require("./workflow_state.js");
@@ -214,7 +214,7 @@ function createPeoplePanel(api) {
   async function job(op, s, extra, accept) {
     const gen = generation;
     assertSession(s, gen);
-    const labels = {skin:"Шкіра · автоматичний детальний аналіз · CPU…",skin_edit:"Виправлення ШКІРИ · ласо…",foreground:"Пошук загальної маски · BiRefNet…",
+    const labels = {skin:"Шкіра · Sapiens2 · CUDA · окремий процес…",skin_edit:"Виправлення ШКІРИ · ласо…",foreground:"Пошук загальної маски · BiRefNet…",
       sam31:"Розділення людей · SAM 3.1 (перевірка / завантаження / CUDA)…", edit:"Редагування маски · ласо…"};
     activity(labels[op] || "Обробка…");
     updateProgress(0, null);
@@ -431,15 +431,16 @@ function createPeoplePanel(api) {
 
     const skin=s && s.skinForSelected();
     show("workflowSkin",!!p && !p.empty && phase!=="auto");
+    show("workflowSkinModelLabel",!!p && !p.empty && phase!=="auto");
     show("workflowSkinToggle",!!skin && phase!=="auto");
     show("workflowSkinEdit",!!skin && phase!=="auto");
-    ["workflowSkin","workflowSkinToggle","workflowSkinEdit"].forEach(id=>setEnabled(id,!busy && !pendingJob && !resetInFlight));
+    ["workflowSkin","workflowSkinModel","workflowSkinToggle","workflowSkinEdit"].forEach(id=>setEnabled(id,!busy && !pendingJob && !resetInFlight));
     if($("workflowSkinToggle"))$("workflowSkinToggle").textContent=s && s.skinVisible ? "Повернути маску людини" : "Показати шкіру · блакитне";
     show("workflowSkinInfo",!!p && phase!=="auto");
     if($("workflowSkinInfo"))$("workflowSkinInfo").textContent=skin
-      ? (skin.empty ? "Автоматично шкіру не знайдено. Можна додати її наявним ласо. " : "Шкіра: автоматичний багатомасштабний аналіз. Блакитне — окрема маска. ")+
-        "Фото НЕ ретушується. Очі, губи, брови й борода ще не захищені автоматично. «Шар виділеного» як і раніше вирізає людину, не шкіру."
-      : "Автоматичний аналіз: загальний вигляд + дрібніші ділянки, без додаткових обводок. Потрібна та сама Large у D:\\model AI fotoshop. Це окрема маска, без ретушування фото.";
+      ? (skin.empty ? "Автоматично шкіру не знайдено. Перевірте іншу модель або вхідну маску людини. " : "Шкіра: "+(skin.skin_info && skin.skin_info.model_name || "окрема маска")+". Блакитне — результат останнього запуску. ")+
+        "Фото НЕ ретушується. Очі, брови й борода ще не захищені автоматично. Губи виключені класами моделі, це не окремий захист обличчя. «Шар виділеного» як і раніше вирізає людину, не шкіру."
+      : "Sapiens2 1B або 0.4B: наявні ваги й середовище Skin Compare, без повторного встановлення. RGB усього кадру → шкіра тільки в межах вибраної людини. SAM і Sapiens2 працюють по черзі й вивантажуються після завдання; інші моделі — після 60 с простою. Без ретушування.";
 
     // Текст стану
     $(`workflowStatus`).textContent = busy
@@ -701,10 +702,12 @@ function createPeoplePanel(api) {
   if($("workflowSkin"))bind("workflowSkin",async s=>{
     const p=s.person();if(!p || p.empty)throw new Error("Оберіть людину з непорожньою маскою.");
     const before={id:p.id,mask:p.mask};saveSettings();
-    await job("skin",s,{mask:p.mask},result=>{
+    const skinModel=$("workflowSkinModel") && $("workflowSkinModel").value || "sapiens2_1b";
+    if(!["sapiens2_1b","sapiens2_04b"].includes(skinModel))throw new Error("Оберіть Sapiens2 1B або 0.4B.");
+    await job("skin",s,{mask:p.mask,skin_model:skinModel},result=>{
       s.acceptSkin(result,before);
-      log(`ШКІРА: людина ${s.selected+1}; CPU; автоматичний детальний аналіз; проходів ${result.skin_info && result.skin_info.passes || "—"}; окрема маска, без ретуші.`);
-      notify("Детальний автоматичний аналіз завершено. Блакитне — окрема маска шкіри, без ретушування фото.");
+      log(`ШКІРА: людина ${s.selected+1}; ${result.skin_info && result.skin_info.model_name || skinModel}; CUDA; процес завершено, пам’ять моделі звільнено; окрема маска, без ретуші.`);
+      notify("Sapiens2 завершила аналіз і вивантажена з пам’яті. Блакитне — окрема маска шкіри, без ретушування фото.");
     });
   });
   if($("workflowSkinToggle"))bind("workflowSkinToggle",s=>s.toggleSkin());

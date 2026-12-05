@@ -1,4 +1,4 @@
-"""Retouch Studio 2.0.34 — асинхронний міст до наявних середовищ, без файлів фото.
+"""Retouch Studio 2.0.35 — асинхронний міст до наявних середовищ, без файлів фото.
 
 Один процес/завдання одночасно. Моделі лише читаються, середовища не змінюються.
 Фото завантажується частинами лише в оперативну пам'ять і не пишеться на диск.
@@ -6,6 +6,7 @@ by malysh
 """
 from contextlib import contextmanager
 from perf_trace import clean_event
+from model_lifecycle import MODELS as MODEL_RESOURCES
 import json
 import inspect
 import queue
@@ -17,10 +18,11 @@ import threading
 import time
 import uuid
 
-VERSION = "2.0.34"
+VERSION = "2.0.35"
 ROOT = Path(__file__).resolve().parent.parent
 WORKER = Path(__file__).with_name("people_worker.py")
 SAM31_WORKER = Path(__file__).with_name("sam31_worker.py")
+SAPIENS_WORKER = Path(__file__).with_name("sapiens_worker.py")
 MAX_PHOTO_B64 = 48 * 1024 * 1024
 MAX_CHUNK_B64 = 4 * 1024 * 1024
 PHOTO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -102,12 +104,42 @@ def check_cancel(cancel_event, deadline):
 
 def worker_env():
     env = os.environ.copy()
+    for name in ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN", "HUGGINGFACE_TOKEN"):
+        env.pop(name, None)
     env.update(PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1", PYTHONDONTWRITEBYTECODE="1",
                HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", HF_HUB_DISABLE_TELEMETRY="1")
     return env
 
 
+def reap_worker(process):
+    """Confirm our child is dead; fail closed rather than overlap unknown VRAM."""
+    for attempt in range(2):
+        try:
+            if process.poll() is None: process.kill()
+            process.wait(timeout=5)
+            return
+        except (subprocess.TimeoutExpired, OSError):
+            pass
+    MODEL_RESOURCES.quarantine()
+    raise RuntimeError("Не підтверджено завершення модельного процесу. Нові моделі заблоковано до перезапуску рушія.")
+
+
 def execute(payload, progress=None, cancel_event=None, timeout_seconds=None, timing=None):
+    """A model child MUST exit before another model can acquire this lease."""
+    if payload.get("op") not in ("foreground", "instances", "sam31", "skin"):
+        return _execute(payload, progress, cancel_event, timeout_seconds, timing)
+    if payload.get("op") == "skin":
+        from sapiens_runtime import DEFAULT_MODEL, select_model
+        select_model(payload.get("skin_model", DEFAULT_MODEL))
+    cancel_event = cancel_event or threading.Event()
+    duration = timeout_seconds if timeout_seconds is not None else (900 if payload.get("op") in ("sam31", "skin") else 300)
+    deadline = time.monotonic() + duration
+    with MODEL_RESOURCES.use(release_before=True, check=lambda:check_cancel(cancel_event, deadline)):
+        # _execute waits/kills/reaps the child before releasing the model lease.
+        return _execute(payload, progress, cancel_event, max(.001, deadline-time.monotonic()), timing)
+
+
+def _execute(payload, progress=None, cancel_event=None, timeout_seconds=None, timing=None):
     """Bounded pipes with a deadline independent of stdout and a cancellable worker."""
     op = payload.get("op")
     if op not in ("foreground", "instances", "sam31", "edit", "skin", "skin_edit"):
@@ -132,7 +164,14 @@ def execute(payload, progress=None, cancel_event=None, timeout_seconds=None, tim
     with timed("bridge.environment_discovery_and_probe"):
         env = worker_env()
         worker = WORKER
-        if op == "sam31":
+        if op == "skin":
+            from sapiens_runtime import resolve_runtime
+            selected = resolve_runtime()
+            python, worker = selected["python"], SAPIENS_WORKER
+            env.pop("PYTHONHOME", None)
+            env.pop("PYTHONPATH", None)
+            env.update(RS_SAPIENS_RUNTIME=str(selected["runtime"]), RS_SAPIENS_MODELS=str(selected["model_root"]))
+        elif op == "sam31":
             from sam31_runtime import resolve_runtime
             selected = resolve_runtime()
             python = selected["python"]
@@ -247,17 +286,13 @@ def execute(payload, progress=None, cancel_event=None, timeout_seconds=None, tim
             return json.loads(result)
     finally:
         stopped.set()
-        if process.poll() is None:
-            process.kill()
         try:
-            process.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait(timeout=5)
-        # Closing a buffered pipe while its reader owns the lock can itself hang.
-        # Each I/O thread owns/closes its pipe; child termination releases I/O.
-        for thread in threads:
-            thread.join(timeout=1)
+            reap_worker(process)
+        finally:
+            # Closing a buffered pipe from this thread could itself hang.
+            # Each I/O reader owns its pipe; child termination releases I/O.
+            for thread in threads:
+                thread.join(timeout=1)
 
 
 class Jobs:
