@@ -19,7 +19,7 @@ import uuid
 
 import probe
 
-VERSION="1.3.1"
+VERSION="1.4.0"
 ROOT=Path(__file__).resolve().parent
 ROI=(1360,1140,1980,1880)
 PARSER_SIZE=55361505
@@ -477,7 +477,7 @@ def main():
     parser.add_argument('--allow-local-synthesis',action='store_true')
     parser.add_argument('--local-checkpoint')
     parser.add_argument('--skin-softening',action='store_true')
-    parser.add_argument('--refine-eye-skin',action='store_true',help='Experimental under-eye semantic skin refinement; off by default')
+    parser.add_argument('--refine-eye-skin',action='store_true',help='Under-eye semantic skin recovery (BAT checkbox on; CLI requires this flag)')
     parser.add_argument('--texture',type=float,default=.9)
     parser.add_argument('--fine-lines',type=float,default=.75)
     parser.add_argument('--stage',choices=['preflight','download','download-local','parse','retouch','detect','inpaint','combined','soften'])

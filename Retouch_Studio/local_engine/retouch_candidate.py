@@ -165,6 +165,114 @@ def disk_dilate(mask,radius):
     return out
 
 
+def _convex_envelope(mask):
+    """Raster hull of semantic components, never a whole feature rectangle."""
+    from PIL import Image, ImageDraw
+    yy,xx=np.nonzero(mask)
+    points=sorted(set(zip(xx.tolist(),yy.tolist())))
+    if len(points)<3:raise ValueError('Insufficient envelope points')
+    def cross(o,a,b):
+        return (a[0]-o[0])*(b[1]-o[1])-(a[1]-o[1])*(b[0]-o[0])
+    lower=[];upper=[]
+    for point in points:
+        while len(lower)>=2 and cross(lower[-2],lower[-1],point)<=0:lower.pop()
+        lower.append(point)
+    for point in reversed(points):
+        while len(upper)>=2 and cross(upper[-2],upper[-1],point)<=0:upper.pop()
+        upper.append(point)
+    polygon=lower[:-1]+upper[:-1]
+    if len(polygon)<3:raise ValueError('Degenerate eye/brow envelope')
+    image=Image.new('L',(mask.shape[1],mask.shape[0]))
+    ImageDraw.Draw(image).polygon(polygon,fill=1)
+    return np.asarray(image,dtype=bool)
+
+
+def periocular_regions(labels):
+    """Semantic eye/brow protection + BELOW-contour skin band at parser scale.
+
+    An eyeball class alone does not protect the upper eyelid/makeup between eye
+    and brow. Bridge those paired components with a convex envelope. Keep the
+    six-pixel hard margin downstream; NEVER replace a feature with skin here.
+    This is a conservative geometry heuristic, not a learned lash detector.
+    """
+    labels=np.asarray(labels)
+    if labels.shape!=(512,512) or labels.dtype.kind not in 'ui' or labels.min()<0 or labels.max()>18:
+        raise ValueError('Expected 512x512 semantic labels 0..18')
+    groups={}
+    for kind,classes in [('eyes',(4,5)),('brows',(2,3))]:
+        members=[]
+        for cls in classes:
+            comp,mask=largest_component(labels==cls,return_mask=True)
+            if comp['pixels']<8:raise ValueError('Missing semantic eye/brow component')
+            members.append((comp,mask))
+        groups[kind]=sorted(members,key=lambda item:item[0]['center'][0])
+    upper_lids=np.zeros((512,512),bool);under_eye=np.zeros_like(upper_lids)
+    yy=np.arange(512)[:,None]
+    pairs=[]
+    for (eye,eye_mask),(brow,brow_mask) in zip(groups['eyes'],groups['brows']):
+        upper_lids|=_convex_envelope(eye_mask|brow_mask)
+        # Follow the lower semantic eye contour column by column, rather than
+        # the lowest point of its bounding box (which misses curved corners).
+        bottom=np.full(512,eye['box'][3]-1,dtype=np.int32)
+        present=eye_mask.any(0)
+        bottom[present]=511-np.argmax(eye_mask[::-1,present],axis=0)
+        under_eye|=disk_dilate(eye_mask,18)&(yy>bottom[None,:])
+        pairs.append({'eye_box_512':eye['box'],'brow_box_512':brow['box']})
+    return upper_lids,under_eye,{'upper_lid_protection':'paired_eye_brow_convex_envelope',
+                                'under_eye_boundary':'per_column_lower_semantic_eye_contour',
+                                'eye_core_margin_512':6,'eye_band_radius_512':18,
+                                'eye_brow_pairs':pairs}
+
+
+def _skin_structure(labels, skin_support, skin_probability, *, include_skin_zones, refine_eye_skin):
+    """Geometry only, NOT authorization; caller must pass the full face gates.
+
+    Uses only semantic labels, connected support and class1 probability. This
+    makes diagnostic PNG geometry replay possible without inventing the other
+    eighteen probabilities or pretending a replay is a new model inference.
+    """
+    from PIL import Image, ImageFilter
+    safe=skin_support.copy();skin_outline=safe.copy();evidence={}
+    features=np.isin(labels,(2,3,4,5,6,9,11,12,13,15) if include_skin_zones else (2,3,4,5,10,11,12,13))
+    upper_lids,under_eye,eye_info=periocular_regions(labels)
+    protected=disk_dilate(fill_mask_holes(features)|upper_lids,6)
+    evidence.update(eye_info)
+    evidence['upper_lid_envelope_pixels_512']=int(np.count_nonzero(upper_lids))
+    if include_skin_zones:evidence['guard_version']='semantic_contours_v7_eye_brow_envelope'
+    else:evidence['guard_version']='semantic_contours_v4_weighted_skin_upper_lid_guard'
+    safe&=~protected
+    evidence["protected_contour_pixels_512"]=int(np.count_nonzero(protected))
+    safe[:4,:] = False; safe[-4:,:] = False
+    safe[:,:4] = False; safe[:,-4:] = False
+    evidence["structural_skin_after_feature_contours"]=int(np.count_nonzero(safe))
+    image = Image.fromarray(safe.astype(np.uint8)*255)
+    # Erode SEMANTIC support, not sparse p>=.95 islands. Confidence is a
+    # separately attenuating weight; it cannot open a protected feature.
+    eroded = image.filter(ImageFilter.MinFilter(9))
+    if refine_eye_skin:
+        # Do NOT reduce the existing 6-pixel semantic feature margin. Only
+        # recover skin removed by the *additional* global four-pixel erosion
+        # below each eye. Never reopen semantic feature masks, weak
+        # parser skin, disconnected skin, or the outer face boundary.
+        outline=skin_outline.copy()
+        outline[:4,:]=False;outline[-4:,:]=False
+        outline[:,:4]=False;outline[:,-4:]=False
+        outline_eroded=np.asarray(Image.fromarray(outline.astype(np.uint8)*255).filter(ImageFilter.MinFilter(9)))>0
+        extension=outline_eroded&safe&under_eye&(labels==1)&(skin_probability>=.8)
+        before=np.asarray(eroded)>0
+        eroded=Image.fromarray((before|extension).astype(np.uint8)*255)
+        evidence.update(guard_version='semantic_contours_v7_eye_brow_envelope_under_eye_skin',
+                        eye_refinement_experimental=True,
+                        eye_skin_min_probability=.8,
+                        eye_core_margin_512=6,
+                        eye_band_radius_512=18,
+                        eye_extension_pixels_512=int(np.count_nonzero(extension&~before)),
+                        eye_protection_limit='eye_brow_envelope_plus_margin_not_a_trained_lash_detector')
+    soft = np.minimum(np.asarray(eroded), np.asarray(eroded.filter(ImageFilter.GaussianBlur(2))))
+    semantic_alpha=soft.astype(np.float32)/255
+    return semantic_alpha,protected,evidence
+
+
 def face_allowance(probabilities, output_shape, *, include_skin_zones=False, refine_eye_skin=False):
     """Conservative *experimental* frontal-face guard from 19-way probabilities.
 
@@ -175,14 +283,16 @@ def face_allowance(probabilities, output_shape, *, include_skin_zones=False, ref
     At least 512 strong (.95) skin seeds must still exist in that component.
     Bilateral eyes/brows/nose/lips must form plausible components or we skip.
     include_skin_zones explicitly adds connected nose/ears/neck for the CPU
-    softening experiment; the default face-model allowance remains unchanged.
-    refine_eye_skin is a separate DEFAULT-OFF experiment: recover only the
-    extra erosion band below semantic eyes, preserving the core feature margin.
+    softening experiment; the default model scope stays face-only, with the
+    additional upper-lid protection applied to both modes.
+    Paired eye/brow envelopes also protect upper lids/makeup. refine_eye_skin
+    recovers only the extra erosion band below the lower eye contour, keeping
+    the six-pixel hard margin. The caller must explicitly enable recovery.
     It is not a lash/eyelid detector and needs actual-mask visual validation.
     These are heuristics, not a calibrated confidence/pose/occlusion detector.
     Beard, moles, freckles and tattoos are NOT identified by these 19 classes.
     """
-    from PIL import Image, ImageFilter
+    from PIL import Image
     if type(refine_eye_skin) is not bool or (refine_eye_skin and not include_skin_zones):
         raise ValueError('Eye-skin refinement requires explicit extended skin mode')
     p = _unit(probabilities, (19,512,512), "face probabilities")
@@ -237,44 +347,12 @@ def face_allowance(probabilities, output_shape, *, include_skin_zones=False, ref
         return blank, {**evidence,"status":"skipped", "reason":"insufficient_confident_face_skin"}
     # Protect actual semantic contours + enclosed skin holes, with a ROUND
     # margin. The former bounding boxes removed valid cheek skin in rectangles.
-    skin_outline=safe.copy()
-    features=np.isin(labels,(2,3,4,5,6,9,11,12,13,15) if include_skin_zones else (2,3,4,5,10,11,12,13))
-    protected=disk_dilate(fill_mask_holes(features),6)
-    safe&=~protected
-    evidence["protected_contour_pixels_512"]=int(np.count_nonzero(protected))
-    safe[:4,:] = False; safe[-4:,:] = False
-    safe[:,:4] = False; safe[:,-4:] = False
-    evidence["structural_skin_after_feature_contours"]=int(np.count_nonzero(safe))
-    image = Image.fromarray(safe.astype(np.uint8)*255)
-    # Erode SEMANTIC support, not sparse p>=.95 islands. Confidence is a
-    # separately attenuating weight; it cannot open a protected feature.
-    eroded = image.filter(ImageFilter.MinFilter(9))
-    if refine_eye_skin:
-        # Do NOT reduce the existing 6-pixel semantic feature margin. Only
-        # recover skin removed by the *additional* global four-pixel erosion
-        # below each eye. Never reopen semantic feature masks, weak
-        # parser skin, disconnected skin, or the outer face boundary.
-        yy=np.arange(512)[:,None]
-        under_eye=np.zeros((512,512),bool)
-        for cls in (4,5):
-            component,eye=largest_component(labels==cls,return_mask=True)
-            under_eye|=disk_dilate(eye,18)&(yy>=component['box'][3])
-        outline=skin_outline.copy()
-        outline[:4,:]=False;outline[-4:,:]=False
-        outline[:,:4]=False;outline[:,-4:]=False
-        outline_eroded=np.asarray(Image.fromarray(outline.astype(np.uint8)*255).filter(ImageFilter.MinFilter(9)))>0
-        extension=outline_eroded&safe&under_eye&(labels==1)&(p[1]>=.8)
-        before=np.asarray(eroded)>0
-        eroded=Image.fromarray((before|extension).astype(np.uint8)*255)
-        evidence.update(guard_version='semantic_contours_v6_opt_in_under_eye_skin',
-                        eye_refinement_experimental=True,
-                        eye_skin_min_probability=.8,
-                        eye_core_margin_512=6,
-                        eye_band_radius_512=18,
-                        eye_extension_pixels_512=int(np.count_nonzero(extension&~before)),
-                        eye_protection_limit='semantic_eye_plus_margin_not_a_lash_or_eyelid_detector')
-    soft = np.minimum(np.asarray(eroded), np.asarray(eroded.filter(ImageFilter.GaussianBlur(2))))
-    semantic_alpha=soft.astype(np.float32)/255
+    try:
+        semantic_alpha,protected,structure_info=_skin_structure(labels,safe,p[1],
+            include_skin_zones=include_skin_zones,refine_eye_skin=refine_eye_skin)
+    except ValueError:
+        return blank,{**evidence,'status':'skipped','reason':'invalid_periocular_geometry'}
+    evidence.update(structure_info)
     weight=np.clip((zone_probability-.5)/.45,0,1)
     weight=weight*weight*(3-2*weight) # continuous smoothstep, NOT calibration
     # Smoothing may attenuate but cannot increase weight/open hard boundaries.
@@ -296,6 +374,10 @@ def face_allowance(probabilities, output_shape, *, include_skin_zones=False, ref
     cap=Image.fromarray(weight).resize(native,Image.Resampling.NEAREST)
     alpha=np.minimum(np.asarray(projected),np.asarray(cap)).copy()
     alpha[np.asarray(support)==0]=0
+    hard_exclusion=Image.fromarray(protected.astype(np.uint8)).resize(native,Image.Resampling.NEAREST)
+    evidence['hard_features_zero_at_native']=bool(not alpha[np.asarray(hard_exclusion)>0].any())
+    if not evidence['hard_features_zero_at_native']:
+        return blank,{**evidence,'status':'skipped','reason':'hard_feature_projection_leak'}
     if not alpha.any():
         return blank, {**evidence,"status":"skipped", "reason":"empty_protected_face_skin"}
     return alpha, {**evidence,"status":"candidate_only", "reason":"heuristic_frontal_face_guard",

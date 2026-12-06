@@ -508,7 +508,7 @@ def test_package_rejects_smart_delimiters_before_overwriting_zip(tmp_path,monkey
     assert out.read_bytes()==b'existing package must survive failed validation'
 
 
-def test_eye_refinement_is_off_by_default_and_explicitly_forwarded(tmp_path,monkeypatch):
+def test_eye_refinement_is_explicit_on_cli_and_checked_in_windows_ui(tmp_path,monkeypatch):
     commands=[]
     rc,calls,out=run_main(tmp_path,monkeypatch,commands=commands,extra=['--skin-softening'])
     assert rc==0 and out['eye_skin_refinement_requested'] is False
@@ -519,7 +519,7 @@ def test_eye_refinement_is_off_by_default_and_explicitly_forwarded(tmp_path,monk
     assert rc==0 and out['eye_skin_refinement_requested'] is True
     assert all('--refine-eye-skin' in c for c in commands)
     ps=package.payload()['start_photo_test.ps1'].decode('utf-8-sig')
-    assert '$eyeSkin.Checked = $false' in ps
+    assert '$eyeSkin.Checked = $true' in ps
     assert "if ($settings[2]) { $textureArgs += '--refine-eye-skin' }" in ps
 
 

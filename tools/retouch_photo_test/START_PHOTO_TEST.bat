@@ -1,7 +1,7 @@
 @echo off
 setlocal DisableDelayedExpansion
 chcp 65001 >nul
-title Retouch Photo Test 1.3.1
+title Retouch Photo Test 1.4.0
 powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File "%~dp0start_photo_test.ps1"
 set "RC=%errorlevel%"
 echo.

@@ -469,3 +469,71 @@ def test_refining_cpu_eye_skin_does_not_expand_neural_model_allowance():
     cpu_old,_=candidate.face_allowance(p,(512,512),include_skin_zones=True)
     cpu_new,_=candidate.face_allowance(p,(512,512),include_skin_zones=True,refine_eye_skin=True)
     assert np.array_equal(np.minimum(neural,cpu_old),np.minimum(neural,cpu_new))
+
+
+def test_eye_brow_envelope_closes_shifted_brow_lid_skin_gap_not_whole_rectangle():
+    from PIL import Image, ImageFilter
+    p=probabilities()
+    # Shift brows towards the nose/edge independently of the eye contour.
+    for cls in (2,3):
+        old=p.argmax(0)==cls;p[:,old]=0;p[1,old]=1
+    for cls,x in [(2,95),(3,295)]:
+        p[:,145:165,x:x+35]=0;p[cls,145:165,x:x+35]=1
+    labels=p.argmax(0)
+    upper,band,info=candidate.periocular_regions(labels)
+    a,guard=candidate.face_allowance(p,(512,512),include_skin_zones=True)
+    old_safe=(labels==1)&~candidate.disk_dilate(candidate.fill_mask_holes(np.isin(labels,[2,3,4,5,6,9,11,12,13,15])),6)
+    old_eroded=np.asarray(Image.fromarray(old_safe.astype(np.uint8)*255).filter(ImageFilter.MinFilter(9)))>0
+    dangerous_old_skin=old_eroded&upper
+    assert dangerous_old_skin.any() and not a[dangerous_old_skin].any()
+    assert guard['hard_features_zero_at_native'] is True
+    # A slanted envelope does not remove the entire eye/brow bounding rectangle.
+    assert upper[175,135] and not upper[145,160]
+    assert info['upper_lid_protection']=='paired_eye_brow_convex_envelope'
+
+
+def test_under_eye_band_tracks_curved_contour_instead_of_box_bottom():
+    p=probabilities();labels=p.argmax(0)
+    eye=labels==4;p[:,eye]=0;p[1,eye]=1
+    yy,xx=np.indices((512,512))
+    ellipse=((xx-148)/24)**2+((yy-200)/14)**2<=1
+    p[:,ellipse]=0;p[4,ellipse]=1
+    labels=p.argmax(0)
+    upper,band,info=candidate.periocular_regions(labels)
+    comp,eye=candidate.largest_component(labels==4,return_mask=True)
+    curved_corners=band&(yy<comp['box'][3])&~candidate.disk_dilate(eye,6)
+    assert curved_corners.any()
+    old,_=candidate.face_allowance(p,(512,512),include_skin_zones=True)
+    new,guard=candidate.face_allowance(p,(512,512),include_skin_zones=True,refine_eye_skin=True)
+    assert (new[curved_corners]>old[curved_corners]).any()
+    assert guard['hard_features_zero_at_native'] is True
+    assert not new[candidate.disk_dilate(upper,6)].any()
+
+
+@pytest.mark.parametrize('shape',[(512,512),(901,809),(128,256),(740,620)])
+@pytest.mark.parametrize('refine',[False,True])
+def test_native_projection_never_opens_eye_brow_envelope_or_other_hard_features(shape,refine):
+    from PIL import Image
+    p=probabilities();labels=p.argmax(0)
+    upper,_,_=candidate.periocular_regions(labels)
+    all_features=candidate.disk_dilate(candidate.fill_mask_holes(np.isin(labels,[2,3,4,5,6,9,11,12,13,15]))|upper,6)
+    native=np.asarray(Image.fromarray(all_features.astype(np.uint8)).resize((shape[1],shape[0]),Image.Resampling.NEAREST))>0
+    a,info=candidate.face_allowance(p,shape,include_skin_zones=True,refine_eye_skin=refine)
+    assert info['status']=='candidate_only' and info['hard_features_zero_at_native'] is True
+    assert not a[native].any()
+
+
+@pytest.mark.parametrize('bad',[np.full((512,512),-1,np.int16),np.zeros((256,512),np.uint8),np.zeros((512,512),np.float32)])
+def test_periocular_geometry_rejects_invalid_labels(bad):
+    with pytest.raises(ValueError):candidate.periocular_regions(bad)
+
+
+def test_degenerate_eye_brow_envelope_is_a_skip_not_an_unexpected_exception():
+    p=probabilities()
+    for cls in [2,3,4,5]:
+        old=p.argmax(0)==cls;p[:,old]=0;p[1,old]=1
+    for cls,x in [(2,110),(3,310),(4,140),(5,340)]:
+        p[:,190,x:x+10]=0;p[cls,190,x:x+10]=1
+    a,info=candidate.face_allowance(p,(512,512),include_skin_zones=True)
+    assert not a.any() and info['status']=='skipped'
+    assert info['reason']=='invalid_periocular_geometry'

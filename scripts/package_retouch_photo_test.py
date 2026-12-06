@@ -7,12 +7,12 @@ import zipfile
 ROOT=Path(__file__).resolve().parents[1]
 TOOL=ROOT/'tools/retouch_photo_test'
 ENGINE=ROOT/'Retouch_Studio/local_engine'
-OUT=ROOT/'Retouch_Photo_Test_1.3.1.zip'
-PREFIX='Retouch_Photo_Test_1.3.1/'
+OUT=ROOT/'Retouch_Photo_Test_1.4.0.zip'
+PREFIX='Retouch_Photo_Test_1.4.0/'
 
 
 def payload():
-    names=('START_PHOTO_TEST.bat','start_photo_test.ps1','photo_test.py','selection.py','README_uk.md','TESTING_1.3.1_uk.md')
+    names=('START_PHOTO_TEST.bat','start_photo_test.ps1','photo_test.py','selection.py','README_uk.md','TESTING_1.4.0_uk.md')
     files={name:(TOOL/name).read_bytes() for name in names}
     # Windows PowerShell treats typographic quote characters as delimiters,
     # even inside strings using straight quotes. Fail before shipping a ZIP.
@@ -33,7 +33,7 @@ def payload():
         files['retouch_vendor/'+name]=(ENGINE/'retouch_vendor'/name).read_bytes()
     for name in ('__init__.py','face_bisenet.py','face_resnet.py','LICENSE_face_parsing.txt','LICENSE_torchvision.txt'):
         files['vendor/'+name]=(TOOL/'vendor'/name).read_bytes()
-    receipt={'version':'1.3.1','weights_included':False,'photos_included':False,
+    receipt={'version':'1.4.0','weights_included':False,'photos_included':False,
              'files':{n:{'size':len(d),'sha256':hashlib.sha256(d).hexdigest()} for n,d in sorted(files.items())}}
     files['package_files.json']=(json.dumps(receipt,indent=2)+'\n').encode()
     return files
