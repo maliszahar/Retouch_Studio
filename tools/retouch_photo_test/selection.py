@@ -1,6 +1,8 @@
 """Local visual ROI approval. No model, recognition, uploads or mask editing."""
 import hashlib
 import io
+import json
+import os
 from pathlib import Path
 
 import probe
@@ -42,16 +44,99 @@ def suggested_roi(size):
     except probe.ProbeError:return (0,0,size[0],size[1])
 
 
-def confirm_roi(image,initial):
+
+def successful_roi_record(report, sha, size):
+    """A previous successful run is a framing suggestion, NEVER consent.
+
+    Exact source hash/size, passed parser and confirmed child exits are required.
+    This reads data only; thresholds and all new-run guards still apply.
+    """
+    if not isinstance(report,dict) or report.get('tool')!='Retouch Photo Test':return None
+    if report.get('status')!='success' or report.get('selection_confirmed') is not True:return None
+    if report.get('all_child_exits_confirmed') is not True:return None
+    stages=report.get('stages')
+    if not isinstance(stages,list) or not 2<=len(stages)<=16:return None
+    if any(not isinstance(v,dict) or v.get('status')!='success' or v.get('child_exit_confirmed') is not True for v in stages):return None
+    pre=[v for v in stages if v.get('stage')=='preflight']
+    parsed=[v for v in stages if v.get('stage')=='parse']
+    if len(pre)!=1 or len(parsed)!=1:return None
+    pre=pre[0];parsed=parsed[0]
+    if pre.get('approved_sha256')!=sha or pre.get('photo_size')!=list(size):return None
+    if pre.get('selection_confirmed') is not True:return None
+    roi=pre.get('approved_roi')
+    if report.get('roi')!=roi or parsed.get('roi')!=roi:return None
+    guard=parsed.get('parser_guard')
+    if not isinstance(guard,dict) or guard.get('status')!='candidate_only':return None
+    if guard.get('skin_seed_confidence')!=.95 or guard.get('skin_min_seed_pixels')!=512:return None
+    count=guard.get('confident_face_skin_pixels')
+    if type(count) is not int or count<512:return None
+    try:roi=checked_roi(size,roi)
+    except probe.ProbeError:return None
+    if (roi[2]-roi[0])*(roi[3]-roi[1])>4_000_000:return None
+    return roi
+
+
+def _local_directories(folder, prefix='', limit=128):
+    """Bounded, read-only discovery; never follow directory symlinks."""
+    try:
+        if folder.is_symlink():return []
+        with os.scandir(folder) as entries:
+            found=[]
+            for i,entry in enumerate(entries):
+                if i>=4096:break
+                if entry.name.startswith(prefix) and entry.is_dir(follow_symlinks=False):
+                    found.append((entry.stat(follow_symlinks=False).st_mtime_ns,entry.name))
+        return [folder/name for _,name in sorted(found,reverse=True)[:limit]]
+    except OSError:return []
+
+
+def find_successful_roi(tool_root, sha, size):
+    """Inspect only this test's and neighboring versioned tests' results.
+
+    Bounded depth/size/count, no recursive drive scan, no writes, no source path
+    in the new report. Handles an extra ZIP extraction directory level.
+    """
+    root=Path(tool_root)
+    if root.is_symlink():return None
+    roots=[root]
+    parents=[root.parent]
+    if root.parent.name.startswith('Retouch_Photo_Test_'):parents.append(root.parent.parent)
+    for parent in parents:
+        for sibling in _local_directories(parent,'Retouch_Photo_Test_',32):
+            roots.append(sibling)
+            roots.extend(_local_directories(sibling,'Retouch_Photo_Test_',4))
+    candidates=[];seen=set()
+    for folder in roots[:96]:
+        if folder in seen:continue
+        seen.add(folder)
+        for run in _local_directories(folder/'results',limit=128):
+            file=run/'RESULT.txt'
+            try:
+                if file.is_symlink() or not file.is_file() or file.stat().st_size>262144:continue
+                candidates.append((file.stat().st_mtime_ns,str(file),file))
+            except OSError:continue
+    for _,__,file in sorted(candidates,reverse=True)[:512]:
+        try:
+            with file.open('rb') as stream:data=stream.read(262145)
+            if len(data)>262144:continue
+            report=json.loads(data.decode('utf-8-sig'))
+            roi=successful_roi_record(report,sha,size)
+            if roi is not None:return roi
+        except (OSError,ValueError,TypeError,RecursionError):continue
+    return None
+
+def confirm_roi(image,initial,reused=False):
     import tkinter as tk
     from PIL import Image,ImageTk
-    root=tk.Tk();root.title('Підтвердь обличчя мами — ретуш ще НЕ запущено')
+    root=tk.Tk();root.title('Підтвердь обличчя мами - ретуш ще НЕ запущено')
     max_height=max(200,min(620,root.winfo_screenheight()-220))
     max_width=max(180,min(460,(root.winfo_screenwidth()-100)//2))
     thumb=image.copy();thumb.thumbnail((max_width,max_height),Image.Resampling.LANCZOS)
     sx=image.width/thumb.width;sy=image.height/thumb.height
     state={'roi':initial,'approved':None,'start':None}
-    tk.Label(root,text='Праворуч має бути тільки голова мами, БЕЗ дитини.\nЯкщо рамка не там — обведи голову мами мишею на фото зліва.',wraplength=max_width*2).pack(padx=12,pady=8)
+    notice=('Знайдено успішну рамку ЦЬОГО фото. Якщо праворуч потрібна людина, підтвердь БЕЗ перемальовування.\n'
+            if reused else 'Праворуч має бути тільки голова потрібної людини, БЕЗ сусідів.\n')
+    tk.Label(root,text=notice+'Для іншої людини обведи її голову мишею на фото зліва.',wraplength=max_width*2).pack(padx=12,pady=8)
     row=tk.Frame(root);row.pack()
     canvas=tk.Canvas(row,width=thumb.width,height=thumb.height,highlightthickness=0)
     canvas.pack(side='left',padx=6)
@@ -78,24 +163,29 @@ def confirm_roi(image,initial):
         except probe.ProbeError as e:status.configure(text=str(e));return
         root.destroy()
     buttons=tk.Frame(root);buttons.pack(pady=10)
-    tk.Button(buttons,text='Так, праворуч тільки мама — продовжити',command=approve).pack(side='left',padx=6)
+    tk.Button(buttons,text='Так, праворуч тільки мама - продовжити',command=approve).pack(side='left',padx=6)
     tk.Button(buttons,text='Скасувати',command=root.destroy).pack(side='left',padx=6)
     root.protocol('WM_DELETE_WINDOW',root.destroy)
     show();root.lift();root.mainloop()
     return state['approved']
 
 
-def approve_photo(path):
+def approve_photo(path,history_root=None):
     before=digest(path)
     image=load_photo(path)
-    selected=confirm_roi(image,suggested_roi(image.size))
+    previous=find_successful_roi(history_root,before,image.size) if history_root is not None else None
+    initial=previous if previous is not None else suggested_roi(image.size)
+    selected=confirm_roi(image,initial,True) if previous is not None else confirm_roi(image,initial)
     if selected is None:
         raise probe.ProbeError('selection_cancelled','Вибір скасовано. Моделі не запускалися.')
     selected=checked_roi(image.size,selected)
     if digest(path)!=before:
         raise probe.ProbeError('source_changed','Фото змінилося під час вибору. Запустіть тест повторно.')
     return {'approved_sha256':before,'approved_roi':list(selected),'photo_size':list(image.size),
-            'selection_confirmed':True,'profile_assumption':'sRGB when untagged; no automatic conversion'}
+            'selection_confirmed':True,
+            'initial_roi_source':'same_photo_successful_history' if previous is not None else 'legacy_suggestion',
+            'historical_roi_kept':previous is not None and selected==previous,
+            'profile_assumption':'sRGB when untagged; no automatic conversion'}
 
 
 def approved_photo(path,sha,roi):

@@ -19,7 +19,7 @@ import uuid
 
 import probe
 
-VERSION="1.4.0"
+VERSION="1.4.1"
 ROOT=Path(__file__).resolve().parent
 ROI=(1360,1140,1980,1880)
 PARSER_SIZE=55361505
@@ -164,7 +164,7 @@ def guard_failure_message(info, target):
     if reason=='insufficient_confident_face_skin':
         detail=(f"Впевнених пікселів шкіри обличчя: {info['confident_face_skin_pixels']} / "
                 f"{info['skin_min_seed_pixels']}, потрібна ймовірність >= {info['skin_seed_confidence']:.2f}. "
-                "Спробуйте щільнішу рамку голови без плечей та довгої ділянки шиї. ")
+                "Використайте попередню успішну рамку цього фото, якщо вона знайдена. Не звужуйте її щоразу навмання. ")
     elif reason=='missing_frontal_features':
         detail=f"Не підтверджені компоненти рис, класи: {info.get('missing_classes',[])}. "
     elif reason=='implausible_feature_layout':
@@ -443,7 +443,7 @@ def child(args):
             report.update(info,photos_used=True)
             if not info['checkpoint_matches_candidate']:error('checkpoint_differs','Невірний generator checkpoint. Ваги не змінювалися.')
             from selection import approve_photo
-            report.update(approve_photo(args.photo))
+            report.update(approve_photo(args.photo,history_root=ROOT))
             report['roi']=report['approved_roi']
             report['status']='success'
         elif args.stage=='download':

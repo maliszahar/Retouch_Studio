@@ -181,3 +181,12 @@ PowerShell target5.1/BOM, BAT CRLF, escaped ASCII apostrophes та package guard
 Новий overlay та CPU output переглянуто: відома верхня смужка закрита, нижня дозволена смуга розширена. Hard upper-lid pixels та outside-support RGB точні. Зморшки залишаються, quality winner/full retouch не оголошені. Windows checkbox recovery тепер типово on; CLI потребує явного flag. Neural permissions не розширюються (intersection із НЕрозширеною CPU mask збережений). Full Windows1.4.0/Photoshop ще не виконані. quality_validated/photoshop_tested=false.
 
 549passed/2skipped/10subtests+24JS/HTTP, targeted186passed. Регресії shifted eye/brow gap, curved eye corners, native isolation, invalid/degenerate geometry; PS5.1/BOM/ASCII quotes/BAT CRLF/package guards збережені. Немає нових runtime deps/ваг. Старі ZIP/плагін/середовища/accepted masks/ласо/transfer/undo не змінені. Private PNG/replay/report поза Git/ZIP. Докладно: tools/retouch_photo_test/TESTING_1.4.0_uk.md.
+
+
+### Photo Test1.4.1: історія успішних рамок, без обходу guard
+
+Реальна1.4.0 зупинилася ДО eye envelope на479/512strong seeds у ще одній зміненій ROI; PROTECTION=BEFORE, ретуш не виконана. Менша рамка не монотонно покращує parser confidence; порада щоразу звужувати її була недостатньою. Пороги .95/512 не змінено.
+
+Додано read-only bounded discovery останнього successful RESULT ТОГО САМОГО файла фото (exact SHA + oriented dimensions), у поточному та сусідніх versioned test/results folders, включно з nested extraction. Failed/incomplete/foreign-photo/symlink/oversized/malformed reports пропускаються. Initial ROI від успішного запуску лише показується у вікні: користувач знову підтверджує людину, може перемалювати для іншої або скасувати. Зміна source файла перевіряється. Новий parser і всі guards все одно виконуються; це не permission/model/mask cache або автоматичне прийняття. Без історії звичайний suggested ROI, не вигаданий успіх. Source paths історії не додаються до звіту.
+
+Production history validator/discovery перевірено на приватних report9/10: попередня successful ROI вибрана, пізніша479seed відмова проігнорована. Confidence PNG intervals підтверджують853у старій та479у відхиленій ROI. Немає нового neural inference/Windows1.4.1 execution і гарантії прийняття; quality_validated/photoshop_tested=false. Private data поза Git/ZIP, моделі/runtime/плагін/SAM/Sapiens/accepted masks/ласо/undo не змінені.571passed/2skipped/10subtests+24JS/HTTP, photo89passed; докладно TESTING_1.4.1_uk.md.

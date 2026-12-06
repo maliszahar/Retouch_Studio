@@ -669,3 +669,127 @@ def test_guard_messages_distinguish_layout_missing_features_and_generic_failure(
     assert 'eye_layout' in message and 'PROTECTION.png' in message
     assert '[4]' in photo.guard_failure_message({'reason':'missing_frontal_features','missing_classes':[4]},'face/model')
     assert 'other' in photo.guard_failure_message({'reason':'other'},'CPU')
+
+
+def roi_history_report(sha,size,roi,*,seeds=853):
+    return {'tool':'Retouch Photo Test','status':'success','selection_confirmed':True,
+            'all_child_exits_confirmed':True,'roi':list(roi),'stages':[
+                {'stage':'preflight','status':'success','child_exit_confirmed':True,
+                 'selection_confirmed':True,'approved_sha256':sha,'photo_size':list(size),'approved_roi':list(roi)},
+                {'stage':'parse','status':'success','child_exit_confirmed':True,'roi':list(roi),
+                 'parser_guard':{'status':'candidate_only','skin_seed_confidence':.95,
+                                 'skin_min_seed_pixels':512,'confident_face_skin_pixels':seeds}}]}
+
+
+def history_file(root,report,name='success',mtime=1000):
+    file=root/'results'/name/'RESULT.txt';file.parent.mkdir(parents=True,exist_ok=True)
+    file.write_text(json.dumps(report),encoding='utf-8-sig');os.utime(file,(mtime,mtime))
+    return file
+
+
+def test_successful_roi_history_uses_exact_photo_and_skips_newer_failed_run(tmp_path):
+    import selection
+    current=tmp_path/'Retouch_Photo_Test_1.4.1';current.mkdir()
+    roi=[20,30,220,330];size=[600,900];sha='a'*64
+    report=roi_history_report(sha,size,roi)
+    history_file(tmp_path/'Retouch_Photo_Test_1.3.1',report)
+    failed=json.loads(json.dumps(report));failed['status']='error'
+    failed['stages'][1]['parser_guard']['confident_face_skin_pixels']=479
+    failed['stages'][1]['parser_guard']['status']='skipped'
+    history_file(tmp_path/'Retouch_Photo_Test_1.4.0',failed,mtime=2000)
+    assert selection.find_successful_roi(current,sha,size)==tuple(roi)
+    assert selection.find_successful_roi(current,'b'*64,size) is None
+    assert selection.find_successful_roi(current,sha,[601,900]) is None
+
+
+@pytest.mark.parametrize('change',[
+    lambda r:r.update(status='error'),
+    lambda r:r.update(all_child_exits_confirmed=False),
+    lambda r:r.update(selection_confirmed=False),
+    lambda r:r['stages'][1].update(status='error'),
+    lambda r:r['stages'][1].update(child_exit_confirmed=False),
+    lambda r:r['stages'][1]['parser_guard'].update(status='skipped'),
+    lambda r:r['stages'][1]['parser_guard'].update(confident_face_skin_pixels=479),
+    lambda r:r['stages'][1]['parser_guard'].update(confident_face_skin_pixels=True),
+    lambda r:r['stages'][1]['parser_guard'].update(skin_seed_confidence=.9),
+    lambda r:r['stages'][0].update(photo_size=[601,900]),
+    lambda r:r['stages'][0].update(approved_sha256='b'*64),
+    lambda r:r['stages'][0].update(selection_confirmed=False),
+    lambda r:r['stages'][1].update(roi=[30,30,230,330]),
+    lambda r:r.update(roi=[0,0,1,1]),
+    lambda r:r.update(stages=[]),
+    lambda r:r.update(tool='unrelated'),
+])
+def test_roi_history_rejects_failed_incomplete_mismatched_records(change):
+    import selection
+    report=roi_history_report('a'*64,[600,900],[20,30,220,330]);change(report)
+    assert selection.successful_roi_record(report,'a'*64,[600,900]) is None
+
+
+def test_roi_history_handles_nested_zip_extraction_and_selects_latest_valid(tmp_path):
+    import selection
+    current=tmp_path/'Retouch_Photo_Test_1.4.1'/'Retouch_Photo_Test_1.4.1';current.mkdir(parents=True)
+    old=tmp_path/'Retouch_Photo_Test_1.3.1'/'Retouch_Photo_Test_1.3.1'
+    first=[20,30,220,330];last=[40,50,240,350]
+    history_file(old,roi_history_report('a'*64,[600,900],first),'first',1000)
+    history_file(old,roi_history_report('a'*64,[600,900],last),'last',2000)
+    assert selection.find_successful_roi(current,'a'*64,[600,900])==tuple(last)
+
+
+def test_roi_history_does_not_follow_symlinks_or_read_huge_or_malformed_json(tmp_path):
+    import selection
+    current=tmp_path/'Retouch_Photo_Test_1.4.1';current.mkdir()
+    outside=tmp_path/'unrelated';valid=history_file(outside,roi_history_report('a'*64,[600,900],[20,30,220,330]))
+    (tmp_path/'Retouch_Photo_Test_link').symlink_to(outside,target_is_directory=True)
+    (current/'results').mkdir();(current/'results'/'linked_run').symlink_to(valid.parent,target_is_directory=True)
+    file=current/'results'/'linked_file'/'RESULT.txt';file.parent.mkdir();file.symlink_to(valid)
+    huge=current/'results'/'huge'/'RESULT.txt';huge.parent.mkdir();huge.write_bytes(b' '*262145)
+    broken=current/'results'/'broken'/'RESULT.txt';broken.parent.mkdir();broken.write_text('{broken')
+    assert selection.find_successful_roi(current,'a'*64,[600,900]) is None
+    assert valid.read_text(encoding='utf-8-sig').startswith('{')
+
+
+def test_historical_roi_is_only_a_suggestion_and_still_requires_confirmation(tmp_path,monkeypatch):
+    import selection
+    image_path=tmp_path/'source.png';Image.new('RGB',(600,900)).save(image_path)
+    current=tmp_path/'Retouch_Photo_Test_1.4.1';current.mkdir()
+    roi=[20,30,220,330]
+    history_file(tmp_path/'Retouch_Photo_Test_1.3.1',roi_history_report(selection.digest(image_path),[600,900],roi))
+    calls=[]
+    def confirm(image,initial,reused=False):
+        calls.append((initial,reused));return initial
+    monkeypatch.setattr(selection,'confirm_roi',confirm)
+    ticket=selection.approve_photo(image_path,history_root=current)
+    assert calls==[(tuple(roi),True)]
+    assert ticket['selection_confirmed'] and ticket['historical_roi_kept']
+    assert ticket['initial_roi_source']=='same_photo_successful_history'
+    assert str(current) not in json.dumps(ticket)
+    monkeypatch.setattr(selection,'confirm_roi',lambda *a:None)
+    with pytest.raises(photo.probe.ProbeError,match='скасовано'):
+        selection.approve_photo(image_path,history_root=current)
+
+
+def test_history_frame_can_be_changed_for_another_person(tmp_path,monkeypatch):
+    import selection
+    image_path=tmp_path/'source.png';Image.new('RGB',(600,900)).save(image_path)
+    current=tmp_path/'Retouch_Photo_Test_1.4.1';current.mkdir()
+    old=[20,30,220,330];new=[300,400,500,700]
+    history_file(current,roi_history_report(selection.digest(image_path),[600,900],old))
+    monkeypatch.setattr(selection,'confirm_roi',lambda *a:tuple(new))
+    ticket=selection.approve_photo(image_path,history_root=current)
+    assert ticket['approved_roi']==new and ticket['historical_roi_kept'] is False
+
+
+def test_preflight_passes_only_installed_tool_root_for_history(tmp_path,monkeypatch):
+    import selection
+    monkeypatch.setattr(photo,'start_parent_guard',lambda *a:None)
+    monkeypatch.setattr(photo.probe,'verify_runtime',lambda *a:None)
+    monkeypatch.setattr(photo.probe,'engine_is_running',lambda:False)
+    monkeypatch.setattr(photo.probe,'offline',lambda:None)
+    monkeypatch.setattr(photo.probe,'checkpoint_info',lambda *a:{'checkpoint_matches_candidate':True})
+    calls=[]
+    def approve(path,history_root):
+        calls.append(history_root);return {'approved_roi':[20,30,220,330]}
+    monkeypatch.setattr(selection,'approve_photo',approve)
+    report=photo.child(NS(stage='preflight',runtime=tmp_path,photo='photo',checkpoint='weights',parent_pid=1))
+    assert report['status']=='success' and calls==[photo.ROOT]
