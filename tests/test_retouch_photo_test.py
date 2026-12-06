@@ -128,7 +128,7 @@ def test_guard_requires_live_parent_before_starting_model():
         with pytest.raises(photo.probe.ProbeError):photo.start_parent_guard(os.getppid()+987654)
 
 
-def run_main(tmp_path,monkeypatch,fail=None,unconfirmed=False,commands=None,extra=()):
+def run_main(tmp_path,monkeypatch,fail=None,unconfirmed=False,commands=None,extra=(),no_local_change=False):
     calls=[]
     monkeypatch.setattr(photo.probe,'verify_runtime',lambda *a:None)
     def run(command,timeout):
@@ -139,7 +139,8 @@ def run_main(tmp_path,monkeypatch,fail=None,unconfirmed=False,commands=None,extr
             if unconfirmed:raise photo.probe.ProbeError('child_exit_unconfirmed','test unconfirmed')
             return {'status':'error','stage':stage,'error_code':'guard_skipped','child_exit_confirmed':True}
         return {'status':'success','stage':stage,'child_exit_confirmed':True,
-                'selection_confirmed':True,'approved_sha256':'a'*64,'approved_roi':[100,100,300,300]}
+                'selection_confirmed':True,'approved_sha256':'a'*64,'approved_roi':[100,100,300,300],
+                **({'changed_pixels':{'70':0}} if no_local_change and stage=='inpaint' else {})}
     monkeypatch.setattr(photo.probe,'run_child',run)
     monkeypatch.setattr(sys,'argv',['photo_test.py','--photo','some photo.jpg','--checkpoint','some weights.pt',
                                  '--runtime','runtime','--out',str(tmp_path),*extra])
@@ -400,7 +401,7 @@ def test_local_files_flow_to_combined_from_raw_local_roi_not_slider_output(tmp_p
     probability=np.zeros((128,128),np.float32);probability[45:50,55:60]=.9
     monkeypatch.setattr(retouch_local,'detect_defects',lambda *a,**k:(probability,{'network':'mock-detector'}))
     def synth(crop,holes,*a,**k):
-        corrected=crop.copy();corrected[holes>0]=200
+        corrected=crop.astype(np.float32)/255;corrected[holes>0]=np.float32(200/255)
         return corrected,{'network':'mock-inpainting','model_ran':True}
     monkeypatch.setattr(retouch_local,'inpaint_defects',synth)
     args=NS(allow_local_synthesis=True,photo='photo',approved_sha='a'*64,approved_roi=list(roi),
@@ -413,10 +414,17 @@ def test_local_files_flow_to_combined_from_raw_local_roi_not_slider_output(tmp_p
     report={};photo.retouch('photo','weights',tmp_path,report,'a'*64,list(roi),local_mode=True,combined=True)
     assert report['status']=='success' and all(report['checks'].values())
     assert len(generator_inputs)==2
-    assert (generator_inputs[0]==100).all() and (generator_inputs[1][45:50,55:60]==200).all()
+    assert (generator_inputs[0]==100).all() and (generator_inputs[1][45:50,55:60]==200*257).all()
     # Raw local target was used for combined, NOT LOCAL_70 already multiplied by .4*.7.
     local70=np.asarray(Image.open(tmp_path/'LOCAL_70.png'))
     combined70=np.asarray(Image.open(tmp_path/'MOTHER_70.png'))
     assert np.array_equal(local70,combined70) and (combined70[45:50,55:60]==128).all()
     assert np.array_equal(np.asarray(Image.open(tmp_path/'BLEND_70.png')),rgb[20:148,20:148])
     assert source.tobytes()==rgb.tobytes()
+
+
+def test_execution_success_does_not_hide_no_visible_local_effect(tmp_path,monkeypatch):
+    rc,calls,out=run_main(tmp_path,monkeypatch,extra=['--allow-local-synthesis'],no_local_change=True)
+    assert rc==0 and calls[-1]=='combined' and out['all_child_exits_confirmed']
+    assert 'видимих змінених пікселів немає' in out['effect_notice_uk']
+    assert out['quality_validated'] is False

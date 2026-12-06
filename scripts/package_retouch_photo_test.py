@@ -7,12 +7,12 @@ import zipfile
 ROOT=Path(__file__).resolve().parents[1]
 TOOL=ROOT/'tools/retouch_photo_test'
 ENGINE=ROOT/'Retouch_Studio/local_engine'
-OUT=ROOT/'Retouch_Photo_Test_1.1.0.zip'
-PREFIX='Retouch_Photo_Test_1.1.0/'
+OUT=ROOT/'Retouch_Photo_Test_1.1.1.zip'
+PREFIX='Retouch_Photo_Test_1.1.1/'
 
 
 def payload():
-    names=('START_PHOTO_TEST.bat','start_photo_test.ps1','photo_test.py','selection.py','README_uk.md','TESTING_1.1.0_uk.md')
+    names=('START_PHOTO_TEST.bat','start_photo_test.ps1','photo_test.py','selection.py','README_uk.md','TESTING_1.1.1_uk.md')
     files={name:(TOOL/name).read_bytes() for name in names}
     bat=files['START_PHOTO_TEST.bat'].replace(b'\r\n',b'\n').replace(b'\n',b'\r\n')
     files['START_PHOTO_TEST.bat']=bat
@@ -23,7 +23,7 @@ def payload():
         files['retouch_vendor/'+name]=(ENGINE/'retouch_vendor'/name).read_bytes()
     for name in ('__init__.py','face_bisenet.py','face_resnet.py','LICENSE_face_parsing.txt','LICENSE_torchvision.txt'):
         files['vendor/'+name]=(TOOL/'vendor'/name).read_bytes()
-    receipt={'version':'1.1.0','weights_included':False,'photos_included':False,
+    receipt={'version':'1.1.1','weights_included':False,'photos_included':False,
              'files':{n:{'size':len(d),'sha256':hashlib.sha256(d).hexdigest()} for n,d in sorted(files.items())}}
     files['package_files.json']=(json.dumps(receipt,indent=2)+'\n').encode()
     return files

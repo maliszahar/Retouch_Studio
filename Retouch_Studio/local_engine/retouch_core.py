@@ -179,3 +179,40 @@ class FaceResult:
         if self.basis != current_basis:
             raise ValueError("Застарілий результат: змінився оригінал, маски, людина або модель")
         return composite(self._original, self._corrected, self._alpha, amount)
+
+
+def blend_unit(rgb_unit, blend_map):
+    """Unquantized ABPN formula. Internal normalized RGB, NOT an image export.
+
+    Keep the model result in float until final native composition. In particular
+    do not round a sub-LSB correction before multiplying by allowance/strength.
+    """
+    rgb=np.asarray(rgb_unit)
+    if rgb.ndim!=3 or rgb.shape[2]!=3 or rgb.dtype.kind!='f':
+        raise ValueError('Потрібен normalized float RGB')
+    _unit(rgb,rgb.shape,'normalized source RGB')
+    field=_unit(blend_map,rgb.shape,'blend-map RGB')
+    rgb=rgb.astype(np.float64)
+    m=field.astype(np.float64)
+    return np.clip((1-2*m)*rgb*rgb+2*m*rgb,0,1)
+
+
+def composite_unit(original, corrected_unit, alpha, amount):
+    """One final quantization; same bitwise isolation as composite()."""
+    source=_rgb(original)
+    target=np.asarray(corrected_unit)
+    if target.shape!=source.shape or target.dtype.kind!='f':
+        raise ValueError('Результат має бути normalized float RGB тієї самої геометрії')
+    _unit(target,source.shape,'normalized corrected RGB')
+    a=_unit(alpha,source.shape[:2],'effect alpha')
+    amount=strength(amount);out=source.copy()
+    if amount==0:return out
+    maximum=np.iinfo(source.dtype).max
+    for y in range(0,source.shape[0],256):
+        sl=slice(y,y+256);active=a[sl]>0
+        if not active.any():continue
+        src=source[sl][active].astype(np.float64)
+        dst=target[sl][active].astype(np.float64)*maximum
+        mixed=np.rint(src+a[sl][active,None]*amount*(dst-src))
+        out[sl][active]=np.clip(mixed,0,maximum).astype(source.dtype)
+    return out

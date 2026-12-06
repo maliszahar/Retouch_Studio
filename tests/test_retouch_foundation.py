@@ -354,3 +354,49 @@ def test_disk_margin_is_round_not_an_axis_aligned_square():
     grown=candidate.disk_dilate(mask,3)
     assert grown[7,10] and grown[9,9] and not grown[10,10]
     assert grown.sum()==29 and np.array_equal(candidate.disk_dilate(mask,0),mask)
+
+
+def test_single_final_quantization_retains_real_correction_lost_by_early_uint8():
+    original=np.full((8,9,3),100,np.uint8)
+    target=np.full(original.shape,101.49/255,np.float64)
+    alpha=np.full(original.shape[:2],.7,np.float32)
+    early=np.rint(target*255).astype(np.uint8)
+    assert np.array_equal(core.composite(original,early,alpha,.7),original)
+    result=core.composite_unit(original,target,alpha,.7)
+    assert (result==101).all()
+
+
+@pytest.mark.parametrize('dtype',[np.uint8,np.uint16])
+def test_float_composition_keeps_zero_strength_and_outside_alpha_bitwise(dtype):
+    original=np.random.default_rng(6).integers(0,np.iinfo(dtype).max+1,(17,23,3),dtype=dtype)
+    target=1-original.astype(np.float64)/np.iinfo(dtype).max
+    alpha=np.ones(original.shape[:2],np.float32);alpha[:8]=0
+    assert core.composite_unit(original,target,alpha,0).tobytes()==original.tobytes()
+    result=core.composite_unit(original,target,alpha,.7)
+    assert result.dtype==dtype and np.array_equal(result[:8],original[:8])
+    assert (result[8:]!=original[8:]).any()
+
+
+def test_float_blend_does_not_round_before_strength_or_alpha():
+    source=np.full((8,9,3),100/255,np.float64)
+    field=np.full(source.shape,.51225,np.float32)
+    corrected=core.blend_unit(source,field)
+    assert corrected.dtype==np.float64 and not np.array_equal(corrected*255,np.rint(corrected*255))
+    neutral=core.blend_unit(source,np.full(source.shape,.5,np.float32))
+    assert np.array_equal(source,neutral)
+
+
+@pytest.mark.parametrize('bad',[float('nan'),-0.01,1.1])
+def test_float_target_validation_never_leaks_invalid_pixels(bad):
+    original=np.full((5,7,3),100,np.uint8);target=np.full(original.shape,.5,np.float32);target[0,0,0]=bad
+    with pytest.raises(ValueError):core.composite_unit(original,target,np.ones((5,7),np.float32),.7)
+    with pytest.raises(ValueError):core.blend_unit(target,np.full(target.shape,.5,np.float32))
+
+
+def test_final_quantization_also_avoids_amplifying_early_roundup():
+    original=np.full((8,9,3),100,np.uint8)
+    target=np.full(original.shape,100.51/255,np.float64)
+    alpha=np.full(original.shape[:2],.9,np.float32)
+    early=np.rint(target*255).astype(np.uint8)
+    assert (core.composite(original,early,alpha,.9)==101).all()
+    assert np.array_equal(core.composite_unit(original,target,alpha,.9),original)

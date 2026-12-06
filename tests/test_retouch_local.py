@@ -107,3 +107,11 @@ def test_checkpoint_selects_one_network_strictly_and_handles_nonchainable_eval(t
     assert isinstance(model,Model) and tensors==1
     assert [x[0] for x in events]==['construct','strict','to','eval']
     assert events[0][1]['init_weights'] is False
+
+
+def test_empty_local_float_target_does_not_quantize_or_load_weights(monkeypatch):
+    monkeypatch.setattr(local,'_load',lambda *a:pytest.fail('empty holes do not load a model'))
+    src=image()
+    result,info=local.inpaint_defects(src,np.zeros(src.shape[:2],np.float32),'none',color_profile=SRGB,consent=True,return_unit=True)
+    assert result.dtype==np.float32 and np.array_equal(result,src.astype(np.float32)/255)
+    assert info['model_ran'] is False

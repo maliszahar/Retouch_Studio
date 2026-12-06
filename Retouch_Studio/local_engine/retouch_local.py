@@ -122,13 +122,14 @@ def detect_defects(source,checkpoint,*,color_profile,consent=False):
                         "network":"detection_net","detector_input":[768,768],"device":"cuda"}
 
 
-def inpaint_defects(source,holes,checkpoint,*,color_profile,consent=False):
+def inpaint_defects(source,holes,checkpoint,*,color_profile,consent=False,return_unit=False):
     source=local_gate(source,color_profile,consent)
     holes=_unit(holes,source.shape[:2],'defect holes')
     if np.count_nonzero(holes)>source.shape[0]*source.shape[1]*.2:
         raise ValueError('Local hole support is too broad')
     if not holes.any():
-        return source.copy(),{"network":"inpainting_net","model_ran":False,"reason":"no_detected_defects","tiles_run":0}
+        unchanged=source.astype(np.float32)/np.iinfo(source.dtype).max if return_unit else source.copy()
+        return unchanged,{"network":"inpainting_net","model_ran":False,"reason":"no_detected_defects","tiles_run":0}
     torch,model,tensors=_load(checkpoint,'inpainting_net')
     rgb=source.astype(np.float32)/np.iinfo(source.dtype).max*2-1
     result=rgb.copy();h,w=holes.shape;tiles=0
@@ -146,10 +147,15 @@ def inpaint_defects(source,holes,checkpoint,*,color_profile,consent=False):
             result[y:y+oh,x:x+ow]=comp[CONTEXT:CONTEXT+oh,CONTEXT:CONTEXT+ow]
             tiles+=1
             del input_tensor,mask_tensor,output
-    result=np.rint(np.clip((result+1)/2,0,1)*np.iinfo(source.dtype).max).astype(source.dtype)
-    # Never depend on float roundtrip to preserve pixels outside detected holes.
-    result[holes==0]=source[holes==0]
+    unit=np.clip((result+1)/2,0,1)
+    original_unit=source.astype(np.float32)/np.iinfo(source.dtype).max
+    unit[holes==0]=original_unit[holes==0]
+    # Preserve sub-LSB corrections in the photo experiment; legacy uint output
+    # remains available to callers explicitly requesting a native image.
+    result=unit if return_unit else np.rint(unit*np.iinfo(source.dtype).max).astype(source.dtype)
+    if not return_unit:result[holes==0]=source[holes==0]
+    reference=original_unit if return_unit else source
     return result,{"network":"inpainting_net","model_ran":True,"tiles_run":tiles,
                    "strict_state_tensors":tensors,"local_checkpoint_sha256":LOCAL['sha256'],
-                   "device":"cuda","context_pixels":CONTEXT,"native_patch_size":PATCH,
-                   "outside_detected_holes_bitwise":bool(np.array_equal(result[holes==0],source[holes==0]))}
+                   "intermediate_dtype":str(result.dtype),"device":"cuda","context_pixels":CONTEXT,"native_patch_size":PATCH,
+                   "outside_detected_holes_bitwise":bool(np.array_equal(result[holes==0],reference[holes==0]))}

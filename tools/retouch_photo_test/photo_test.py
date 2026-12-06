@@ -19,7 +19,7 @@ import uuid
 
 import probe
 
-VERSION="1.1.0"
+VERSION="1.1.1"
 ROOT=Path(__file__).resolve().parent
 ROI=(1360,1140,1980,1880)
 PARSER_SIZE=55361505
@@ -172,18 +172,20 @@ def render_outputs(image,corrected,alpha,out,write=True,roi=None,prefix="MOTHER"
     """Only the user-approved mother's ROI may change. No JPEG recompression outside it."""
     import numpy as np
     from PIL import Image
-    from retouch_core import composite
+    from retouch_core import composite,composite_unit
     source=np.asarray(image)
     x0,y0,x1,y1=roi if roi is not None else ROI
     crop=source[y0:y1,x0:x1]
-    if corrected.shape!=crop.shape or corrected.dtype!=source.dtype or alpha.shape!=crop.shape[:2]:
+    unit_target=corrected.dtype.kind=='f'
+    if corrected.shape!=crop.shape or (not unit_target and corrected.dtype!=source.dtype) or alpha.shape!=crop.shape[:2]:
         error('geometry','Native ROI результат має неправильну геометрію/глибину.')
     if not np.isfinite(alpha).all() or (alpha<0).any() or (alpha>1).any():error('alpha','Некоректна effect alpha.')
     if not alpha.any():error('empty_alpha','Порожня захищена шкіра: ретуш пропущено.')
-    checks={'zero_strength_bitwise':np.array_equal(composite(crop,corrected,alpha,0),crop)}
+    mix=composite_unit if unit_target else composite
+    checks={'zero_strength_bitwise':np.array_equal(mix(crop,corrected,alpha,0),crop)}
     outputs={}
     for label,amount in [('35',.35),('70',.70)]:
-        result=composite(crop,corrected,alpha,amount)
+        result=mix(crop,corrected,alpha,amount)
         checks['outside_effect_bitwise_'+label]=np.array_equal(result[alpha==0],crop[alpha==0])
         outputs[label]=result
         if write:write_png(Image.fromarray(result),out/(prefix+'_'+label+'.png'))
@@ -200,7 +202,7 @@ def render_outputs(image,corrected,alpha,out,write=True,roi=None,prefix="MOTHER"
 def retouch(photo,checkpoint,out,report,approved_sha=None,roi=None,local_mode=False,combined=False):
     import numpy as np
     from retouch_candidate import infer_blend_map,SRGB
-    from retouch_core import blend_rgb
+    from retouch_core import blend_unit
     from selection import approved_photo
     image,roi=approved_photo(photo,approved_sha,roi)
     report.update(photos_used=True,roi=list(roi))
@@ -209,12 +211,19 @@ def retouch(photo,checkpoint,out,report,approved_sha=None,roi=None,local_mode=Fa
     if alpha.shape!=crop.shape[:2] or alpha.dtype!=np.float32:error('alpha','Невірна захисна маска.')
     start=time.perf_counter()
     model_source=crop
+    source_unit=crop.astype(np.float32)/255
+    input_unit=source_unit
     if combined:
         with (out/'local_corrected.npy').open('rb') as stream:model_source=np.load(stream,allow_pickle=False,max_header_size=2048)
-        if model_source.shape!=crop.shape or model_source.dtype!=crop.dtype:error('local_geometry','Невірний local corrected ROI.')
-        if not np.array_equal(model_source[alpha==0],crop[alpha==0]):error('local_isolation','Local ROI змінив захищені пікселі.')
+        if model_source.shape!=crop.shape or model_source.dtype!=np.float32 or not np.isfinite(model_source).all() or (model_source<0).any() or (model_source>1).any():
+            error('local_geometry','Невірний normalized local corrected ROI.')
+        if not np.array_equal(model_source[alpha==0],source_unit[alpha==0]):error('local_isolation','Local ROI змінив захищені пікселі.')
+        input_unit=model_source
+        # Generator adapter accepts native uint8/16. Use FULL-RANGE uint16 for
+        # its input only; apply its field to the unquantized local RGB below.
+        model_source=np.rint(input_unit*65535).astype(np.uint16)
     field=infer_blend_map(model_source,checkpoint,color_profile=SRGB,explicit_research=True)
-    corrected=blend_rgb(model_source,field)
+    corrected=blend_unit(input_unit,field)
     import torch
     report.update(torch=str(torch.__version__),gpu=torch.cuda.get_device_name(),
                   peak_allocated_mib=round(torch.cuda.max_memory_allocated()/1048576,1),
@@ -223,7 +232,7 @@ def retouch(photo,checkpoint,out,report,approved_sha=None,roi=None,local_mode=Fa
     checks,changed=render_outputs(image,corrected,alpha,out,roi=roi,
                                  prefix='BLEND' if local_mode and not combined else 'MOTHER',
                                  write_full=not local_mode or combined)
-    report.update(status='success',checks=checks,changed_pixels=changed,
+    report.update(status='success',checks=checks,changed_pixels=changed,final_quantization_only=True,
                   retouch_including_load_and_save_ms=round((time.perf_counter()-start)*1000,1),
                   generator_sha256=probe.EXPECTED_SHA,strengths=[.35,.70],output_dtype='uint8',
                   output_profile=SRGB,unload_policy='child_exit_before_next_stage')
@@ -260,11 +269,18 @@ def local_stage(args,report):
             error('defect_isolation','Defect holes порушили захищену маску.')
         # Re-run policy bounds before loading inpainting weights; no model at 0 holes.
         if np.count_nonzero(holes)>.2*np.count_nonzero(alpha):error('defect_too_broad','Завелика маска дефектів.')
-        corrected,info=inpaint_defects(crop,holes,checkpoint,color_profile=SRGB,consent=True)
-        if not np.array_equal(corrected[holes==0],crop[holes==0]):error('local_isolation','Змінено пікселі поза локальними дефектами.')
+        corrected,info=inpaint_defects(crop,holes,checkpoint,color_profile=SRGB,consent=True,return_unit=True)
+        original_unit=crop.astype(np.float32)/255
+        if corrected.dtype!=np.float32 or corrected.shape!=crop.shape:error('local_geometry','Local модель має повернути normalized float32 RGB.')
+        if not np.array_equal(corrected[holes==0],original_unit[holes==0]):error('local_isolation','Змінено пікселі поза локальними дефектами.')
         with (out/'local_corrected.npy').open('xb') as stream:np.save(stream,corrected,allow_pickle=False)
         checks,changed=render_outputs(image,corrected,alpha,out,roi=roi,prefix='LOCAL',write_full=False)
-        report.update(info,checks=checks,changed_pixels=changed)
+        delta=np.abs(corrected.astype(np.float64)*255-crop)
+        report.update(info,checks=checks,changed_pixels=changed,
+                      raw_max_channel_delta_8bit_units=float(delta.max()),
+                      raw_pixels_over_half_lsb=int(np.count_nonzero(delta.max(2)>.5)),
+                      output_effect='visible_pixels_changed' if changed['70'] else 'no_visible_local_change_at_70',
+                      final_quantization_only=True)
     import torch
     report.update(status='success',stage_including_load_and_save_ms=round((time.perf_counter()-start)*1000,1),
                   gpu=torch.cuda.get_device_name(),peak_allocated_mib=round(torch.cuda.max_memory_allocated()/1048576,1),
@@ -402,7 +418,11 @@ def main():
             if value.get('photos_used'):report['photos_used']=True
             if value['status']!='success':
                 report.update(error_code=value.get('error_code'),message_uk=value.get('message_uk'));break
-        else:report['status']='success'
+        else:
+            report['status']='success'
+            local_result=next((v for v in report['stages'] if v.get('stage')=='inpaint'),None)
+            if local_result and local_result.get('changed_pixels',{}).get('70')==0:
+                report['effect_notice_uk']='Локальна модель виконалася, але на 70% видимих змінених пікселів немає. Це не підтвердження якості ретуші.'
     except Exception as e:
         report.update(error_type=type(e).__name__,error_code=e.code if isinstance(e,probe.ProbeError) else 'launcher',
                       message_uk=str(e) if isinstance(e,probe.ProbeError) else 'Не вдалося виконати тест; надішліть RESULT.txt.')
