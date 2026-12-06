@@ -109,3 +109,8 @@ DiffRetouch/PPR10K — інший акцент: стиль, колір, експ
 Новий локальний `SKIN_CONFIDENCE.png` (16-bit grayscale p(skin), 512×512, без EXIF) та проміжні площі/quantiles у TXT дають змогу відрізнити semantic/feature/erosion/confidence failure. Це viewable probability image, не checkpoint/tensor upload. Користувач вирішує, чи прикріпляти його; автоматичного upload немає.
 
 У sandbox відтворено тип збою на синтетичних sparse strong seeds та окремо на приватній реальній argmax-геометрії з **штучними** posteriors. Це **не повний повторний parsing**: release-weights download недоступний через мережу, git blob — лише LFS pointer; фактичних probability maps у наданих файлах немає. Якість ABPN/coverage на фото/Photoshop не підтверджені. Окремий 1.0.3 ZIP не змінює старі пакети/плагін/кеш parser/середовища. Регресія: 442 passed, 2 skipped, 10 subtests + 24 JS/HTTP. Деталі: `tools/retouch_photo_test/TESTING_1.0.3_uk.md`.
+
+
+### Отримано реальний photo-retouch результат 1.0.3
+
+CPU parsing та CUDA ABPN blend-only на фото користувача нарешті успішні; усі exit/isolation checks пройдені. Отримано PNG до/35%/70%/protection. Незалежний RGB8 diff: максимальна зміна каналу лише 2/255 при 35% і 4/255 при 70%, у 90% змінених пікселів — не більше 1/255. Візуально ефект дуже слабкий; protection має прямокутні виключення, шия/ніс не покриті поточною політикою. **Execution success не є quality acceptance**: blend-only у поточному вигляді до плагіна не інтегруємо. Деталі/числа/межі: [PHOTO_QA_1.0.3_uk.md](PHOTO_QA_1.0.3_uk.md). Приватні фото не публікуються; нового ZIP для цього висновку немає.
