@@ -165,7 +165,7 @@ def disk_dilate(mask,radius):
     return out
 
 
-def face_allowance(probabilities, output_shape, *, include_skin_zones=False):
+def face_allowance(probabilities, output_shape, *, include_skin_zones=False, refine_eye_skin=False):
     """Conservative *experimental* frontal-face guard from 19-way probabilities.
 
     Returns an inward-feathered allowance inside the main semantic face-skin
@@ -176,10 +176,15 @@ def face_allowance(probabilities, output_shape, *, include_skin_zones=False):
     Bilateral eyes/brows/nose/lips must form plausible components or we skip.
     include_skin_zones explicitly adds connected nose/ears/neck for the CPU
     softening experiment; the default face-model allowance remains unchanged.
+    refine_eye_skin is a separate DEFAULT-OFF experiment: recover only the
+    extra erosion band below semantic eyes, preserving the core feature margin.
+    It is not a lash/eyelid detector and needs actual-mask visual validation.
     These are heuristics, not a calibrated confidence/pose/occlusion detector.
     Beard, moles, freckles and tattoos are NOT identified by these 19 classes.
     """
     from PIL import Image, ImageFilter
+    if type(refine_eye_skin) is not bool or (refine_eye_skin and not include_skin_zones):
+        raise ValueError('Eye-skin refinement requires explicit extended skin mode')
     p = _unit(probabilities, (19,512,512), "face probabilities")
     if not np.allclose(p.sum(axis=0),1,atol=2e-4):
         raise ValueError("Face probabilities не утворюють розподіл")
@@ -231,6 +236,7 @@ def face_allowance(probabilities, output_shape, *, include_skin_zones=False):
         return blank, {**evidence,"status":"skipped", "reason":"insufficient_confident_face_skin"}
     # Protect actual semantic contours + enclosed skin holes, with a ROUND
     # margin. The former bounding boxes removed valid cheek skin in rectangles.
+    skin_outline=safe.copy()
     features=np.isin(labels,(2,3,4,5,6,9,11,12,13,15) if include_skin_zones else (2,3,4,5,10,11,12,13))
     protected=disk_dilate(fill_mask_holes(features),6)
     safe&=~protected
@@ -242,6 +248,30 @@ def face_allowance(probabilities, output_shape, *, include_skin_zones=False):
     # Erode SEMANTIC support, not sparse p>=.95 islands. Confidence is a
     # separately attenuating weight; it cannot open a protected feature.
     eroded = image.filter(ImageFilter.MinFilter(9))
+    if refine_eye_skin:
+        # Do NOT reduce the existing 6-pixel semantic feature margin. Only
+        # recover skin removed by the *additional* global four-pixel erosion
+        # below each eye. Never reopen semantic feature masks, weak
+        # parser skin, disconnected skin, or the outer face boundary.
+        yy=np.arange(512)[:,None]
+        under_eye=np.zeros((512,512),bool)
+        for cls in (4,5):
+            component,eye=largest_component(labels==cls,return_mask=True)
+            under_eye|=disk_dilate(eye,18)&(yy>=component['box'][3])
+        outline=skin_outline.copy()
+        outline[:4,:]=False;outline[-4:,:]=False
+        outline[:,:4]=False;outline[:,-4:]=False
+        outline_eroded=np.asarray(Image.fromarray(outline.astype(np.uint8)*255).filter(ImageFilter.MinFilter(9)))>0
+        extension=outline_eroded&safe&under_eye&(labels==1)&(p[1]>=.8)
+        before=np.asarray(eroded)>0
+        eroded=Image.fromarray((before|extension).astype(np.uint8)*255)
+        evidence.update(guard_version='semantic_contours_v6_opt_in_under_eye_skin',
+                        eye_refinement_experimental=True,
+                        eye_skin_min_probability=.8,
+                        eye_core_margin_512=6,
+                        eye_band_radius_512=18,
+                        eye_extension_pixels_512=int(np.count_nonzero(extension&~before)),
+                        eye_protection_limit='semantic_eye_plus_margin_not_a_lash_or_eyelid_detector')
     soft = np.minimum(np.asarray(eroded), np.asarray(eroded.filter(ImageFilter.GaussianBlur(2))))
     semantic_alpha=soft.astype(np.float32)/255
     weight=np.clip((zone_probability-.5)/.45,0,1)

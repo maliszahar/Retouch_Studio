@@ -82,3 +82,72 @@ def test_missing_mask_and_local_changes_outside_mask_fail_closed():
     with pytest.raises(ValueError):soften_skin(rgb,np.zeros_like(a))
     local=rgb.astype(np.float32)/255;local[0,0]=0
     with pytest.raises(ValueError):soften_skin(rgb,a,corrected_unit=local)
+
+
+@pytest.mark.parametrize('algorithm',['bilateral_v1','separable_v2'])
+@pytest.mark.parametrize('dtype',[np.uint8,np.uint16])
+def test_cropped_processing_handles_sparse_disconnected_support_without_leaks(algorithm,dtype):
+    rgb,a=scene(dtype);a[:]=0;a[25:35,22:36]=.7;a[85:95,90:105]=1
+    target,info=soften_skin(rgb,a,algorithm=algorithm)
+    source=rgb.astype(np.float32)/np.iinfo(dtype).max
+    assert np.array_equal(target[a==0],source[a==0])
+    assert info['processing_shape']==[70,83]
+    other=rgb.copy();other[a==0]=np.iinfo(dtype).max-rgb[a==0]
+    changed,_=soften_skin(other,a,algorithm=algorithm)
+    assert np.array_equal(changed[a>0],target[a>0])
+
+
+def test_symmetric_separable_filter_does_not_favor_axis_order():
+    rgb,a=scene()
+    target,_=soften_skin(rgb,a)
+    transposed,_=soften_skin(rgb.transpose(1,0,2).copy(),a.T.copy())
+    assert np.allclose(target,transposed.transpose(1,0,2),atol=2e-7,rtol=0)
+    reflected,_=soften_skin(rgb[:,::-1].copy(),a[:,::-1].copy())
+    assert np.allclose(target,reflected[:,::-1],atol=2e-7,rtol=0)
+
+
+def test_v2_dark_fine_residual_relief_is_separate_from_texture_and_stronger_than_v1():
+    rgb,a=scene();src=rgb.astype(np.float32)/255
+    v1,_=soften_skin(rgb,a,texture=0,fine_lines=1,algorithm='bilateral_v1')
+    v2,info=soften_skin(rgb,a,texture=0,fine_lines=1)
+    assert info['algorithm']=='masked_separable_bilateral_v2'
+    assert info['filter_backend']=='symmetric_separable'
+    assert np.mean(v2[62:65,30:95]-src[62:65,30:95])>np.mean(v1[62:65,30:95]-src[62:65,30:95])
+    assert (v2-src).min()>=-1e-7
+
+
+def test_unknown_softening_backend_is_not_a_silent_fallback():
+    rgb,a=scene()
+    with pytest.raises(ValueError,match='Unknown'):soften_skin(rgb,a,algorithm='fastest')
+
+
+def test_ridge_operator_rejects_lighting_steps_and_requires_tangent_continuity():
+    from retouch_texture import _dark_ridges
+    gray=np.full((64,80),.6,np.float32);support=np.ones(gray.shape,bool)
+    gray[:,40:]=.4
+    assert not _dark_ridges(gray,support,1).any()
+    gray[:]=.6;gray[30,10:70]=.55
+    response=_dark_ridges(gray,support,1)
+    assert response[30,20:60].min()>.03
+    gray[:]=.6;gray[30,40]=.55
+    assert not _dark_ridges(gray,support,1).any()
+
+
+def test_ridge_operator_never_reads_across_protected_samples():
+    from retouch_texture import _dark_ridges
+    rng=np.random.default_rng(17);gray=rng.uniform(.4,.6,(80,90)).astype(np.float32)
+    support=np.zeros(gray.shape,bool);support[10:70,10:80]=1;support[30:50,30:50]=0
+    a=_dark_ridges(gray,support,2)
+    other=gray.copy();other[~support]=1-gray[~support]
+    b=_dark_ridges(other,support,2)
+    assert np.array_equal(a[support],b[support]) and not a[~support].any()
+
+
+def test_soft_mask_weight_is_not_applied_inside_the_filter():
+    rgb,a=scene();binary=(a>0).astype(np.float32)
+    weighted,_=soften_skin(rgb,a)
+    unweighted,_=soften_skin(rgb,binary)
+    assert np.array_equal(weighted,unweighted)
+    # Only final composition sees .8 alpha; no hidden alpha inside the filter.
+    expected=np.rint(rgb.astype(np.float64)+.7*a[:,:,None]*(weighted.astype(np.float64)*255-rgb)).clip(0,255).astype(np.uint8)
+    assert np.array_equal(composite_unit(rgb,weighted,a,.7),expected)

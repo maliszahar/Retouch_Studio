@@ -493,7 +493,7 @@ def test_windows_launcher_escapes_ukrainian_apostrophes_and_forbids_smart_quotes
     ps=package.payload()['start_photo_test.ps1'].decode('utf-8-sig')
     assert "Пом''якшення" in ps and "пов''язану" in ps
     assert not any(c in ps for c in '\u2018\u2019\u201c\u201d')
-    assert "return @([int]$texture.Value,[int]$lines.Value)" in ps
+    assert "return @([int]$texture.Value,[int]$lines.Value,[bool]$eyeSkin.Checked)" in ps
 
 
 @pytest.mark.parametrize('quote',['\u2018','\u2019','\u201c','\u201d'])
@@ -506,3 +506,63 @@ def test_package_rejects_smart_delimiters_before_overwriting_zip(tmp_path,monkey
     monkeypatch.setattr(package,'TOOL',tool);monkeypatch.setattr(package,'OUT',out)
     with pytest.raises(ValueError,match='Smart quotes'):package.main()
     assert out.read_bytes()==b'existing package must survive failed validation'
+
+
+def test_eye_refinement_is_off_by_default_and_explicitly_forwarded(tmp_path,monkeypatch):
+    commands=[]
+    rc,calls,out=run_main(tmp_path,monkeypatch,commands=commands,extra=['--skin-softening'])
+    assert rc==0 and out['eye_skin_refinement_requested'] is False
+    assert all('--refine-eye-skin' not in c for c in commands)
+    commands=[]
+    second=tmp_path/'second';second.mkdir()
+    rc,calls,out=run_main(second,monkeypatch,commands=commands,extra=['--skin-softening','--refine-eye-skin'])
+    assert rc==0 and out['eye_skin_refinement_requested'] is True
+    assert all('--refine-eye-skin' in c for c in commands)
+    ps=package.payload()['start_photo_test.ps1'].decode('utf-8-sig')
+    assert '$eyeSkin.Checked = $false' in ps
+    assert "if ($settings[2]) { $textureArgs += '--refine-eye-skin' }" in ps
+
+
+def test_eye_refinement_without_skin_mode_fails_before_children(tmp_path,monkeypatch):
+    rc,calls,out=run_main(tmp_path,monkeypatch,extra=['--refine-eye-skin'])
+    assert rc==1 and calls==[] and out['error_code']=='eye_skin_mode'
+
+
+def test_package_checks_windows_launcher_encoding_before_output(tmp_path,monkeypatch):
+    tool=tmp_path/'tool';tool.mkdir()
+    for name,data in package.payload().items():
+        if '/' not in name:(tool/name).write_bytes(data)
+    ps=tool/'start_photo_test.ps1';ps.write_bytes(ps.read_bytes()[3:])
+    monkeypatch.setattr(package,'TOOL',tool)
+    out=tmp_path/'package.zip';monkeypatch.setattr(package,'OUT',out)
+    with pytest.raises(ValueError,match='BOM'):package.main()
+    assert not out.exists()
+
+
+@pytest.mark.parametrize('bad',['\u2013','\u2014','\u00a0','\u200b','\ufeff'])
+def test_package_rejects_hidden_unicode_and_typographic_dashes(tmp_path,monkeypatch,bad):
+    tool=tmp_path/'tool';tool.mkdir()
+    for name,data in package.payload().items():
+        if '/' not in name:(tool/name).write_bytes(data)
+    ps=tool/'start_photo_test.ps1';ps.write_bytes(ps.read_bytes()+('\n# '+bad).encode('utf-8'))
+    monkeypatch.setattr(package,'TOOL',tool)
+    with pytest.raises(ValueError,match='hidden Unicode'):package.payload()
+
+
+def test_child_forwards_explicit_eye_flag_to_parser_not_to_neural_adapter(tmp_path,monkeypatch):
+    monkeypatch.setattr(photo,'start_parent_guard',lambda *a:None)
+    monkeypatch.setattr(photo.probe,'verify_runtime',lambda *a:None)
+    monkeypatch.setattr(photo.probe,'engine_is_running',lambda:False)
+    monkeypatch.setattr(photo.probe,'offline',lambda:None)
+    calls=[]
+    def parser(*args):
+        calls.append(args);args[3]['status']='success'
+    monkeypatch.setattr(photo,'parsing',parser)
+    args=NS(stage='parse',runtime='runtime',photo='photo',models=tmp_path,out=tmp_path,
+            approved_sha='a'*64,approved_roi=[10,20,138,148],parent_pid=1,
+            skin_softening=True,refine_eye_skin=True)
+    report=photo.child(args)
+    assert report['status']=='success' and calls[0][-2:]==(True,True)
+    args.skin_softening=False
+    report=photo.child(args)
+    assert report['error_code']=='eye_skin_mode' and len(calls)==1

@@ -150,3 +150,14 @@ Local synthesis має **окрему** згоду (Windows default No) з по�
 ### Photo Test1.2.1: виправлено Windows launcher parser error
 
 Користувач отримав `Unexpected token якшення` у новому strength dialog1.2.0: U+2019 у single-quoted PowerShell рядку закривав його. Моделі не запускалися. У всіх5рядках/6апострофах launcher застосовано escaped ASCII quote (`Пом''якшення`, `пов''язану`); BOM/CRLF/алгоритм/ваги/кеш/середовища незмінні. Пакувальник тепер відхиляє всі4smart delimiters ДО відкриття вихідного ZIP; regressions перевіряють guard/no-overwrite/версію receipt. Додаткова dev-only tree-sitter grammar перевірка після нормалізації Windows smart-quote semantics відтворює старий failure і не має syntax errors на виправленому source. Це не Microsoft PS/WinForms execution; UI/якість1.2.1 ще очікуються. Регресія504passed/2skipped/10subtests+24JS/HTTP; photo module50passed. Окремий ZIP1.2.1, старий1.2.0 та плагін2.0.35 незмінні, перевстановлення не потрібне.
+
+
+### Photo Test1.3.0: CPU speed, dark lines, opt-in under-eye band
+
+Реалізовано symmetric separable bilateral approximation та authorized-support bounding box без ресайзу. Історичний full2D backend доступний для порівняння. Fine-lines незалежно додає positive fine residual та two-sided coherent dark-ridge relief; lighting steps/isolated point не приймаються за лінію в regression. Це ненейромережевий оператор, не гарантований identity-mark detector.
+
+Реальний CPU-only preview на надісланому private crop з консервативною alpha lower bound із rounded overlay: старий filter близько19.4с, новий близько1.0с у тому самому sandbox. Це не full Windows benchmark. Поза support точні RGB, оригінал незмінний. PNG переглянуто: пом'якшення трохи сильніше, але складки біля виключеної eye-zone залишаються. Не оголошувати accepted quality/all-skin completion. Приватні фото/preview/report/alpha поза Git та ZIP; neural local target у цьому порівнянні не використовувався.
+
+Окремий **DEFAULT-OFF** checkbox/CLI `--refine-eye-skin`: повертає лише додаткову erosion4 band нижче semantic eyes, зберігаючи усі feature exclusions disk6, main connected skin та outer erosion. Class1 p>=.8, band18, geometry gates залишені. Немає lash/eyelid detector. Справжня нова маска на фото не перевірена: sandbox безTorch/CUDA, спроба official ONNX asset через API завершилася EOF на redirect. Synthetic tests не підміняють цю прогалину. Neural allowance навмисно перетинається зі СТАРИМ CPU guard та новим, тому opt-in не розширює synthesis permissions. Реальна Windows1.3.0/Photoshop QA ще не виконана, quality_validated/photoshop_tested=false.
+
+PowerShell target5.1/BOM, BAT CRLF, escaped ASCII apostrophes та package guard збережені; додано BOM/hiddenUnicode/типографські тире checks. Немає нових runtime deps/ваг. Інтеграція плагіна/SAM/Sapiens/ласо/masks/transfer/undo/idle unload не змінені. Старі ZIP не перезаписуються. Докладно: tools/retouch_photo_test/TESTING_1.3.0_uk.md.

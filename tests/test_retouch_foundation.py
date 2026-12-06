@@ -422,3 +422,50 @@ def test_skin_zone_mode_does_not_authorize_disconnected_neck_or_missing_features
     absent=p[4]>0;p[:,absent]=0;p[1,absent]=1
     a,info=candidate.face_allowance(p,(512,512),include_skin_zones=True)
     assert not a.any() and 4 in info['missing_classes']
+
+
+def test_opt_in_eye_skin_refinement_recovers_only_high_confidence_under_eye_skin():
+    p=probabilities()
+    baseline,_=candidate.face_allowance(p,(512,512),include_skin_zones=True)
+    refined,info=candidate.face_allowance(p,(512,512),include_skin_zones=True,refine_eye_skin=True)
+    assert info['eye_refinement_experimental'] is True
+    assert info['eye_core_margin_512']==6 and info['eye_extension_pixels_512']>0
+    assert (refined>=baseline).all()
+    labels=p.argmax(0)
+    protected=candidate.disk_dilate(candidate.fill_mask_holes(np.isin(labels,[2,3,4,5,6,9,11,12,13,15])),6)
+    assert not refined[protected].any()
+    added=(refined>0)&(baseline==0)
+    band=np.zeros((512,512),bool);yy=np.arange(512)[:,None]
+    for cls in [4,5]:
+        comp,eye=candidate.largest_component(labels==cls,return_mask=True)
+        band|=candidate.disk_dilate(eye,18)&(yy>=comp['box'][3])
+    assert added.any() and not added[~band].any()
+    assert not refined[labels!=1][~np.isin(labels[labels!=1],[7,8,10,14])].any()
+    assert np.array_equal(refined[:50],baseline[:50])
+
+
+def test_eye_refinement_requires_explicit_skin_mode_and_still_fails_closed():
+    p=probabilities()
+    with pytest.raises(ValueError):candidate.face_allowance(p,(512,512),refine_eye_skin=True)
+    p[:,p.argmax(0)==4]=0;p[0,p.sum(0)==0]=1
+    a,info=candidate.face_allowance(p,(512,512),include_skin_zones=True,refine_eye_skin=True)
+    assert info['status']=='skipped' and not a.any()
+
+
+def test_eye_refinement_cannot_reopen_low_confidence_skin_or_outer_outline():
+    p=probabilities();labels=p.argmax(0)
+    for cls in [4,5]:
+        comp,eye=candidate.largest_component(labels==cls,return_mask=True)
+        region=candidate.disk_dilate(eye,18)&(np.arange(512)[:,None]>=comp['box'][3])&(labels==1)
+        p[:,region]=0;p[1,region]=.7;p[0,region]=.3
+    baseline,_=candidate.face_allowance(p,(512,512),include_skin_zones=True)
+    a,info=candidate.face_allowance(p,(512,512),include_skin_zones=True,refine_eye_skin=True)
+    assert info['eye_extension_pixels_512']==0 and np.array_equal(a,baseline)
+
+
+def test_refining_cpu_eye_skin_does_not_expand_neural_model_allowance():
+    p=probabilities()
+    neural,_=candidate.face_allowance(p,(512,512))
+    cpu_old,_=candidate.face_allowance(p,(512,512),include_skin_zones=True)
+    cpu_new,_=candidate.face_allowance(p,(512,512),include_skin_zones=True,refine_eye_skin=True)
+    assert np.array_equal(np.minimum(neural,cpu_old),np.minimum(neural,cpu_new))
