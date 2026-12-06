@@ -174,6 +174,7 @@ def test_archive_exact_no_user_pixels_or_weights(tmp_path,monkeypatch):
         assert len(z.namelist())==len(package.payload())
         assert not any(n.endswith(('.png','.jpg','.pt','.pth','.onnx','.exe','.npy')) for n in z.namelist())
         receipt=json.loads(z.read(package.PREFIX+'package_files.json'))
+        assert receipt['version']==photo.VERSION
         assert receipt['photos_included'] is False and receipt['weights_included'] is False
         for name,meta in receipt['files'].items():
             data=z.read(package.PREFIX+name)
@@ -486,3 +487,22 @@ def test_softening_zero_controls_keeps_local_defects_and_applies_alpha_only_once
     assert (out[50:53,50:53]==107).all() and (pure==100).all()
     assert report['filter_ran'] is False and report['local_synthesis_applied'] is True
     assert all(report['checks'].values()) and report['models_loaded'] is False
+
+
+def test_windows_launcher_escapes_ukrainian_apostrophes_and_forbids_smart_quotes():
+    ps=package.payload()['start_photo_test.ps1'].decode('utf-8-sig')
+    assert "Пом''якшення" in ps and "пов''язану" in ps
+    assert not any(c in ps for c in '\u2018\u2019\u201c\u201d')
+    assert "return @([int]$texture.Value,[int]$lines.Value)" in ps
+
+
+@pytest.mark.parametrize('quote',['\u2018','\u2019','\u201c','\u201d'])
+def test_package_rejects_smart_delimiters_before_overwriting_zip(tmp_path,monkeypatch,quote):
+    tool=tmp_path/'tool';tool.mkdir()
+    for name in ('START_PHOTO_TEST.bat','start_photo_test.ps1','photo_test.py','selection.py','README_uk.md',f'TESTING_{photo.VERSION}_uk.md'):
+        (tool/name).write_bytes((package.TOOL/name).read_bytes())
+    ps=tool/'start_photo_test.ps1';ps.write_bytes(ps.read_bytes()+('\n# accidentally pasted '+quote).encode())
+    out=tmp_path/'package.zip';out.write_bytes(b'existing package must survive failed validation')
+    monkeypatch.setattr(package,'TOOL',tool);monkeypatch.setattr(package,'OUT',out)
+    with pytest.raises(ValueError,match='Smart quotes'):package.main()
+    assert out.read_bytes()==b'existing package must survive failed validation'

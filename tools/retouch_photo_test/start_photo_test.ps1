@@ -20,25 +20,25 @@ function Test-SkinRuntime([string]$folder) {
 }
 function Select-TextureSettings {
     $form = New-Object System.Windows.Forms.Form
-    $form.Text = 'Пом’якшення шкіри — окремі параметри'
+    $form.Text = 'Пом''якшення шкіри — окремі параметри'
     $form.ClientSize = New-Object System.Drawing.Size(490,225)
     $form.StartPosition = 'CenterScreen'
     $form.FormBorderStyle = 'FixedDialog'
     $form.MaximizeBox = $false
     $form.MinimizeBox = $false
     $heading = New-Object System.Windows.Forms.Label
-    $heading.Text = 'CPU-пом’якшення — НЕ нейромережа. Файли результату: 35% і 70%.'
+    $heading.Text = 'CPU-пом''якшення — НЕ нейромережа. Файли результату: 35% і 70%.'
     $heading.Location = New-Object System.Drawing.Point(15,15)
     $heading.Size = New-Object System.Drawing.Size(465,40)
     $textureLabel = New-Object System.Windows.Forms.Label
-    $textureLabel.Text = 'Пом’якшення текстури, 0–100'
+    $textureLabel.Text = 'Пом''якшення текстури, 0–100'
     $textureLabel.Location = New-Object System.Drawing.Point(15,72)
     $textureLabel.Size = New-Object System.Drawing.Size(320,25)
     $texture = New-Object System.Windows.Forms.NumericUpDown
     $texture.Location = New-Object System.Drawing.Point(350,68)
     $texture.Minimum = 0; $texture.Maximum = 100; $texture.Value = 90
     $lineLabel = New-Object System.Windows.Forms.Label
-    $lineLabel.Text = 'Пом’якшення дрібних темних ліній, 0–100'
+    $lineLabel.Text = 'Пом''якшення дрібних темних ліній, 0–100'
     $lineLabel.Location = New-Object System.Drawing.Point(15,112)
     $lineLabel.Size = New-Object System.Drawing.Size(330,25)
     $lines = New-Object System.Windows.Forms.NumericUpDown
@@ -61,7 +61,7 @@ function Select-TextureSettings {
 }
 
 try {
-    Write-Host 'Retouch Photo Test 1.2.0 — пробна AI-ретуш обличчя мами на погодженому фото.'
+    Write-Host 'Retouch Photo Test 1.2.1 — пробна AI-ретуш обличчя мами на погодженому фото.'
     Write-Host 'Пакети не встановлюються. Перше завантаження BiSeNet: близько 55 МБ з GitHub автора. Фото нікуди не надсилається.'
     $answer = [System.Windows.Forms.MessageBox]::Show(
         "Перед перевіркою закрийте Photoshop і вікно Skin Compare.`r`nЗупиніть локальний рушій через STOP_LOCAL_ENGINE.bat у папці плагіна.`r`nНе запускайте інші AI-тести одночасно.`r`n`r`nТест лише читає наявне середовище Skin Compare; нічого не встановлює.`r`nДодатково буде завантажено BiSeNet (~55 МБ) з GitHub yakhyo/face-parsing для дослідницького захисту очей/губ/брів.`r`nОпис і умови: https://github.com/yakhyo/face-parsing (код MIT, дані CelebAMask-HQ мають окремі умови).`r`nЗавантажувати й продовжити?",
@@ -146,7 +146,7 @@ try {
     $env:PYTHONDONTWRITEBYTECODE = '1'
     $runtime = Join-Path $testDir 'runtime'
     $python = Join-Path $runtime 'venv\Scripts\python.exe'
-    Write-Host 'Підтвердьте рамку мами. Текстура й дрібні лінії пом’якшуються окремим CPU-алгоритмом; локальна AI-корекція — лише за згодою. Новий PROTECTION включає ніс/пов’язану шию у рамці.'
+    Write-Host 'Підтвердьте рамку мами. Текстура й дрібні лінії пом''якшуються окремим CPU-алгоритмом; локальна AI-корекція — лише за згодою. Новий PROTECTION включає ніс/пов''язану шию у рамці.'
     $stage = 'python_process'
     & $python -s (Join-Path $root 'photo_test.py') --photo $photo --checkpoint $checkpoint --runtime $runtime --out $resultDir @localArgs @textureArgs
     $rc = $LASTEXITCODE
@@ -155,7 +155,7 @@ try {
     # A shareable text result even if Python/runtime selection failed. Do not
     # copy paths, environment variables or raw PowerShell tracebacks into it.
     if (-not (Test-Path -LiteralPath $report)) {
-        $body = [ordered]@{tool='Retouch Photo Test'; version='1.2.0'; status='error';
+        $body = [ordered]@{tool='Retouch Photo Test'; version='1.2.1'; status='error';
             stage=$stage; error_code='windows_launcher'; message_uk='Не вдалося запустити перевірку. Надішліть RESULT.txt та знімок цього вікна.';
             packages_installed=$false; photos_used=$false; weights_uploaded=$false; quality_validated=$false}
         $body | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $report -Encoding UTF8

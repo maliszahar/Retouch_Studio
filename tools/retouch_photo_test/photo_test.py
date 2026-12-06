@@ -19,7 +19,7 @@ import uuid
 
 import probe
 
-VERSION="1.2.0"
+VERSION="1.2.1"
 ROOT=Path(__file__).resolve().parent
 ROI=(1360,1140,1980,1880)
 PARSER_SIZE=55361505

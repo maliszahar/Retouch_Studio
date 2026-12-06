@@ -7,13 +7,18 @@ import zipfile
 ROOT=Path(__file__).resolve().parents[1]
 TOOL=ROOT/'tools/retouch_photo_test'
 ENGINE=ROOT/'Retouch_Studio/local_engine'
-OUT=ROOT/'Retouch_Photo_Test_1.2.0.zip'
-PREFIX='Retouch_Photo_Test_1.2.0/'
+OUT=ROOT/'Retouch_Photo_Test_1.2.1.zip'
+PREFIX='Retouch_Photo_Test_1.2.1/'
 
 
 def payload():
-    names=('START_PHOTO_TEST.bat','start_photo_test.ps1','photo_test.py','selection.py','README_uk.md','TESTING_1.2.0_uk.md')
+    names=('START_PHOTO_TEST.bat','start_photo_test.ps1','photo_test.py','selection.py','README_uk.md','TESTING_1.2.1_uk.md')
     files={name:(TOOL/name).read_bytes() for name in names}
+    # Windows PowerShell treats typographic quote characters as delimiters,
+    # even inside strings using straight quotes. Fail before shipping a ZIP.
+    ps=files['start_photo_test.ps1'].decode('utf-8-sig')
+    if any(c in ps for c in '\u2018\u2019\u201c\u201d'):
+        raise ValueError('Smart quotes are forbidden in the PowerShell launcher; use escaped ASCII quotes')
     bat=files['START_PHOTO_TEST.bat'].replace(b'\r\n',b'\n').replace(b'\n',b'\r\n')
     files['START_PHOTO_TEST.bat']=bat
     files['probe.py']=(ROOT/'tools/retouch_weights_check/probe.py').read_bytes()
@@ -23,15 +28,16 @@ def payload():
         files['retouch_vendor/'+name]=(ENGINE/'retouch_vendor'/name).read_bytes()
     for name in ('__init__.py','face_bisenet.py','face_resnet.py','LICENSE_face_parsing.txt','LICENSE_torchvision.txt'):
         files['vendor/'+name]=(TOOL/'vendor'/name).read_bytes()
-    receipt={'version':'1.2.0','weights_included':False,'photos_included':False,
+    receipt={'version':'1.2.1','weights_included':False,'photos_included':False,
              'files':{n:{'size':len(d),'sha256':hashlib.sha256(d).hexdigest()} for n,d in sorted(files.items())}}
     files['package_files.json']=(json.dumps(receipt,indent=2)+'\n').encode()
     return files
 
 
 def main():
+    files=payload() # validate launchers BEFORE opening/truncating the output
     with zipfile.ZipFile(OUT,'w') as z:
-        for name,data in sorted(payload().items()):
+        for name,data in sorted(files.items()):
             info=zipfile.ZipInfo(PREFIX+name,(2026,12,3,0,0,0));info.compress_type=zipfile.ZIP_DEFLATED;info.external_attr=0o100644<<16
             z.writestr(info,data)
     with zipfile.ZipFile(OUT) as z:assert z.testzip() is None
