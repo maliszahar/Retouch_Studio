@@ -400,3 +400,25 @@ def test_final_quantization_also_avoids_amplifying_early_roundup():
     early=np.rint(target*255).astype(np.uint8)
     assert (core.composite(original,early,alpha,.9)==101).all()
     assert np.array_equal(core.composite_unit(original,target,alpha,.9),original)
+
+
+def test_explicit_skin_zone_mode_covers_nose_connected_neck_not_eyes_or_background():
+    p=probabilities()
+    p[:,470:512,150:350]=0;p[14,470:512,150:350]=1
+    p[:,485:490,220:260]=0;p[15,485:490,220:260]=1 # necklace: not skin
+    old,_=candidate.face_allowance(p,(512,512))
+    a,info=candidate.face_allowance(p,(512,512),include_skin_zones=True)
+    assert info['status']=='candidate_only' and info['skin_zone_classes']==[1,7,8,10,14]
+    assert a[240,245]>0 and old[240,245]==0 # nose is skin in this explicit mode
+    assert a[480,180]>0 and not old[470:].any()
+    assert not a[np.isin(p.argmax(0),[2,3,4,5,6,9,11,12,13,15,17])].any()
+    assert not a[485:490,220:260].any()
+
+
+def test_skin_zone_mode_does_not_authorize_disconnected_neck_or_missing_features():
+    p=probabilities();p[:,0:25,0:25]=0;p[14,0:25,0:25]=1
+    a,info=candidate.face_allowance(p,(512,512),include_skin_zones=True)
+    assert a.any() and not a[:25,:25].any()
+    absent=p[4]>0;p[:,absent]=0;p[1,absent]=1
+    a,info=candidate.face_allowance(p,(512,512),include_skin_zones=True)
+    assert not a.any() and 4 in info['missing_classes']

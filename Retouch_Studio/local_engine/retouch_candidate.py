@@ -165,7 +165,7 @@ def disk_dilate(mask,radius):
     return out
 
 
-def face_allowance(probabilities, output_shape):
+def face_allowance(probabilities, output_shape, *, include_skin_zones=False):
     """Conservative *experimental* frontal-face guard from 19-way probabilities.
 
     Returns an inward-feathered allowance inside the main semantic face-skin
@@ -174,6 +174,8 @@ def face_allowance(probabilities, output_shape):
     Skin p<=.5 gets zero; .5<p<.95 gets attenuated alpha, p>=.95 full weight.
     At least 512 strong (.95) skin seeds must still exist in that component.
     Bilateral eyes/brows/nose/lips must form plausible components or we skip.
+    include_skin_zones explicitly adds connected nose/ears/neck for the CPU
+    softening experiment; the default face-model allowance remains unchanged.
     These are heuristics, not a calibrated confidence/pose/occlusion detector.
     Beard, moles, freckles and tattoos are NOT identified by these 19 classes.
     """
@@ -204,13 +206,20 @@ def face_allowance(probabilities, output_shape):
             "argmax_pixels":int(np.count_nonzero(where)),"component_pixels":components[i]["pixels"],
             "pixels_at_090":int(np.count_nonzero(where&(confidence>=.9))),
             "max_probability":float(p[i][where].max()) if where.any() else None}
-    skin_component,safe=largest_component(labels==1,return_mask=True)
-    strong_skin=safe&(p[1]>=.95)
+    zone_classes=(1,7,8,10,14) if include_skin_zones else (1,)
+    skin_component,safe=largest_component(np.isin(labels,zone_classes),return_mask=True)
+    strong_skin=safe&(labels==1)&(p[1]>=.95)
+    zone_probability=p[list(zone_classes)].sum(axis=0) if include_skin_zones else p[1]
+    if include_skin_zones:
+        evidence.update(guard_version='semantic_contours_v5_face_nose_neck',skin_zone_classes=list(zone_classes),
+                        scope='connected_skin_in_user_approved_ROI_not_full_body',
+                        per_zone_semantic_pixels={str(i):int(np.count_nonzero(safe&(labels==i))) for i in zone_classes})
     evidence["semantic_face_skin_pixels"]=int(np.count_nonzero(labels==1))
-    evidence["main_face_skin_pixels"]=skin_component["pixels"]
+    evidence["main_face_skin_pixels"]=int(np.count_nonzero(safe&(labels==1)))
+    evidence["main_connected_skin_pixels"]=skin_component["pixels"]
     evidence["confident_face_skin_pixels"]=int(np.count_nonzero(strong_skin))
     evidence["main_skin_probability_quantiles"]=(
-        [float(v) for v in np.quantile(p[1][safe],[0,.1,.5,.9,1])] if safe.any() else [])
+        [float(v) for v in np.quantile(zone_probability[safe],[0,.1,.5,.9,1])] if safe.any() else [])
     missing = [i for i in required if components[i]["pixels"]<8]
     blank = np.zeros(output_shape, np.float32)
     if missing:
@@ -222,7 +231,7 @@ def face_allowance(probabilities, output_shape):
         return blank, {**evidence,"status":"skipped", "reason":"insufficient_confident_face_skin"}
     # Protect actual semantic contours + enclosed skin holes, with a ROUND
     # margin. The former bounding boxes removed valid cheek skin in rectangles.
-    features=np.isin(labels,(2,3,4,5,10,11,12,13))
+    features=np.isin(labels,(2,3,4,5,6,9,11,12,13,15) if include_skin_zones else (2,3,4,5,10,11,12,13))
     protected=disk_dilate(fill_mask_holes(features),6)
     safe&=~protected
     evidence["protected_contour_pixels_512"]=int(np.count_nonzero(protected))
@@ -235,7 +244,7 @@ def face_allowance(probabilities, output_shape):
     eroded = image.filter(ImageFilter.MinFilter(9))
     soft = np.minimum(np.asarray(eroded), np.asarray(eroded.filter(ImageFilter.GaussianBlur(2))))
     semantic_alpha=soft.astype(np.float32)/255
-    weight=np.clip((p[1]-.5)/.45,0,1)
+    weight=np.clip((zone_probability-.5)/.45,0,1)
     weight=weight*weight*(3-2*weight) # continuous smoothstep, NOT calibration
     # Smoothing may attenuate but cannot increase weight/open hard boundaries.
     # Pillow GaussianBlur does not accept float F-mode images; use a

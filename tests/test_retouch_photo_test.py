@@ -428,3 +428,61 @@ def test_execution_success_does_not_hide_no_visible_local_effect(tmp_path,monkey
     assert rc==0 and calls[-1]=='combined' and out['all_child_exits_confirmed']
     assert 'видимих змінених пікселів немає' in out['effect_notice_uk']
     assert out['quality_validated'] is False
+
+
+def test_softening_pipeline_uses_cpu_final_stage_after_sequential_local_models(tmp_path,monkeypatch):
+    commands=[]
+    rc,calls,out=run_main(tmp_path,monkeypatch,commands=commands,extra=['--skin-softening','--allow-local-synthesis','--texture','.9','--fine-lines','.75'])
+    assert rc==0 and calls==['preflight','download','download-local','parse','retouch','detect','inpaint','soften']
+    assert 'combined' not in calls and out['mode']=='non_neural_skin_softening_plus_neural_defects'
+    for command in commands:
+        assert '--skin-softening' in command and command[command.index('--texture')+1]=='0.9'
+        if command[command.index('--stage')+1]=='soften':
+            assert command[command.index('--approved-sha')+1]=='a'*64 and '--approved-roi' in command
+    assert out['quality_validated'] is False and out['all_child_exits_confirmed']
+
+
+def test_softening_without_synthesis_never_downloads_or_runs_local_models(tmp_path,monkeypatch):
+    rc,calls,out=run_main(tmp_path,monkeypatch,extra=['--skin-softening'])
+    assert rc==0 and calls==['preflight','download','parse','retouch','soften']
+    assert out['mode']=='non_neural_skin_softening' and out['local_synthesis_consent'] is False
+
+
+def test_cpu_softening_stage_writes_visible_outputs_from_original_and_preserves_roi(tmp_path,monkeypatch):
+    import selection
+    rng=np.random.default_rng(19)
+    rgb=rng.integers(125,165,(180,180,3),dtype=np.uint8);image=Image.fromarray(rgb);roi=(20,20,148,148)
+    a=np.ones((128,128),np.float32);a[:15]=0;a[50:65,40:65]=0
+    with (tmp_path/'allowance.npy').open('wb') as stream:np.save(stream,a,allow_pickle=False)
+    monkeypatch.setattr(selection,'approved_photo',lambda *args:(image,roi))
+    args=NS(photo='source',approved_sha='a'*64,approved_roi=list(roi),out=str(tmp_path),allow_local_synthesis=False,texture=.9,fine_lines=.75)
+    report={};photo.softening_stage(args,report)
+    assert report['status']=='success' and report['models_loaded'] is False and report['neural'] is False
+    assert report['changed_pixels']['70']>500 and all(report['checks'].values())
+    soft=np.asarray(Image.open(tmp_path/'SOFTEN_70.png'));combined=np.asarray(Image.open(tmp_path/'MOTHER_70.png'))
+    assert np.array_equal(soft,combined) and np.array_equal(soft[a==0],rgb[20:148,20:148][a==0])
+    full=np.asarray(Image.open(tmp_path/'FULL_70.png'))
+    assert np.array_equal(full[:20],rgb[:20]) and np.array_equal(full[148:],rgb[148:])
+    assert image.tobytes()==rgb.tobytes()
+
+
+def test_invalid_softening_controls_stop_before_children(tmp_path,monkeypatch):
+    rc,calls,out=run_main(tmp_path,monkeypatch,extra=['--skin-softening','--texture','nan'])
+    assert rc==1 and calls==[] and out['error_code']=='softening_strength'
+
+
+def test_softening_zero_controls_keeps_local_defects_and_applies_alpha_only_once(tmp_path,monkeypatch):
+    import selection
+    rgb=np.full((180,180,3),100,np.uint8);image=Image.fromarray(rgb);roi=(20,20,148,148)
+    alpha=np.full((128,128),.4,np.float32);alpha[:10]=0
+    local=rgb[20:148,20:148].astype(np.float32)/255;local[50:53,50:53]+=.1
+    for name,array in [('allowance.npy',alpha),('local_corrected.npy',local)]:
+        with (tmp_path/name).open('wb') as stream:np.save(stream,array,allow_pickle=False)
+    monkeypatch.setattr(selection,'approved_photo',lambda *a:(image,roi))
+    args=NS(photo='source',approved_sha='a'*64,approved_roi=list(roi),out=str(tmp_path),allow_local_synthesis=True,texture=0,fine_lines=0)
+    report={};photo.softening_stage(args,report)
+    out=np.asarray(Image.open(tmp_path/'MOTHER_70.png'))
+    pure=np.asarray(Image.open(tmp_path/'SOFTEN_70.png'))
+    assert (out[50:53,50:53]==107).all() and (pure==100).all()
+    assert report['filter_ran'] is False and report['local_synthesis_applied'] is True
+    assert all(report['checks'].values()) and report['models_loaded'] is False

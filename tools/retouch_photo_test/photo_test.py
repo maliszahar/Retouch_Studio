@@ -19,7 +19,7 @@ import uuid
 
 import probe
 
-VERSION="1.1.1"
+VERSION="1.2.0"
 ROOT=Path(__file__).resolve().parent
 ROI=(1360,1140,1980,1880)
 PARSER_SIZE=55361505
@@ -38,6 +38,11 @@ def report_base():
             "mode":"abpn_blend_only_no_whitening_no_inpainting", "selection":"user_selected_mother",
             "roi_method":"user_confirmed_ROI_NO_face_recognition",
             "roi":None,"beard_moles_freckles_tattoos_protected":False}
+
+
+def mode_name(local_mode=False,skin_softening=False):
+    if skin_softening:return 'non_neural_skin_softening_plus_neural_defects' if local_mode else 'non_neural_skin_softening'
+    return 'abpn_local_and_blend_no_whitening' if local_mode else 'abpn_blend_only_no_whitening_no_inpainting'
 
 
 def verify_parser(path):
@@ -125,7 +130,7 @@ def write_skin_confidence(probability,out):
             'shape':[512,512],'photo_metadata_included':False}
 
 
-def parsing(photo,checkpoint,out,report,approved_sha=None,roi=None):
+def parsing(photo,checkpoint,out,report,approved_sha=None,roi=None,skin_softening=False):
     verify_parser(checkpoint)
     from selection import approved_photo
     original,roi=approved_photo(photo,approved_sha,roi)
@@ -150,7 +155,15 @@ def parsing(photo,checkpoint,out,report,approved_sha=None,roi=None):
         error('parser_output','Некоректний вихід BiSeNet.')
     probabilities=torch.softmax(logits.float(),dim=1)[0].numpy()
     report['skin_confidence_diagnostic']=write_skin_confidence(probabilities[1],out)
-    alpha,info=face_allowance(probabilities,(image.height,image.width))
+    alpha,info=face_allowance(probabilities,(image.height,image.width),include_skin_zones=skin_softening)
+    if skin_softening:
+        face_alpha,face_info=face_allowance(probabilities,(image.height,image.width))
+        if face_info['status']!='candidate_only':error('face_guard_skipped','Face allowance не пройшла захисну перевірку.')
+        face_alpha=np.minimum(face_alpha,alpha)
+        if not face_alpha.any():error('face_guard_skipped','Немає спільної дозволеної face/model області.')
+        report['local_model_allowed_pixels']=int(np.count_nonzero(face_alpha))
+        with (out/'model_allowance.npy').open('xb') as stream:np.save(stream,face_alpha,allow_pickle=False)
+        report['local_model_guard']=face_info
     report.update(parser_guard=info,parser_inference_ms=round((time.perf_counter()-start)*1000,1),
                   parser_device='cpu_explicit',parser_sha256=PARSER_SHA,
                   parser_strict_load=True,allowed_pixels=int(np.count_nonzero(alpha)))
@@ -199,7 +212,7 @@ def render_outputs(image,corrected,alpha,out,write=True,roi=None,prefix="MOTHER"
     return checks,{label:int(np.count_nonzero(np.any(result!=crop,axis=2))) for label,result in outputs.items()}
 
 
-def retouch(photo,checkpoint,out,report,approved_sha=None,roi=None,local_mode=False,combined=False):
+def retouch(photo,checkpoint,out,report,approved_sha=None,roi=None,local_mode=False,combined=False,skin_softening=False):
     import numpy as np
     from retouch_candidate import infer_blend_map,SRGB
     from retouch_core import blend_unit
@@ -207,7 +220,7 @@ def retouch(photo,checkpoint,out,report,approved_sha=None,roi=None,local_mode=Fa
     image,roi=approved_photo(photo,approved_sha,roi)
     report.update(photos_used=True,roi=list(roi))
     crop=np.asarray(image.crop(roi))
-    with (out/'allowance.npy').open('rb') as stream:alpha=np.load(stream,allow_pickle=False,max_header_size=2048)
+    with (out/('model_allowance.npy' if skin_softening else 'allowance.npy')).open('rb') as stream:alpha=np.load(stream,allow_pickle=False,max_header_size=2048)
     if alpha.shape!=crop.shape[:2] or alpha.dtype!=np.float32:error('alpha','Невірна захисна маска.')
     start=time.perf_counter()
     model_source=crop
@@ -230,8 +243,8 @@ def retouch(photo,checkpoint,out,report,approved_sha=None,roi=None,local_mode=Fa
                   peak_reserved_mib=round(torch.cuda.max_memory_reserved()/1048576,1),
                   blend_min=float(field.min()),blend_max=float(field.max()),blend_mean=float(field.mean()),blend_std=float(field.std()))
     checks,changed=render_outputs(image,corrected,alpha,out,roi=roi,
-                                 prefix='BLEND' if local_mode and not combined else 'MOTHER',
-                                 write_full=not local_mode or combined)
+                                 prefix='BLEND' if skin_softening or (local_mode and not combined) else 'MOTHER',
+                                 write_full=not skin_softening and (not local_mode or combined))
     report.update(status='success',checks=checks,changed_pixels=changed,final_quantization_only=True,
                   retouch_including_load_and_save_ms=round((time.perf_counter()-start)*1000,1),
                   generator_sha256=probe.EXPECTED_SHA,strengths=[.35,.70],output_dtype='uint8',
@@ -247,7 +260,7 @@ def local_stage(args,report):
     if not args.allow_local_synthesis:error('local_consent','Локальний синтез не дозволений.')
     image,roi=approved_photo(args.photo,args.approved_sha,args.approved_roi)
     out=Path(args.out);crop=np.asarray(image.crop(roi))
-    with (out/'allowance.npy').open('rb') as stream:alpha=np.load(stream,allow_pickle=False,max_header_size=2048)
+    with (out/('model_allowance.npy' if getattr(args,'skin_softening',False) else 'allowance.npy')).open('rb') as stream:alpha=np.load(stream,allow_pickle=False,max_header_size=2048)
     if alpha.shape!=crop.shape[:2] or alpha.dtype!=np.float32:error('alpha','Невірна захисна маска.')
     checkpoint=args.local_checkpoint or str(Path(args.models)/'joint_20210926.pth')
     report.update(photos_used=True,roi=list(roi),local_synthesis_consent=True,identity_marks_preserved=False,
@@ -285,6 +298,35 @@ def local_stage(args,report):
     report.update(status='success',stage_including_load_and_save_ms=round((time.perf_counter()-start)*1000,1),
                   gpu=torch.cuda.get_device_name(),peak_allocated_mib=round(torch.cuda.max_memory_allocated()/1048576,1),
                   unload_policy='child_exit_before_next_stage')
+
+
+def softening_stage(args,report):
+    import numpy as np
+    from selection import approved_photo
+    from retouch_texture import soften_skin
+    image,roi=approved_photo(args.photo,args.approved_sha,args.approved_roi)
+    out=Path(args.out);crop=np.asarray(image.crop(roi))
+    with (out/'allowance.npy').open('rb') as stream:alpha=np.load(stream,allow_pickle=False,max_header_size=2048)
+    if alpha.shape!=crop.shape[:2] or alpha.dtype!=np.float32:error('alpha','Некоректна skin allowance.')
+    local=None
+    if args.allow_local_synthesis:
+        with (out/'local_corrected.npy').open('rb') as stream:local=np.load(stream,allow_pickle=False,max_header_size=2048)
+    start=time.perf_counter()
+    # The reference isolates broad skin softening; combined adds only the
+    # separately consented defect corrections, not a hidden neural tone gain.
+    pure,info=soften_skin(crop,alpha,texture=args.texture,fine_lines=args.fine_lines)
+    pure_checks,pure_changed=render_outputs(image,pure,alpha,out,roi=roi,prefix='SOFTEN',write_full=False)
+    corrected=pure
+    if local is not None:
+        corrected,info=soften_skin(crop,alpha,texture=args.texture,fine_lines=args.fine_lines,corrected_unit=local)
+    checks,changed=render_outputs(image,corrected,alpha,out,roi=roi)
+    report.update(info,status='success',photos_used=True,roi=list(roi),checks=checks,changed_pixels=changed,
+                  softening_only_checks=pure_checks,softening_only_changed_pixels=pure_changed,
+                  local_target_used=local is not None,
+                  local_synthesis_applied=local is not None and not np.array_equal(local,crop.astype(np.float32)/255),
+                  stage_including_save_ms=round((time.perf_counter()-start)*1000,1),
+                  final_quantization_only=True,models_loaded=False,
+                  coverage_scope='connected_face_nose_ears_neck_in_confirmed_ROI_not_full_body')
 
 
 def monitor_parent(alive, terminate=os._exit, interval=1):
@@ -329,7 +371,7 @@ def safe_diagnostic(exception,args):
 def child(args):
     report=report_base();report['stage']=args.stage
     local_mode=bool(getattr(args,'allow_local_synthesis',False))
-    report.update(mode='abpn_local_and_blend_no_whitening' if local_mode else 'abpn_blend_only_no_whitening_no_inpainting',local_synthesis_consent=local_mode)
+    report.update(mode=mode_name(local_mode,getattr(args,'skin_softening',False)),local_synthesis_consent=local_mode)
     try:
         start_parent_guard(args.parent_pid)
         probe.verify_runtime(args.runtime)
@@ -352,10 +394,13 @@ def child(args):
         else:
             probe.offline()
             if args.stage in ('detect','inpaint'):local_stage(args,report)
-            elif args.stage=='parse':parsing(args.photo,Path(args.models)/'resnet18.pt',Path(args.out),report,args.approved_sha,args.approved_roi)
+            elif args.stage=='parse':parsing(args.photo,Path(args.models)/'resnet18.pt',Path(args.out),report,args.approved_sha,args.approved_roi,args.skin_softening)
+            elif args.stage=='soften':
+                if not args.skin_softening:error('softening_mode','Режим пом’якшення не вибраний.')
+                softening_stage(args,report)
             elif args.stage in ('retouch','combined'):
                 if args.stage=='combined' and not local_mode:error('local_consent','Локальний синтез не дозволений.')
-                retouch(args.photo,args.checkpoint,Path(args.out),report,args.approved_sha,args.approved_roi,local_mode,args.stage=='combined')
+                retouch(args.photo,args.checkpoint,Path(args.out),report,args.approved_sha,args.approved_roi,local_mode,args.stage=='combined',args.skin_softening)
             else:error('stage','Невідомий етап.')
     except Exception as e:
         report.update(status='error',error_type=type(e).__name__,error_code=e.code if isinstance(e,probe.ProbeError) else 'unexpected_'+args.stage,
@@ -370,7 +415,10 @@ def main():
     parser.add_argument('--models',default=DEFAULT_MODELS)
     parser.add_argument('--allow-local-synthesis',action='store_true')
     parser.add_argument('--local-checkpoint')
-    parser.add_argument('--stage',choices=['preflight','download','download-local','parse','retouch','detect','inpaint','combined'])
+    parser.add_argument('--skin-softening',action='store_true')
+    parser.add_argument('--texture',type=float,default=.9)
+    parser.add_argument('--fine-lines',type=float,default=.75)
+    parser.add_argument('--stage',choices=['preflight','download','download-local','parse','retouch','detect','inpaint','combined','soften'])
     parser.add_argument('--parent-pid',type=int)
     parser.add_argument('--approved-sha')
     parser.add_argument('--approved-roi',nargs=4,type=int)
@@ -380,13 +428,15 @@ def main():
     out=Path(args.out)
     if not out.is_dir() or any(out.iterdir()):raise SystemExit('Need a NEW empty output directory')
     report=report_base();report['stages']=[]
-    report.update(local_synthesis_consent=args.allow_local_synthesis,mode='abpn_local_and_blend_no_whitening' if args.allow_local_synthesis else report['mode'])
+    report.update(local_synthesis_consent=args.allow_local_synthesis,mode=mode_name(args.allow_local_synthesis,args.skin_softening))
     began=time.perf_counter()
     try:
         probe.verify_runtime(args.runtime)
         approval=None
         stages=['preflight','download']+(['download-local'] if args.allow_local_synthesis else [])+['parse','retouch']
-        if args.allow_local_synthesis:stages+=['detect','inpaint','combined']
+        if not 0<=args.texture<=1 or not 0<=args.fine_lines<=1:error('softening_strength','Texture/fine-lines мають бути 0..1.')
+        if args.allow_local_synthesis:stages+=['detect','inpaint']+([] if args.skin_softening else ['combined'])
+        if args.skin_softening:stages+=['soften']
         for stage in stages:
             print({'preflight':'Підтвердьте обличчя мами у вікні перегляду...', 'download':'Допоміжна модель: перевірка / завантаження...',
                    'parse':'Захист обличчя мами (CPU, окремий процес)...',
@@ -394,22 +444,24 @@ def main():
                    'download-local':'Local checkpoint: перевірка / завантаження 228 МБ...',
                    'detect':'Детектор локальних дефектів (окремий CUDA-процес)...',
                    'inpaint':'Локальне прибирання дефектів (окремий CUDA-процес)...',
-                   'combined':'Поєднання local + blend (окремий CUDA-процес)...'}[stage],flush=True)
+                   'combined':'Поєднання local + blend (окремий CUDA-процес)...',
+                   'soften':'Пом’якшення текстури та дрібних ліній (CPU, НЕ нейромережа)...'}[stage],flush=True)
             command=[sys.executable,'-s',str(Path(__file__).resolve()),'--stage',stage,
                      '--photo',args.photo,'--checkpoint',args.checkpoint,'--runtime',args.runtime,
                      '--models',args.models,'--out',args.out,'--parent-pid',str(os.getpid())]
             if args.allow_local_synthesis:command+=['--allow-local-synthesis']
             if args.local_checkpoint:command+=['--local-checkpoint',args.local_checkpoint]
-            if stage in ('parse','retouch','detect','inpaint','combined'):
+            if args.skin_softening:command+=['--skin-softening','--texture',str(args.texture),'--fine-lines',str(args.fine_lines)]
+            if stage in ('parse','retouch','detect','inpaint','combined','soften'):
                 if not approval or not approval.get('selection_confirmed'):error('approval_missing','Вибір обличчя не підтверджений.')
                 command+=['--approved-sha',approval['approved_sha256'],'--approved-roi',*[str(v) for v in approval['approved_roi']]]
-            value=probe.run_child(command,timeout=900 if stage in ('preflight','download-local') else 300 if stage in ('download','inpaint') else 180)
+            value=probe.run_child(command,timeout=900 if stage in ('preflight','download-local') else 300 if stage in ('download','inpaint','soften') else 180)
             report['stages'].append(value)
             if stage=='preflight' and value['status']=='success':
                 if (value.get('selection_confirmed') is not True or not isinstance(value.get('approved_sha256'),str)
                         or len(value['approved_sha256'])!=64 or not isinstance(value.get('approved_roi'),list) or len(value['approved_roi'])!=4):
                     error('approval_missing','Вибір обличчя не підтверджено; наступні етапи заблоковані.')
-                if args.allow_local_synthesis:
+                if args.allow_local_synthesis or args.skin_softening:
                     x0,y0,x1,y1=value['approved_roi']
                     if (x1-x0)*(y1-y0)>4_000_000:error('local_roi_too_large','Для локального досліду виберіть голову мами до 4 Мп, не весь кадр.')
                 approval=value
@@ -422,7 +474,7 @@ def main():
             report['status']='success'
             local_result=next((v for v in report['stages'] if v.get('stage')=='inpaint'),None)
             if local_result and local_result.get('changed_pixels',{}).get('70')==0:
-                report['effect_notice_uk']='Локальна модель виконалася, але на 70% видимих змінених пікселів немає. Це не підтвердження якості ретуші.'
+                report['effect_notice_uk']=('Точковий local stage не дав видимих змін на 70%; загальне пом’якшення виконано окремим ненейромережевим етапом. Якість ще не схвалена.' if args.skin_softening else 'Локальна модель виконалася, але на 70% видимих змінених пікселів немає. Це не підтвердження якості ретуші.')
     except Exception as e:
         report.update(error_type=type(e).__name__,error_code=e.code if isinstance(e,probe.ProbeError) else 'launcher',
                       message_uk=str(e) if isinstance(e,probe.ProbeError) else 'Не вдалося виконати тест; надішліть RESULT.txt.')
