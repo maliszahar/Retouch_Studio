@@ -209,6 +209,7 @@ def face_allowance(probabilities, output_shape, *, include_skin_zones=False, ref
         where=labels==i
         evidence["feature_stats"][str(i)]={
             "argmax_pixels":int(np.count_nonzero(where)),"component_pixels":components[i]["pixels"],
+            "component_box_512":components[i]["box"],"component_center_512":components[i]["center"],
             "pixels_at_090":int(np.count_nonzero(where&(confidence>=.9))),
             "max_probability":float(p[i][where].max()) if where.any() else None}
     zone_classes=(1,7,8,10,14) if include_skin_zones else (1,)

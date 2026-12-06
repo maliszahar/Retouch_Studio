@@ -566,3 +566,106 @@ def test_child_forwards_explicit_eye_flag_to_parser_not_to_neural_adapter(tmp_pa
     args.skin_softening=False
     report=photo.child(args)
     assert report['error_code']=='eye_skin_mode' and len(calls)==1
+
+
+def guard_scene(strong_count=None):
+    p=np.zeros((19,512,512),np.float32);p[0]=1
+    def region(cls,y,x):
+        p[:,y:y+20,x:x+35]=0;p[cls,y:y+20,x:x+35]=1
+    p[:,40:470,55:460]=0;p[1,40:470,55:460]=1
+    for cls,y,x in [(2,150,130),(3,150,330),(4,190,130),(5,190,330),(10,230,230),(12,330,200),(13,350,200)]:
+        region(cls,y,x)
+    if strong_count is not None:
+        skin=p[1]==1;ys,xs=np.nonzero(skin)
+        p[:,skin]=0;p[1,skin]=.9;p[0,skin]=.1
+        ys,xs=ys[:strong_count],xs[:strong_count]
+        p[:,ys,xs]=0;p[1,ys,xs]=1
+    return p
+
+
+def assert_rejected_parse_has_diagnostics_and_no_usable_masks(tmp_path):
+    for name in ['BEFORE.png','PROTECTION.png','PARSING_LABELS.png','SKIN_CONFIDENCE.png']:
+        with Image.open(tmp_path/name) as image:image.verify()
+    assert not list(tmp_path.glob('*.npy'))
+
+
+def test_294_strong_seed_rejection_keeps_all_guard_reports_and_pngs(tmp_path):
+    report={};p=guard_scene(strong_count=294)
+    with pytest.raises(photo.probe.ProbeError,match='294 / 512') as exc:
+        photo.finish_parsing(Image.new('RGB',(620,740)),p,tmp_path,report,skin_softening=True)
+    assert exc.value.code=='face_guard_skipped'
+    assert report['guard_failure_reason']=='insufficient_confident_face_skin'
+    assert report['failed_guard']=='CPU'
+    for key in ['parser_guard','local_model_guard']:
+        assert report[key]['reason']=='insufficient_confident_face_skin'
+        assert report[key]['confident_face_skin_pixels']==294
+        assert report[key]['skin_min_seed_pixels']==512
+    assert report['skin_confidence_diagnostic']['all_map_pixels_at_seed_confidence']==294
+    assert report['roi_native_shape']==[740,620]
+    assert_rejected_parse_has_diagnostics_and_no_usable_masks(tmp_path)
+
+
+def test_model_only_rejection_preserves_cpu_and_model_evidence(tmp_path,monkeypatch):
+    import retouch_candidate
+    alpha=np.ones((512,512),np.float32)
+    guards=iter([(alpha,{'status':'candidate_only'}),
+                 (np.zeros_like(alpha),{'status':'skipped','reason':'missing_frontal_features','missing_classes':[5]})])
+    monkeypatch.setattr(retouch_candidate,'face_allowance',lambda *a,**k:next(guards))
+    report={}
+    with pytest.raises(photo.probe.ProbeError,match=r'\[5\]'):
+        photo.finish_parsing(Image.new('RGB',(512,512)),guard_scene(),tmp_path,report,skin_softening=True)
+    assert report['parser_guard']['status']=='candidate_only'
+    assert report['local_model_guard']['missing_classes']==[5]
+    assert report['failed_guard']=='face/model'
+    assert_rejected_parse_has_diagnostics_and_no_usable_masks(tmp_path)
+
+
+def test_legacy_intersection_rejection_does_not_leave_model_mask(tmp_path,monkeypatch):
+    import retouch_candidate
+    alpha=np.ones((512,512),np.float32)
+    guards=iter([(alpha,{'status':'candidate_only'}),(alpha,{'status':'candidate_only'}),
+                 (np.zeros_like(alpha),{'status':'skipped','reason':'empty_protected_face_skin'})])
+    monkeypatch.setattr(retouch_candidate,'face_allowance',lambda *a,**k:next(guards))
+    report={}
+    with pytest.raises(photo.probe.ProbeError,match='empty_protected_face_skin'):
+        photo.finish_parsing(Image.new('RGB',(512,512)),guard_scene(),tmp_path,report,
+                             skin_softening=True,refine_eye_skin=True)
+    assert report['model_intersection_guard']['status']=='skipped'
+    assert report['failed_guard']=='legacy CPU/model intersection'
+    assert_rejected_parse_has_diagnostics_and_no_usable_masks(tmp_path)
+
+
+def test_empty_model_intersection_is_not_an_implicit_cpu_only_success(tmp_path,monkeypatch):
+    import retouch_candidate
+    alpha=np.zeros((512,512),np.float32);alpha[:,:256]=1
+    guards=iter([(alpha,{'status':'candidate_only'}),(1-alpha,{'status':'candidate_only'})])
+    monkeypatch.setattr(retouch_candidate,'face_allowance',lambda *a,**k:next(guards))
+    report={}
+    with pytest.raises(photo.probe.ProbeError,match='empty_model_intersection'):
+        photo.finish_parsing(Image.new('RGB',(512,512)),guard_scene(),tmp_path,report,skin_softening=True)
+    assert report['local_model_allowed_pixels']==0
+    assert_rejected_parse_has_diagnostics_and_no_usable_masks(tmp_path)
+
+
+@pytest.mark.parametrize('softening,refine',[(False,False),(True,False),(True,True)])
+def test_successful_parser_finalization_keeps_original_allowances_and_pngs(tmp_path,softening,refine):
+    import retouch_candidate
+    p=guard_scene();image=Image.new('RGB',(512,512));report={}
+    photo.finish_parsing(image,p,tmp_path,report,skin_softening=softening,refine_eye_skin=refine)
+    expected,_=retouch_candidate.face_allowance(p,(512,512),include_skin_zones=softening,refine_eye_skin=refine)
+    assert report['status']=='success'
+    assert np.array_equal(np.load(tmp_path/'allowance.npy',allow_pickle=False),expected)
+    if softening:
+        face,_=retouch_candidate.face_allowance(p,(512,512))
+        base,_=retouch_candidate.face_allowance(p,(512,512),include_skin_zones=True)
+        assert np.array_equal(np.load(tmp_path/'model_allowance.npy',allow_pickle=False),np.minimum(face,np.minimum(base,expected)))
+    else:assert not (tmp_path/'model_allowance.npy').exists()
+    assert 'failed_guard' not in report
+    assert set(p.name for p in tmp_path.glob('*.png'))=={'BEFORE.png','PROTECTION.png','PARSING_LABELS.png','SKIN_CONFIDENCE.png'}
+
+
+def test_guard_messages_distinguish_layout_missing_features_and_generic_failure():
+    message=photo.guard_failure_message({'reason':'implausible_feature_layout','layout_error':'eye_layout'},'CPU')
+    assert 'eye_layout' in message and 'PROTECTION.png' in message
+    assert '[4]' in photo.guard_failure_message({'reason':'missing_frontal_features','missing_classes':[4]},'face/model')
+    assert 'other' in photo.guard_failure_message({'reason':'other'},'CPU')

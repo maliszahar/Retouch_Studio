@@ -19,7 +19,7 @@ import uuid
 
 import probe
 
-VERSION="1.3.0"
+VERSION="1.3.1"
 ROOT=Path(__file__).resolve().parent
 ROI=(1360,1140,1980,1880)
 PARSER_SIZE=55361505
@@ -140,7 +140,6 @@ def parsing(photo,checkpoint,out,report,approved_sha=None,roi=None,skin_softenin
     import numpy as np
     import torch
     from vendor.face_bisenet import BiSeNet
-    from retouch_candidate import face_allowance
     from PIL import Image
     torch.set_num_threads(2)
     model=BiSeNet(19,backbone_name='resnet18')
@@ -154,35 +153,83 @@ def parsing(photo,checkpoint,out,report,approved_sha=None,roi=None,skin_softenin
     if tuple(logits.shape)!=(1,19,512,512) or not torch.isfinite(logits).all().item():
         error('parser_output','Некоректний вихід BiSeNet.')
     probabilities=torch.softmax(logits.float(),dim=1)[0].numpy()
+    report.update(parser_inference_ms=round((time.perf_counter()-start)*1000,1),
+                  parser_device='cpu_explicit',parser_sha256=PARSER_SHA,parser_strict_load=True)
+    finish_parsing(image,probabilities,out,report,skin_softening=skin_softening,refine_eye_skin=refine_eye_skin)
+
+
+def guard_failure_message(info, target):
+    """Explain a failed gate without changing it or exposing local paths."""
+    reason=info.get('reason','unknown_guard_failure')
+    if reason=='insufficient_confident_face_skin':
+        detail=(f"Впевнених пікселів шкіри обличчя: {info['confident_face_skin_pixels']} / "
+                f"{info['skin_min_seed_pixels']}, потрібна ймовірність >= {info['skin_seed_confidence']:.2f}. "
+                "Спробуйте щільнішу рамку голови без плечей та довгої ділянки шиї. ")
+    elif reason=='missing_frontal_features':
+        detail=f"Не підтверджені компоненти рис, класи: {info.get('missing_classes',[])}. "
+    elif reason=='implausible_feature_layout':
+        detail=f"Не пройшла перевірка розташування рис: {info.get('layout_error','unknown')}. "
+    else:
+        detail=f"Причина: {reason}. "
+    return (f"Маска {target} відхилена. "+detail+
+            "Пороги не знижувалися, ретуш не запускалася. Діагностика збережена в RESULT.txt, "
+            "PROTECTION.png, PARSING_LABELS.png і SKIN_CONFIDENCE.png.")
+
+
+def finish_parsing(image, probabilities, out, report, *, skin_softening=False, refine_eye_skin=False):
+    """Record EVERY guard before failing; no usable masks until ALL gates pass.
+
+    This numpy/Pillow path is also testable without a neural runtime. Rejecting
+    uncertain skin is intentional; losing its evidence on early error is not.
+    """
+    import numpy as np
+    from PIL import Image
+    from retouch_candidate import face_allowance
+    out=Path(out)
+    alpha,info=face_allowance(probabilities,(image.height,image.width),
+                              include_skin_zones=skin_softening,refine_eye_skin=refine_eye_skin)
+    report.update(parser_guard=info,allowed_pixels=int(np.count_nonzero(alpha)),
+                  parser_input_transform='approved_ROI_resized_nonuniformly_to_512x512',
+                  roi_native_shape=[image.height,image.width],
+                  roi_aspect_ratio=round(image.width/image.height,6))
     report['skin_confidence_diagnostic']=write_skin_confidence(probabilities[1],out)
-    alpha,info=face_allowance(probabilities,(image.height,image.width),include_skin_zones=skin_softening,refine_eye_skin=refine_eye_skin)
+    report['skin_confidence_diagnostic'].update(
+        all_map_pixels_at_seed_confidence=int(np.count_nonzero(probabilities[1]>=.95)),
+        maximum_skin_probability=float(probabilities[1].max()))
+    gates=[('CPU' if skin_softening else 'face',info)]
+    face_alpha=None
     if skin_softening:
         face_alpha,face_info=face_allowance(probabilities,(image.height,image.width))
-        if face_info['status']!='candidate_only':error('face_guard_skipped','Face allowance не пройшла захисну перевірку.')
-        # Eye refinement must NEVER relax neural correction permissions, even
-        # if recovered CPU skin would change the old intersection weights.
+        report['local_model_guard']=face_info
+        gates.append(('face/model',face_info))
         model_cap=alpha
         if refine_eye_skin:
             model_cap,base_info=face_allowance(probabilities,(image.height,image.width),include_skin_zones=True)
-            if base_info['status']!='candidate_only':error('face_guard_skipped','Legacy CPU/model intersection failed.')
+            report['model_intersection_guard']=base_info
+            gates.append(('legacy CPU/model intersection',base_info))
         face_alpha=np.minimum(face_alpha,np.minimum(model_cap,alpha))
-        if not face_alpha.any():error('face_guard_skipped','Немає спільної дозволеної face/model області.')
         report['local_model_allowed_pixels']=int(np.count_nonzero(face_alpha))
-        with (out/'model_allowance.npy').open('xb') as stream:np.save(stream,face_alpha,allow_pickle=False)
-        report['local_model_guard']=face_info
-    report.update(parser_guard=info,parser_inference_ms=round((time.perf_counter()-start)*1000,1),
-                  parser_device='cpu_explicit',parser_sha256=PARSER_SHA,
-                  parser_strict_load=True,allowed_pixels=int(np.count_nonzero(alpha)))
+    # Diagnostics remain readable even when a guard says skip. An empty green
+    # overlay on a rejected CPU guard is NOT an authorized fallback mask.
     write_png(image,out/'BEFORE.png')
     overlay=np.asarray(image).copy().astype(np.float32)
     green=np.array([0,220,120],np.float32)
     opacity=alpha[:,:,None]*.45
     overlay=np.rint(overlay*(1-opacity)+green*opacity).astype(np.uint8)
     write_png(Image.fromarray(overlay),out/'PROTECTION.png')
-    # A separate label diagnostic, not a fallback effect mask.
     labels=Image.fromarray(probabilities.argmax(axis=0).astype(np.uint8)*13).resize(image.size,Image.Resampling.NEAREST)
     with (out/'PARSING_LABELS.png').open('xb') as stream:labels.save(stream,format='PNG')
-    if info['status']!='candidate_only':error('face_guard_skipped','Маска не пройшла захисну перевірку: ретуш пропущено. Надішліть RESULT.txt, PROTECTION.png і SKIN_CONFIDENCE.png.')
+    for target,guard in gates:
+        if guard['status']!='candidate_only':
+            report['failed_guard']=target
+            report['guard_failure_reason']=guard.get('reason','unknown_guard_failure')
+            error('face_guard_skipped',guard_failure_message(guard,target))
+    if face_alpha is not None and not face_alpha.any():
+        report.update(failed_guard='face/model intersection',guard_failure_reason='empty_model_intersection')
+        error('face_guard_skipped',guard_failure_message({'reason':'empty_model_intersection'},'face/model intersection'))
+    # Do not write a model mask before discovering a failed CPU/legacy gate.
+    if face_alpha is not None:
+        with (out/'model_allowance.npy').open('xb') as stream:np.save(stream,face_alpha,allow_pickle=False)
     with (out/'allowance.npy').open('xb') as stream:np.save(stream,alpha,allow_pickle=False)
     report['status']='success'
 
