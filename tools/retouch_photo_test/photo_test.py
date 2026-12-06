@@ -19,12 +19,13 @@ import uuid
 
 import probe
 
-VERSION="1.0.3"
+VERSION="1.1.0"
 ROOT=Path(__file__).resolve().parent
 ROI=(1360,1140,1980,1880)
 PARSER_SIZE=55361505
 PARSER_SHA="18c44e06b77e47da86fe2b48fac78e0ccbd0b5241c829f9487ebf7fd4a6389e6"
 PARSER_URL="https://github.com/yakhyo/face-parsing/releases/download/weights/resnet18.pt"
+LOCAL_URL="https://github.com/aoguai/skin-retouching-onnxruntime/raw/36bf4aa9b334957806b65f8eaf7a319aedd45dd3/joint_20210926.pth"
 DEFAULT_MODELS=r"D:\model AI fotoshop\retouch_photo_test_1.0.0"
 
 
@@ -50,39 +51,52 @@ def verify_parser(path):
     return p
 
 
-def download_parser(root):
+def download_weights(root,name,size,url,verify):
     folder=Path(root)
     if not folder.is_absolute():error("model_root","Потрібна абсолютна окрема папка тестових моделей.")
     for parent in [folder,*folder.parents]:
         if parent.is_symlink() or getattr(parent,'is_junction',lambda:False)():error("model_link","Папка моделей не може бути посиланням.")
     folder.mkdir(parents=True,exist_ok=True)
-    target=folder/'resnet18.pt'
-    if target.exists():verify_parser(target);return target
-    partial=folder/('resnet18.'+uuid.uuid4().hex+'.part')
+    target=folder/name
+    if target.exists():verify(target);return target
+    partial=folder/(name+'.'+uuid.uuid4().hex+'.part')
     try:
         count=0
-        # Public author asset, no login, cookies, tokens or implicit agreement.
-        with urllib.request.urlopen(PARSER_URL,timeout=30) as response, partial.open('xb') as out:
+        with urllib.request.urlopen(url,timeout=30) as response, partial.open('xb') as out:
             while True:
                 data=response.read(1024*1024)
                 if not data:break
                 count+=len(data)
-                if count>PARSER_SIZE:error('parser_size','Сервер повернув завеликий файл.')
+                if count>size:error('weights_size','Сервер повернув завеликий файл.')
                 out.write(data)
-        verify_parser(partial)
-        # Same-folder hard link is atomic and refuses overwriting an existing
-        # file even if another test created it between the checks (NTFS).
+        verify(partial)
         try:os.link(partial,target)
-        except FileExistsError:verify_parser(target)
+        except FileExistsError:verify(target)
         except OSError:
             if sys.platform!='win32':raise
-            # Windows rename refuses an existing destination, including exFAT
-            # volumes without hard-link support. Never use os.replace().
             try:os.rename(partial,target)
-            except FileExistsError:verify_parser(target)
+            except FileExistsError:verify(target)
         return target
     finally:
-        if partial.exists():partial.unlink() # ONLY our newly-created partial
+        if partial.exists():partial.unlink()
+
+
+def download_parser(root):
+    return download_weights(root,'resnet18.pt',PARSER_SIZE,PARSER_URL,verify_parser)
+
+
+def verify_local(path):
+    from retouch_candidate import verified_file
+    from retouch_local import LOCAL
+    try:return verified_file(path,LOCAL)
+    except ValueError:error('local_checkpoint_invalid','joint_20210926.pth не збігається з очікуваним розміром/SHA. Наявний файл не змінено.')
+
+
+def download_local(root,*,consent=False,existing=None):
+    if consent is not True:error('local_consent','Немає окремої згоди на локальний синтез і умови його ваг.')
+    if existing:return verify_local(existing)
+    from retouch_local import LOCAL
+    return download_weights(root,'joint_20210926.pth',LOCAL['size'],LOCAL_URL,verify_local)
 
 
 def write_png(image,path):
@@ -154,7 +168,7 @@ def parsing(photo,checkpoint,out,report,approved_sha=None,roi=None):
     report['status']='success'
 
 
-def render_outputs(image,corrected,alpha,out,write=True,roi=None):
+def render_outputs(image,corrected,alpha,out,write=True,roi=None,prefix="MOTHER",write_full=True):
     """Only the user-approved mother's ROI may change. No JPEG recompression outside it."""
     import numpy as np
     from PIL import Image
@@ -172,18 +186,18 @@ def render_outputs(image,corrected,alpha,out,write=True,roi=None):
         result=composite(crop,corrected,alpha,amount)
         checks['outside_effect_bitwise_'+label]=np.array_equal(result[alpha==0],crop[alpha==0])
         outputs[label]=result
-        if write:write_png(Image.fromarray(result),out/('MOTHER_'+label+'.png'))
+        if write:write_png(Image.fromarray(result),out/(prefix+'_'+label+'.png'))
     full=source.copy();full[y0:y1,x0:x1]=outputs['70']
     checks['outside_mother_roi_bitwise']=all(np.array_equal(a,b) for a,b in [
         (full[:y0],source[:y0]),(full[y1:],source[y1:]),
         (full[y0:y1,:x0],source[y0:y1,:x0]),(full[y0:y1,x1:],source[y0:y1,x1:])])
     checks['below_roi_bitwise']=np.array_equal(full[y1:],source[y1:])
     if not all(checks.values()):error('isolation','Порушено побітову ізоляцію: результат не прийнято.')
-    if write:write_png(Image.fromarray(full),out/'FULL_70.png')
+    if write and write_full:write_png(Image.fromarray(full),out/'FULL_70.png')
     return checks,{label:int(np.count_nonzero(np.any(result!=crop,axis=2))) for label,result in outputs.items()}
 
 
-def retouch(photo,checkpoint,out,report,approved_sha=None,roi=None):
+def retouch(photo,checkpoint,out,report,approved_sha=None,roi=None,local_mode=False,combined=False):
     import numpy as np
     from retouch_candidate import infer_blend_map,SRGB
     from retouch_core import blend_rgb
@@ -194,18 +208,67 @@ def retouch(photo,checkpoint,out,report,approved_sha=None,roi=None):
     with (out/'allowance.npy').open('rb') as stream:alpha=np.load(stream,allow_pickle=False,max_header_size=2048)
     if alpha.shape!=crop.shape[:2] or alpha.dtype!=np.float32:error('alpha','Невірна захисна маска.')
     start=time.perf_counter()
-    field=infer_blend_map(crop,checkpoint,color_profile=SRGB,explicit_research=True)
-    corrected=blend_rgb(crop,field)
+    model_source=crop
+    if combined:
+        with (out/'local_corrected.npy').open('rb') as stream:model_source=np.load(stream,allow_pickle=False,max_header_size=2048)
+        if model_source.shape!=crop.shape or model_source.dtype!=crop.dtype:error('local_geometry','Невірний local corrected ROI.')
+        if not np.array_equal(model_source[alpha==0],crop[alpha==0]):error('local_isolation','Local ROI змінив захищені пікселі.')
+    field=infer_blend_map(model_source,checkpoint,color_profile=SRGB,explicit_research=True)
+    corrected=blend_rgb(model_source,field)
     import torch
     report.update(torch=str(torch.__version__),gpu=torch.cuda.get_device_name(),
                   peak_allocated_mib=round(torch.cuda.max_memory_allocated()/1048576,1),
                   peak_reserved_mib=round(torch.cuda.max_memory_reserved()/1048576,1),
                   blend_min=float(field.min()),blend_max=float(field.max()),blend_mean=float(field.mean()),blend_std=float(field.std()))
-    checks,changed=render_outputs(image,corrected,alpha,out,roi=roi)
+    checks,changed=render_outputs(image,corrected,alpha,out,roi=roi,
+                                 prefix='BLEND' if local_mode and not combined else 'MOTHER',
+                                 write_full=not local_mode or combined)
     report.update(status='success',checks=checks,changed_pixels=changed,
                   retouch_including_load_and_save_ms=round((time.perf_counter()-start)*1000,1),
                   generator_sha256=probe.EXPECTED_SHA,strengths=[.35,.70],output_dtype='uint8',
                   output_profile=SRGB,unload_policy='child_exit_before_next_stage')
+
+
+def local_stage(args,report):
+    import numpy as np
+    from PIL import Image
+    from retouch_candidate import SRGB
+    from retouch_local import detect_defects,defect_holes,inpaint_defects,LOCAL
+    from selection import approved_photo
+    if not args.allow_local_synthesis:error('local_consent','Локальний синтез не дозволений.')
+    image,roi=approved_photo(args.photo,args.approved_sha,args.approved_roi)
+    out=Path(args.out);crop=np.asarray(image.crop(roi))
+    with (out/'allowance.npy').open('rb') as stream:alpha=np.load(stream,allow_pickle=False,max_header_size=2048)
+    if alpha.shape!=crop.shape[:2] or alpha.dtype!=np.float32:error('alpha','Невірна захисна маска.')
+    checkpoint=args.local_checkpoint or str(Path(args.models)/'joint_20210926.pth')
+    report.update(photos_used=True,roi=list(roi),local_synthesis_consent=True,identity_marks_preserved=False,
+                  local_checkpoint_sha256=LOCAL['sha256'])
+    start=time.perf_counter()
+    if args.stage=='detect':
+        probability,info=detect_defects(crop,checkpoint,color_profile=SRGB,consent=True)
+        with (out/'DEFECT_CONFIDENCE.png').open('xb') as stream:
+            Image.fromarray(np.rint(probability*65535).astype(np.uint16)).save(stream,format='PNG')
+        holes,stats=defect_holes(probability,alpha)
+        with (out/'defect_holes.npy').open('xb') as stream:np.save(stream,holes,allow_pickle=False)
+        overlay=crop.astype(np.float32);opacity=holes[:,:,None]*.65
+        overlay=np.rint(overlay*(1-opacity)+np.array([255,50,30],np.float32)*opacity).astype(np.uint8)
+        write_png(Image.fromarray(overlay),out/'DEFECTS.png')
+        report.update(info,**stats)
+    else:
+        with (out/'defect_holes.npy').open('rb') as stream:holes=np.load(stream,allow_pickle=False,max_header_size=2048)
+        if holes.shape!=alpha.shape or not np.isfinite(holes).all() or (holes[alpha==0]!=0).any():
+            error('defect_isolation','Defect holes порушили захищену маску.')
+        # Re-run policy bounds before loading inpainting weights; no model at 0 holes.
+        if np.count_nonzero(holes)>.2*np.count_nonzero(alpha):error('defect_too_broad','Завелика маска дефектів.')
+        corrected,info=inpaint_defects(crop,holes,checkpoint,color_profile=SRGB,consent=True)
+        if not np.array_equal(corrected[holes==0],crop[holes==0]):error('local_isolation','Змінено пікселі поза локальними дефектами.')
+        with (out/'local_corrected.npy').open('xb') as stream:np.save(stream,corrected,allow_pickle=False)
+        checks,changed=render_outputs(image,corrected,alpha,out,roi=roi,prefix='LOCAL',write_full=False)
+        report.update(info,checks=checks,changed_pixels=changed)
+    import torch
+    report.update(status='success',stage_including_load_and_save_ms=round((time.perf_counter()-start)*1000,1),
+                  gpu=torch.cuda.get_device_name(),peak_allocated_mib=round(torch.cuda.max_memory_allocated()/1048576,1),
+                  unload_policy='child_exit_before_next_stage')
 
 
 def monitor_parent(alive, terminate=os._exit, interval=1):
@@ -238,7 +301,7 @@ def start_parent_guard(pid):
 def safe_diagnostic(exception,args):
     text=str(exception)
     paths=[str(ROOT),str(Path.home()),str(sys.prefix)]
-    paths += [str(getattr(args,key,'')) for key in ('photo','checkpoint','runtime','models','out')]
+    paths += [str(getattr(args,key,'')) for key in ('photo','checkpoint','local_checkpoint','runtime','models','out')]
     for path in sorted((p for p in paths if len(p)>2),key=len,reverse=True):
         text=text.replace(path,'<local-path>')
         text=text.replace(path.replace('\\','/'),'<local-path>')
@@ -249,6 +312,8 @@ def safe_diagnostic(exception,args):
 
 def child(args):
     report=report_base();report['stage']=args.stage
+    local_mode=bool(getattr(args,'allow_local_synthesis',False))
+    report.update(mode='abpn_local_and_blend_no_whitening' if local_mode else 'abpn_blend_only_no_whitening_no_inpainting',local_synthesis_consent=local_mode)
     try:
         start_parent_guard(args.parent_pid)
         probe.verify_runtime(args.runtime)
@@ -265,10 +330,16 @@ def child(args):
         elif args.stage=='download':
             path=download_parser(args.models)
             report.update(status='success',parser_sha256=PARSER_SHA,parser_bytes=path.stat().st_size)
+        elif args.stage=='download-local':
+            path=download_local(args.models,consent=local_mode,existing=args.local_checkpoint)
+            report.update(status='success',local_checkpoint_verified=True,local_checkpoint_bytes=path.stat().st_size)
         else:
             probe.offline()
-            if args.stage=='parse':parsing(args.photo,Path(args.models)/'resnet18.pt',Path(args.out),report,args.approved_sha,args.approved_roi)
-            elif args.stage=='retouch':retouch(args.photo,args.checkpoint,Path(args.out),report,args.approved_sha,args.approved_roi)
+            if args.stage in ('detect','inpaint'):local_stage(args,report)
+            elif args.stage=='parse':parsing(args.photo,Path(args.models)/'resnet18.pt',Path(args.out),report,args.approved_sha,args.approved_roi)
+            elif args.stage in ('retouch','combined'):
+                if args.stage=='combined' and not local_mode:error('local_consent','Локальний синтез не дозволений.')
+                retouch(args.photo,args.checkpoint,Path(args.out),report,args.approved_sha,args.approved_roi,local_mode,args.stage=='combined')
             else:error('stage','Невідомий етап.')
     except Exception as e:
         report.update(status='error',error_type=type(e).__name__,error_code=e.code if isinstance(e,probe.ProbeError) else 'unexpected_'+args.stage,
@@ -281,7 +352,9 @@ def main():
     parser=argparse.ArgumentParser()
     for name in ('photo','checkpoint','runtime','out'):parser.add_argument('--'+name,required=True)
     parser.add_argument('--models',default=DEFAULT_MODELS)
-    parser.add_argument('--stage',choices=['preflight','download','parse','retouch'])
+    parser.add_argument('--allow-local-synthesis',action='store_true')
+    parser.add_argument('--local-checkpoint')
+    parser.add_argument('--stage',choices=['preflight','download','download-local','parse','retouch','detect','inpaint','combined'])
     parser.add_argument('--parent-pid',type=int)
     parser.add_argument('--approved-sha')
     parser.add_argument('--approved-roi',nargs=4,type=int)
@@ -291,26 +364,38 @@ def main():
     out=Path(args.out)
     if not out.is_dir() or any(out.iterdir()):raise SystemExit('Need a NEW empty output directory')
     report=report_base();report['stages']=[]
+    report.update(local_synthesis_consent=args.allow_local_synthesis,mode='abpn_local_and_blend_no_whitening' if args.allow_local_synthesis else report['mode'])
     began=time.perf_counter()
     try:
         probe.verify_runtime(args.runtime)
         approval=None
-        for stage in ('preflight','download','parse','retouch'):
+        stages=['preflight','download']+(['download-local'] if args.allow_local_synthesis else [])+['parse','retouch']
+        if args.allow_local_synthesis:stages+=['detect','inpaint','combined']
+        for stage in stages:
             print({'preflight':'Підтвердьте обличчя мами у вікні перегляду...', 'download':'Допоміжна модель: перевірка / завантаження...',
                    'parse':'Захист обличчя мами (CPU, окремий процес)...',
-                   'retouch':'AI blend-map обличчя мами (CUDA, окремий процес)...'}[stage],flush=True)
+                   'retouch':'AI blend-map обличчя мами (CUDA, окремий процес)...',
+                   'download-local':'Local checkpoint: перевірка / завантаження 228 МБ...',
+                   'detect':'Детектор локальних дефектів (окремий CUDA-процес)...',
+                   'inpaint':'Локальне прибирання дефектів (окремий CUDA-процес)...',
+                   'combined':'Поєднання local + blend (окремий CUDA-процес)...'}[stage],flush=True)
             command=[sys.executable,'-s',str(Path(__file__).resolve()),'--stage',stage,
                      '--photo',args.photo,'--checkpoint',args.checkpoint,'--runtime',args.runtime,
                      '--models',args.models,'--out',args.out,'--parent-pid',str(os.getpid())]
-            if stage in ('parse','retouch'):
+            if args.allow_local_synthesis:command+=['--allow-local-synthesis']
+            if args.local_checkpoint:command+=['--local-checkpoint',args.local_checkpoint]
+            if stage in ('parse','retouch','detect','inpaint','combined'):
                 if not approval or not approval.get('selection_confirmed'):error('approval_missing','Вибір обличчя не підтверджений.')
                 command+=['--approved-sha',approval['approved_sha256'],'--approved-roi',*[str(v) for v in approval['approved_roi']]]
-            value=probe.run_child(command,timeout=900 if stage=='preflight' else 300 if stage=='download' else 180)
+            value=probe.run_child(command,timeout=900 if stage in ('preflight','download-local') else 300 if stage in ('download','inpaint') else 180)
             report['stages'].append(value)
             if stage=='preflight' and value['status']=='success':
                 if (value.get('selection_confirmed') is not True or not isinstance(value.get('approved_sha256'),str)
                         or len(value['approved_sha256'])!=64 or not isinstance(value.get('approved_roi'),list) or len(value['approved_roi'])!=4):
                     error('approval_missing','Вибір обличчя не підтверджено; наступні етапи заблоковані.')
+                if args.allow_local_synthesis:
+                    x0,y0,x1,y1=value['approved_roi']
+                    if (x1-x0)*(y1-y0)>4_000_000:error('local_roi_too_large','Для локального досліду виберіть голову мами до 4 Мп, не весь кадр.')
                 approval=value
                 report['roi']=value.get('approved_roi')
                 report['selection_confirmed']=value.get('selection_confirmed',False)

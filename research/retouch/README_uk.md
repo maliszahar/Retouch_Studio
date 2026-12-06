@@ -114,3 +114,16 @@ DiffRetouch/PPR10K — інший акцент: стиль, колір, експ
 ### Отримано реальний photo-retouch результат 1.0.3
 
 CPU parsing та CUDA ABPN blend-only на фото користувача нарешті успішні; усі exit/isolation checks пройдені. Отримано PNG до/35%/70%/protection. Незалежний RGB8 diff: максимальна зміна каналу лише 2/255 при 35% і 4/255 при 70%, у 90% змінених пікселів — не більше 1/255. Візуально ефект дуже слабкий; protection має прямокутні виключення, шия/ніс не покриті поточною політикою. **Execution success не є quality acceptance**: blend-only у поточному вигляді до плагіна не інтегруємо. Деталі/числа/межі: [PHOTO_QA_1.0.3_uk.md](PHOTO_QA_1.0.3_uk.md). Приватні фото не публікуються; нового ZIP для цього висновку немає.
+
+
+### Photo Test 1.1.0: реалізовано контурний захист і local-stage adapter
+
+Після QA користувач прямо попросив виконувати виправлення без проміжних зупинок на плані; необхідні уточнення ставити лише якщо вони блокують роботу. Це зафіксовано в кореневому `AGENTS.md` разом зі standing constraints.
+
+Feature boxes замінено hole-filled semantic contours + disk radius 6; erosion/feather/geometry/confidence policy збережено. У приватному geometry-only порівнянні (штучні posteriors=1) structural support 512-space збільшився з 23914 до 26575 без відкриття рис. Ніс/шия/body не оголошено готовими.
+
+Додано `retouch_local.py` та мінімальні Apache-2.0 vendor-архітектури DetectionUNet/RetouchingNet із pinned ModelScope source. Реалізовано strict weights_only loading `joint_20210926.pth`, detector 768 RGB [-1,1], upstream .35/.5 policy, allowance-clipped holes, один 512px tile +32px context за раз, точний outside-hole restore, окремі detector/inpainting/generator child processes та independent BLEND/LOCAL/combined PNG. Broad defect support >20% allowed skin відхиляється; no-defects — явний no-op без inpainting load. Whitening/ModelScope/TensorFlow/dependency updates відсутні.
+
+Local synthesis має **окрему** згоду (Windows default No) з попередженням про родимки/веснянки. Без неї немає local download або local inference. Read-only reuse вибраного/сусіднього checkpoint або consented ~228MB pinned mirror download із SHA, cap, no-overwrite і own-part cleanup. Офіційні умови ваг/тотожність mirror оригіналу напряму ще не підтверджені; Apache-2.0 code license не оголошено правами на ваги.
+
+**Нові local checkpoint forward/Windows dialog/visual quality ще не виконані в sandbox.** Це реалізований ізольований кандидат, не визнаний переможець чи Photoshop integration. Регресії: 468 passed, 2 skipped, 10 subtests +24 JS/HTTP; retouch subset119. Окремий пакет `Retouch_Photo_Test_1.1.0.zip`; плагін 2.0.35, старі ZIP, SAM/Sapiens/маски не змінено. Інструкції й source provenance: `tools/retouch_photo_test/{README_uk.md,TESTING_1.1.0_uk.md}`.

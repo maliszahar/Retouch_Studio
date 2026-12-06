@@ -128,7 +128,7 @@ def test_guard_requires_live_parent_before_starting_model():
         with pytest.raises(photo.probe.ProbeError):photo.start_parent_guard(os.getppid()+987654)
 
 
-def run_main(tmp_path,monkeypatch,fail=None,unconfirmed=False,commands=None):
+def run_main(tmp_path,monkeypatch,fail=None,unconfirmed=False,commands=None,extra=()):
     calls=[]
     monkeypatch.setattr(photo.probe,'verify_runtime',lambda *a:None)
     def run(command,timeout):
@@ -142,7 +142,7 @@ def run_main(tmp_path,monkeypatch,fail=None,unconfirmed=False,commands=None):
                 'selection_confirmed':True,'approved_sha256':'a'*64,'approved_roi':[100,100,300,300]}
     monkeypatch.setattr(photo.probe,'run_child',run)
     monkeypatch.setattr(sys,'argv',['photo_test.py','--photo','some photo.jpg','--checkpoint','some weights.pt',
-                                 '--runtime','runtime','--out',str(tmp_path)])
+                                 '--runtime','runtime','--out',str(tmp_path),*extra])
     rc=photo.main()
     return rc,calls,json.loads((tmp_path/'RESULT.txt').read_text())
 
@@ -296,3 +296,127 @@ def test_invalid_skin_probability_diagnostic_is_not_written(tmp_path,value):
     p=np.ones((512,512),np.float32);p[0,0]=value
     with pytest.raises(photo.probe.ProbeError):photo.write_skin_confidence(p,tmp_path)
     assert not list(tmp_path.iterdir())
+
+
+def test_local_download_requires_consent_before_any_io(tmp_path,monkeypatch):
+    monkeypatch.setattr(photo.urllib.request,'urlopen',lambda *a,**k:pytest.fail('no download without consent'))
+    with pytest.raises(photo.probe.ProbeError,match='згоди'):photo.download_local(tmp_path)
+    assert not list(tmp_path.iterdir())
+
+
+def test_local_download_checks_hash_reuses_cache_and_never_overwrites(tmp_path,monkeypatch):
+    import retouch_local
+    data=b'joint local checkpoint'
+    monkeypatch.setattr(retouch_local,'LOCAL',{'size':len(data),'sha256':hashlib.sha256(data).hexdigest()})
+    calls=[]
+    def download(url,timeout):calls.append(url);return io.BytesIO(data)
+    monkeypatch.setattr(photo.urllib.request,'urlopen',download)
+    path=photo.download_local(tmp_path,consent=True)
+    assert path.name=='joint_20210926.pth' and path.read_bytes()==data
+    assert photo.download_local(tmp_path,consent=True)==path and calls==[photo.LOCAL_URL]
+    path.write_bytes(b'foreign file')
+    with pytest.raises(photo.probe.ProbeError):photo.download_local(tmp_path,consent=True)
+    assert path.read_bytes()==b'foreign file' and len(calls)==1
+
+
+def test_local_explicit_checkpoint_is_read_only_no_download(tmp_path,monkeypatch):
+    import retouch_local
+    data=b'joint';original=tmp_path/'original.pth';original.write_bytes(data)
+    monkeypatch.setattr(retouch_local,'LOCAL',{'size':len(data),'sha256':hashlib.sha256(data).hexdigest()})
+    monkeypatch.setattr(photo.urllib.request,'urlopen',lambda *a,**k:pytest.fail('reuse local file'))
+    assert photo.download_local(tmp_path/'unused',consent=True,existing=original)==original
+    assert not (tmp_path/'unused').exists() and original.read_bytes()==data
+
+
+def test_local_pipeline_networks_are_sequential_children_with_bound_source(tmp_path,monkeypatch):
+    commands=[]
+    rc,calls,out=run_main(tmp_path,monkeypatch,commands=commands,extra=['--allow-local-synthesis'])
+    assert rc==0 and calls==['preflight','download','download-local','parse','retouch','detect','inpaint','combined']
+    assert out['local_synthesis_consent'] is True and out['mode']=='abpn_local_and_blend_no_whitening'
+    for command in commands:
+        assert '--allow-local-synthesis' in command
+        stage=command[command.index('--stage')+1]
+        if stage in ('parse','retouch','detect','inpaint','combined'):
+            assert command[command.index('--approved-sha')+1]=='a'*64
+            assert command[command.index('--approved-roi')+1:command.index('--approved-roi')+5]==['100','100','300','300']
+    assert out['all_child_exits_confirmed'] is True and out['quality_validated'] is False
+
+
+def test_detector_failure_never_runs_inpainting_or_combined(tmp_path,monkeypatch):
+    rc,calls,out=run_main(tmp_path,monkeypatch,fail='detect',extra=['--allow-local-synthesis'])
+    assert rc==1 and calls[-1]=='detect' and 'inpaint' not in calls and 'combined' not in calls
+    assert out['status']=='error'
+
+
+def test_render_comparison_prefix_keeps_original_files_and_bitwise_isolation(tmp_path):
+    rgb=np.full((200,200,3),120,np.uint8);image=Image.fromarray(rgb)
+    corrected=np.full((128,128,3),180,np.uint8);alpha=np.ones((128,128),np.float32);alpha[:30]=0
+    for prefix in ('BLEND','LOCAL','MOTHER'):
+        checks,_=photo.render_outputs(image,corrected,alpha,tmp_path,roi=(0,0,128,128),prefix=prefix,write_full=prefix=='MOTHER')
+        assert all(checks.values())
+        assert np.array_equal(np.asarray(Image.open(tmp_path/(prefix+'_70.png')))[:30],rgb[:30,:128])
+    assert len(list(tmp_path.glob('*.png')))==7
+
+
+def test_unconfirmed_inpainting_exit_blocks_next_model(tmp_path,monkeypatch):
+    rc,calls,out=run_main(tmp_path,monkeypatch,fail='inpaint',unconfirmed=True,extra=['--allow-local-synthesis'])
+    assert rc==1 and calls[-1]=='inpaint' and 'combined' not in calls
+    assert out['all_child_exits_confirmed'] is False
+
+
+def test_local_downloader_cleans_only_its_partial_on_wrong_hash(tmp_path,monkeypatch):
+    import retouch_local
+    data=b'joint'
+    monkeypatch.setattr(retouch_local,'LOCAL',{'size':4,'sha256':'0'*64})
+    keep=tmp_path/'unrelated.part';keep.write_bytes(b'keep')
+    monkeypatch.setattr(photo.urllib.request,'urlopen',lambda *a,**k:io.BytesIO(data))
+    with pytest.raises(photo.probe.ProbeError):photo.download_local(tmp_path,consent=True)
+    assert list(tmp_path.iterdir())==[keep] and keep.read_bytes()==b'keep'
+
+
+def test_package_contains_local_architectures_and_explicit_consent_windows_ui():
+    files=package.payload()
+    for name in ('retouch_local.py','retouch_vendor/detection_unet_in.py','retouch_vendor/inpainting_unet.py','retouch_vendor/gconv.py'):
+        assert name in files
+    ps=files['start_photo_test.ps1'].decode('utf-8-sig')
+    assert 'MessageBoxDefaultButton]::Button2' in ps and '--allow-local-synthesis' in ps and '@localArgs' in ps
+    assert 'retouch-skin-compare-1.0.0' in ps
+    assert 'родимки' in ps and 'joint_20210926.pth' in ps
+
+
+def test_local_files_flow_to_combined_from_raw_local_roi_not_slider_output(tmp_path,monkeypatch):
+    import retouch_local,retouch_candidate,selection
+    rgb=np.full((180,180,3),100,np.uint8);source=Image.fromarray(rgb);roi=(20,20,148,148)
+    monkeypatch.setattr(selection,'approved_photo',lambda *a:(source,roi))
+    alpha=np.ones((128,128),np.float32);alpha[:10]=0;alpha[40:60,50:70]=.4
+    with (tmp_path/'allowance.npy').open('wb') as stream:np.save(stream,alpha,allow_pickle=False)
+    fake_cuda=NS(get_device_name=lambda:'test fake CUDA',max_memory_allocated=lambda:0,max_memory_reserved=lambda:0)
+    monkeypatch.setitem(sys.modules,'torch',NS(cuda=fake_cuda,__version__='mock-not-real-inference'))
+    generator_inputs=[]
+    def blend(crop,*a,**kwargs):
+        generator_inputs.append(crop.copy())
+        return np.full(crop.shape,.5,np.float32) # neutral blend
+    monkeypatch.setattr(retouch_candidate,'infer_blend_map',blend)
+    probability=np.zeros((128,128),np.float32);probability[45:50,55:60]=.9
+    monkeypatch.setattr(retouch_local,'detect_defects',lambda *a,**k:(probability,{'network':'mock-detector'}))
+    def synth(crop,holes,*a,**k):
+        corrected=crop.copy();corrected[holes>0]=200
+        return corrected,{'network':'mock-inpainting','model_ran':True}
+    monkeypatch.setattr(retouch_local,'inpaint_defects',synth)
+    args=NS(allow_local_synthesis=True,photo='photo',approved_sha='a'*64,approved_roi=list(roi),
+            out=str(tmp_path),local_checkpoint='joint',models=str(tmp_path),stage='detect')
+    photo.retouch('photo','weights',tmp_path,{},'a'*64,list(roi),local_mode=True)
+    report={};photo.local_stage(args,report)
+    assert report['detected_pixels']==25 and (tmp_path/'DEFECTS.png').is_file()
+    args.stage='inpaint';report={};photo.local_stage(args,report)
+    assert report['status']=='success' and all(report['checks'].values())
+    report={};photo.retouch('photo','weights',tmp_path,report,'a'*64,list(roi),local_mode=True,combined=True)
+    assert report['status']=='success' and all(report['checks'].values())
+    assert len(generator_inputs)==2
+    assert (generator_inputs[0]==100).all() and (generator_inputs[1][45:50,55:60]==200).all()
+    # Raw local target was used for combined, NOT LOCAL_70 already multiplied by .4*.7.
+    local70=np.asarray(Image.open(tmp_path/'LOCAL_70.png'))
+    combined70=np.asarray(Image.open(tmp_path/'MOTHER_70.png'))
+    assert np.array_equal(local70,combined70) and (combined70[45:50,55:60]==128).all()
+    assert np.array_equal(np.asarray(Image.open(tmp_path/'BLEND_70.png')),rgb[20:148,20:148])
+    assert source.tobytes()==rgb.tobytes()

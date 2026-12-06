@@ -19,7 +19,7 @@ function Test-SkinRuntime([string]$folder) {
         ((Get-Content -LiteralPath $cfg -Raw) -match 'include-system-site-packages\s*=\s*false'))
 }
 try {
-    Write-Host 'Retouch Photo Test 1.0.3 — пробна AI-ретуш обличчя мами на погодженому фото.'
+    Write-Host 'Retouch Photo Test 1.1.0 — пробна AI-ретуш обличчя мами на погодженому фото.'
     Write-Host 'Пакети не встановлюються. Перше завантаження BiSeNet: близько 55 МБ з GitHub автора. Фото нікуди не надсилається.'
     $answer = [System.Windows.Forms.MessageBox]::Show(
         "Перед перевіркою закрийте Photoshop і вікно Skin Compare.`r`nЗупиніть локальний рушій через STOP_LOCAL_ENGINE.bat у папці плагіна.`r`nНе запускайте інші AI-тести одночасно.`r`n`r`nТест лише читає наявне середовище Skin Compare; нічого не встановлює.`r`nДодатково буде завантажено BiSeNet (~55 МБ) з GitHub yakhyo/face-parsing для дослідницького захисту очей/губ/брів.`r`nОпис і умови: https://github.com/yakhyo/face-parsing (код MIT, дані CelebAMask-HQ мають окремі умови).`r`nЗавантажувати й продовжити?",
@@ -56,6 +56,35 @@ try {
         if ($file.ShowDialog() -ne [System.Windows.Forms.DialogResult]::OK) { throw 'Файл ваг не вибрано. Моделі не запускалися.' }
         $checkpoint = $file.FileName
     } finally { $file.Dispose() }
+    $stage = 'local_synthesis_consent'
+    $localArgs = @()
+    $localConsent = [System.Windows.Forms.MessageBox]::Show(
+        "Додати окреме нейромережеве прибирання локальних дефектів?`r`n`r`nЦе НЕ тільки вирівнювання тону: модель синтезує пікселі та може зачепити родимки/веснянки. Їх збереження не гарантовано. Результат буде лише в окремих PNG для порівняння, оригінал не зміниться.`r`n`r`nПотрібні додаткові ваги joint_20210926.pth (~228 МБ). Джерело: GitHub aoguai/skin-retouching-onnxruntime; оригінальна модель: modelscope.cn/models/damo/cv_unet_skin_retouching_torch/summary. Умови ваг окремі від Apache-2.0 коду; тотожність офіційному checkpoint не підтверджена. Продовжуйте лише якщо умови джерела дозволяють ваше використання.`r`n`r`nТАК — окремо дозволяю локальний синтез і використання цих ваг для досліду.`r`nНІ — лише виправлені контури та попередній blend-only режим, без нового синтезу/ваг.",
+        'Окрема згода: локальний синтез', [System.Windows.Forms.MessageBoxButtons]::YesNo,
+        [System.Windows.Forms.MessageBoxIcon]::Warning, [System.Windows.Forms.MessageBoxDefaultButton]::Button2)
+    if ($localConsent -eq [System.Windows.Forms.DialogResult]::Yes) {
+        $localArgs = @('--allow-local-synthesis')
+        $siblingLocal = Join-Path (Split-Path $checkpoint -Parent) 'joint_20210926.pth'
+        $cachedLocal = 'D:\model AI fotoshop\retouch_photo_test_1.0.0\joint_20210926.pth'
+        if (Test-Path -LiteralPath $siblingLocal -PathType Leaf) {
+            $localArgs += @('--local-checkpoint', $siblingLocal)
+        } elseif (-not (Test-Path -LiteralPath $cachedLocal -PathType Leaf)) {
+            $where = [System.Windows.Forms.MessageBox]::Show(
+                "Ваги joint_20210926.pth не знайдено поруч із generator або в кеші.`r`nТАК — завантажити з указаного GitHub-джерела після підтвердження фото (228 МБ, SHA перевіряється).`r`nНІ — вибрати вже завантажений joint_20210926.pth.`r`nСКАСУВАТИ — зупинити тест до моделей.",
+                'Ваги локального етапу', [System.Windows.Forms.MessageBoxButtons]::YesNoCancel)
+            if ($where -eq [System.Windows.Forms.DialogResult]::Cancel) { throw 'Тест скасовано до моделей.' }
+            if ($where -eq [System.Windows.Forms.DialogResult]::No) {
+                $localPicker = New-Object System.Windows.Forms.OpenFileDialog
+                $localPicker.Title = 'Виберіть joint_20210926.pth (не pytorch_model.pt)'
+                $localPicker.Filter = 'Local checkpoint (*.pth)|*.pth'
+                $localPicker.CheckFileExists = $true
+                try {
+                    if ($localPicker.ShowDialog() -ne [System.Windows.Forms.DialogResult]::OK) { throw 'Локальні ваги не вибрано. Тест скасовано.' }
+                    $localArgs += @('--local-checkpoint', $localPicker.FileName)
+                } finally { $localPicker.Dispose() }
+            }
+        }
+    }
     $stage = 'photo_selection'
     $photoPicker = New-Object System.Windows.Forms.OpenFileDialog
     $photoPicker.Title = 'Виберіть своє локальне оригінальне фото мами з дитиною'
@@ -72,16 +101,16 @@ try {
     $env:PYTHONDONTWRITEBYTECODE = '1'
     $runtime = Join-Path $testDir 'runtime'
     $python = Join-Path $runtime 'venv\Scripts\python.exe'
-    Write-Host 'Спочатку підтвердьте обличчя мами у вікні з фото. Потім parsing (CPU) і ретуш (CUDA).'
+    Write-Host 'Підтвердьте обличчя мами. Далі окремі послідовні процеси parsing / blend / detector / inpainting / combined (локальні етапи лише за згодою).'
     $stage = 'python_process'
-    & $python -s (Join-Path $root 'photo_test.py') --photo $photo --checkpoint $checkpoint --runtime $runtime --out $resultDir
+    & $python -s (Join-Path $root 'photo_test.py') --photo $photo --checkpoint $checkpoint --runtime $runtime --out $resultDir @localArgs
     $rc = $LASTEXITCODE
     if (-not (Test-Path -LiteralPath $report -PathType Leaf)) { throw 'Python не створив звіт. Можлива помилка запуску Python/DLL.' }
 } catch {
     # A shareable text result even if Python/runtime selection failed. Do not
     # copy paths, environment variables or raw PowerShell tracebacks into it.
     if (-not (Test-Path -LiteralPath $report)) {
-        $body = [ordered]@{tool='Retouch Photo Test'; version='1.0.3'; status='error';
+        $body = [ordered]@{tool='Retouch Photo Test'; version='1.1.0'; status='error';
             stage=$stage; error_code='windows_launcher'; message_uk='Не вдалося запустити перевірку. Надішліть RESULT.txt та знімок цього вікна.';
             packages_installed=$false; photos_used=$false; weights_uploaded=$false; quality_validated=$false}
         $body | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $report -Encoding UTF8
@@ -89,7 +118,7 @@ try {
     Write-Host ('ПОМИЛКА: ' + $_.Exception.Message) -ForegroundColor Yellow
 } finally {
     Write-Host ''
-    Write-Host 'Прикріпіть RESULT.txt, BEFORE.png, MOTHER_35.png, MOTHER_70.png та PROTECTION.png із папки, що відкриється.' -ForegroundColor Cyan
+    Write-Host 'Надішліть RESULT.txt, MOTHER_70.png і PROTECTION.png. Для локального режиму також LOCAL_70.png, BLEND_70.png та DEFECTS.png.' -ForegroundColor Cyan
     Write-Host 'Сам pytorch_model.pt і ZIP передавати НЕ ПОТРІБНО.'
     Write-Host $report
     Start-Process explorer.exe -ArgumentList ('"' + $resultDir + '"')

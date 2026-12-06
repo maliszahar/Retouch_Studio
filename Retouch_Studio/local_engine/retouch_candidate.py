@@ -132,6 +132,39 @@ def feature_layout(components):
     return None
 
 
+def fill_mask_holes(mask):
+    """Fill only enclosed holes, never the rectangle around a facial feature."""
+    mask=np.asarray(mask,dtype=bool)
+    if not mask.any():return mask.copy()
+    yy,xx=np.nonzero(mask)
+    y0,y1=max(0,int(yy.min())-1),min(mask.shape[0],int(yy.max())+2)
+    x0,x1=max(0,int(xx.min())-1),min(mask.shape[1],int(xx.max())+2)
+    patch=mask[y0:y1,x0:x1];h,w=patch.shape
+    outside=np.zeros_like(patch);todo=[]
+    for y,x in ([(0,x) for x in range(w)]+[(h-1,x) for x in range(w)]+
+                [(y,0) for y in range(h)]+[(y,w-1) for y in range(h)]):
+        if not patch[y,x] and not outside[y,x]:outside[y,x]=True;todo.append((y,x))
+    while todo:
+        y,x=todo.pop()
+        for ny,nx in ((y-1,x),(y+1,x),(y,x-1),(y,x+1)):
+            if 0<=ny<h and 0<=nx<w and not patch[ny,nx] and not outside[ny,nx]:
+                outside[ny,nx]=True;todo.append((ny,nx))
+    filled=mask.copy();filled[y0:y1,x0:x1]=~outside
+    return filled
+
+
+def disk_dilate(mask,radius):
+    """Euclidean disk, not axis-aligned boxes; numpy/Pillow-only runtime."""
+    mask=np.asarray(mask,dtype=bool);h,w=mask.shape
+    if type(radius) is not int or not 0<=radius<=32:raise ValueError('Invalid disk radius')
+    padded=np.pad(mask,radius);out=np.zeros_like(mask)
+    for dy in range(-radius,radius+1):
+        for dx in range(-radius,radius+1):
+            if dx*dx+dy*dy<=radius*radius:
+                out|=padded[radius+dy:radius+dy+h,radius+dx:radius+dx+w]
+    return out
+
+
 def face_allowance(probabilities, output_shape):
     """Conservative *experimental* frontal-face guard from 19-way probabilities.
 
@@ -158,12 +191,13 @@ def face_allowance(probabilities, output_shape):
     # Presence is NOT a permission to retouch a feature. Even a weak argmax
     # feature must be protected. Requiring p>=.9 here wrongly rejected genuine
     # real-photo brows/eyes. Structural support and confidence are separate.
-    evidence={"guard_version":"semantic_geometry_v3_weighted_skin",
+    evidence={"guard_version":"semantic_contours_v4_weighted_skin",
               "skin_zero_at_or_below":.5,"skin_full_weight_at":.95,
               "skin_seed_confidence":.95,"skin_min_seed_pixels":512,
               "skin_confidence_mode":"smoothstep_050_095_clipped_inward",
               "feature_presence":"argmax_connected_components_not_posterior_090",
-              "feature_stats":{},"protected_box_margin_512":6}
+              "feature_stats":{},"protection_shape":"hole_filled_semantic_contours_disk_margin",
+              "protected_contour_margin_512":6}
     for i in required:
         where=labels==i
         evidence["feature_stats"][str(i)]={
@@ -186,14 +220,15 @@ def face_allowance(probabilities, output_shape):
         return blank,{**evidence,"status":"skipped","reason":"implausible_feature_layout","layout_error":bad_layout}
     if np.count_nonzero(strong_skin) < 512:
         return blank, {**evidence,"status":"skipped", "reason":"insufficient_confident_face_skin"}
-    # Extra hard protection around complete feature boxes (including spaces
-    # between uncertain feature pixels), not only argmax feature pixels.
-    for component in components.values():
-        x0,y0,x1,y1=component["box"]
-        safe[max(0,y0-6):min(512,y1+6),max(0,x0-6):min(512,x1+6)]=False
+    # Protect actual semantic contours + enclosed skin holes, with a ROUND
+    # margin. The former bounding boxes removed valid cheek skin in rectangles.
+    features=np.isin(labels,(2,3,4,5,10,11,12,13))
+    protected=disk_dilate(fill_mask_holes(features),6)
+    safe&=~protected
+    evidence["protected_contour_pixels_512"]=int(np.count_nonzero(protected))
     safe[:4,:] = False; safe[-4:,:] = False
     safe[:,:4] = False; safe[:,-4:] = False
-    evidence["structural_skin_after_feature_boxes"]=int(np.count_nonzero(safe))
+    evidence["structural_skin_after_feature_contours"]=int(np.count_nonzero(safe))
     image = Image.fromarray(safe.astype(np.uint8)*255)
     # Erode SEMANTIC support, not sparse p>=.95 islands. Confidence is a
     # separately attenuating weight; it cannot open a protected feature.

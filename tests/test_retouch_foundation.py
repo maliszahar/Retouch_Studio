@@ -326,3 +326,31 @@ def test_resized_weight_keeps_low_confidence_hole_at_zero():
     low=np.asarray(Image.fromarray((p[1]<=.5).astype(np.uint8)).resize((620,740),Image.Resampling.NEAREST))>0
     assert info['status']=='candidate_only' and a.any()
     assert not a[low].any()
+
+
+def test_contour_protection_keeps_cheek_skin_in_former_eye_box_corners():
+    p=probabilities();old=p[4]>0;p[:,old]=0;p[1,old]=1
+    y,x=np.indices((512,512));eye=((x-147)/50)**2+((y-200)/25)**2<=1
+    p[:,eye]=0;p[4,eye]=1
+    a,info=candidate.face_allowance(p,(512,512))
+    assert info['status']=='candidate_only'
+    assert info['protection_shape']=='hole_filled_semantic_contours_disk_margin'
+    assert a[175,97]>.1 # inside old eye BOX, well outside actual eye + round margin
+    assert not a[eye].any() and not a[200,94:202].any()
+    assert 'protected_box_margin_512' not in info
+
+
+def test_contour_hole_fill_protects_enclosed_holes_but_not_open_concavities():
+    ring=np.zeros((25,25),bool);ring[5:20,5:20]=True;ring[8:17,8:17]=False
+    filled=candidate.fill_mask_holes(ring)
+    assert filled[12,12] and not filled[3,3]
+    ring[5:9,11:14]=False # open channel to the background
+    opened=candidate.fill_mask_holes(ring)
+    assert not opened[12,12] and np.array_equal(opened,ring)
+
+
+def test_disk_margin_is_round_not_an_axis_aligned_square():
+    mask=np.zeros((15,15),bool);mask[7,7]=True
+    grown=candidate.disk_dilate(mask,3)
+    assert grown[7,10] and grown[9,9] and not grown[10,10]
+    assert grown.sum()==29 and np.array_equal(candidate.disk_dilate(mask,0),mask)
