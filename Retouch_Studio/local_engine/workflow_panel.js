@@ -214,7 +214,7 @@ function createPeoplePanel(api) {
   async function job(op, s, extra, accept) {
     const gen = generation;
     assertSession(s, gen);
-    const labels = {skin:"Шкіра · Sapiens2 · CUDA · окремий процес…",skin_edit:"Виправлення ШКІРИ · ласо…",foreground:"Пошук загальної маски · BiRefNet…",
+    const labels = {retouch_prepare:"Ретуш: автоматичний пошук обличчя…",retouch_parse:"Ретуш: захист очей, брів і губ · CPU…",retouch_detect:"ModelScope: пошук дефектів · CUDA…",retouch_inpaint:"ModelScope: локальна ретуш · CUDA…",retouch_blend:"ModelScope ABPN · CUDA…",retouch_finish:"Ретуш: native композиція / пом'якшення CPU…",skin:"Шкіра · Sapiens2 · CUDA · окремий процес…",skin_edit:"Виправлення ШКІРИ · ласо…",foreground:"Пошук загальної маски · BiRefNet…",
       sam31:"Розділення людей · SAM 3.1 (перевірка / завантаження / CUDA)…", edit:"Редагування маски · ласо…"};
     activity(labels[op] || "Обробка…");
     updateProgress(0, null);
@@ -429,7 +429,10 @@ function createPeoplePanel(api) {
         : "Окремий шар за загальною маскою: до розділення вона може містити кількох людей";
     }
 
+    show("workflowSingle", hasGeneral && !hasVariant && phase === "auto" && !s.general.empty);
     const skin=s && s.skinForSelected();
+    show("nativeRetouchGroup", !!p && phase!=="auto");
+    ["retouchMode","retouchAmount","retouchConsent","retouchPickParser","retouchPickGenerator","retouchPickLocal"].forEach(id=>setEnabled(id,!busy && !pendingJob));
     show("workflowSkin",!!p && !p.empty && phase!=="auto");
     show("workflowSkinModelLabel",!!p && !p.empty && phase!=="auto");
     show("workflowSkinToggle",!!skin && phase!=="auto");
@@ -691,6 +694,11 @@ function createPeoplePanel(api) {
     await runSeparate(s);
   });
 
+  if($("workflowSingle"))bind("workflowSingle", async s=>{
+    saveSettings();s.useGeneralAsSingle();syncSlidersForPerson(s.person());
+    await generateSkin(s);
+  });
+
   bind("cutoutLayerButton", async s => {
     const person = s && (s.people().length ? s.person() : s.general);
     if (!person || !person.mask || person.empty) throw new Error("Оберіть людину з непорожньою маскою.");
@@ -699,7 +707,7 @@ function createPeoplePanel(api) {
     notify("Створено окремий шар людини з прозорим фоном. Зелена маска у шар не потрапляє.");
   });
 
-  if($("workflowSkin"))bind("workflowSkin",async s=>{
+  async function generateSkin(s) {
     const p=s.person();if(!p || p.empty)throw new Error("Оберіть людину з непорожньою маскою.");
     const before={id:p.id,mask:p.mask};saveSettings();
     const skinModel=$("workflowSkinModel") && $("workflowSkinModel").value || "sapiens2_1b";
@@ -709,7 +717,8 @@ function createPeoplePanel(api) {
       log(`ШКІРА: людина ${s.selected+1}; ${result.skin_info && result.skin_info.model_name || skinModel}; CUDA; процес завершено, пам’ять моделі звільнено; окрема маска, без ретуші.`);
       notify("Sapiens2 завершила аналіз і вивантажена з пам’яті. Блакитне — окрема маска шкіри, без ретушування фото.");
     });
-  });
+  }
+  if($("workflowSkin"))bind("workflowSkin",generateSkin);
   if($("workflowSkinToggle"))bind("workflowSkinToggle",s=>s.toggleSkin());
   if($("workflowSkinEdit"))bind("workflowSkinEdit",async s=>{
     const p=s.person(),skin=s.skinForSelected();if(!p || !skin)throw new Error("Спершу виділіть шкіру.");
@@ -886,6 +895,15 @@ function createPeoplePanel(api) {
       const target = markerAt(point);
       return target ? select(target.index) : false;
     },
+    retouchSelected() { return action(async s=>{
+      if(!api.retouch)throw new Error("Немає native ретуші у цій збірці");
+      const gen=generation;
+      const result=await api.retouch({session:s,run:async(op,extra)=>{
+        let result;await job(op,s,extra,value=>{result=value;});assertSession(s,gen);return result;
+      },validate:()=>assertSession(s,gen)});
+      s.skinVisible=false;s.visible=false;
+      notify(result.zero ? "ДО: сила 0%, нових шарів немає." : "ПІСЛЯ: окремий шар у Photoshop. Кнопка ДО/ПІСЛЯ перемикає цю людину.");
+    }); },
     hasSessionMask() { const s = state(); return !!(s && s.general); },
     resetAll() {
       const s = state(), oldJob = pendingJob, previous = activeCompletion;

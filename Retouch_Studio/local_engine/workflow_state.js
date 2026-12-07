@@ -180,6 +180,15 @@ class WorkflowState {
        людини + цифри. Перейти в «select» — лише при кліку по цифрі. */
     this.phase = "auto";
   }
+  useGeneralAsSingle() {
+    if (!this.general || this.general.empty || !this.general.mask) throw new Error("Спершу потрібна непорожня загальна маска.");
+    if (Object.keys(this.variants).length) throw new Error("Люди вже визначені. Маски не замінено.");
+    this.confirmGeneral();
+    this.addVariant("SINGLE", {people:[{...this.general, head:this.general.head || {x:.45,y:.2,w:.1,h:.1}}]});
+    this.select(0);
+    // Explicit user declaration. No SAM call, mask rewrite or inferred profile.
+    this.variant().singleDeclared = true;
+  }
   choose(model) {
     this.skinVisible = false;
     this.reviewVisible = false;

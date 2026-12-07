@@ -7,6 +7,7 @@ by malysh
 from contextlib import contextmanager
 from perf_trace import clean_event
 from model_lifecycle import MODELS as MODEL_RESOURCES
+from retouch_runtime import STAGES as RETOUCH_STAGES
 import json
 import inspect
 import queue
@@ -18,7 +19,7 @@ import threading
 import time
 import uuid
 
-VERSION = "2.0.35"
+VERSION = "2.0.36"
 ROOT = Path(__file__).resolve().parent.parent
 WORKER = Path(__file__).with_name("people_worker.py")
 SAM31_WORKER = Path(__file__).with_name("sam31_worker.py")
@@ -126,7 +127,7 @@ def reap_worker(process):
 
 def execute(payload, progress=None, cancel_event=None, timeout_seconds=None, timing=None):
     """A model child MUST exit before another model can acquire this lease."""
-    if payload.get("op") not in ("foreground", "instances", "sam31", "skin"):
+    if payload.get("op") not in ("foreground", "instances", "sam31", "skin") + RETOUCH_STAGES:
         return _execute(payload, progress, cancel_event, timeout_seconds, timing)
     if payload.get("op") == "skin":
         from sapiens_runtime import DEFAULT_MODEL, select_model
@@ -142,7 +143,7 @@ def execute(payload, progress=None, cancel_event=None, timeout_seconds=None, tim
 def _execute(payload, progress=None, cancel_event=None, timeout_seconds=None, timing=None):
     """Bounded pipes with a deadline independent of stdout and a cancellable worker."""
     op = payload.get("op")
-    if op not in ("foreground", "instances", "sam31", "edit", "skin", "skin_edit"):
+    if op not in ("foreground", "instances", "sam31", "edit", "skin", "skin_edit") + RETOUCH_STAGES:
         raise ValueError("Невідома операція")
     cancel_event = cancel_event or threading.Event()
     deadline = time.monotonic() + (timeout_seconds if timeout_seconds is not None else (3600 if op in ("edit", "skin_edit") else 900 if op == "sam31" else 300))
@@ -164,7 +165,21 @@ def _execute(payload, progress=None, cancel_event=None, timeout_seconds=None, ti
     with timed("bridge.environment_discovery_and_probe"):
         env = worker_env()
         worker = WORKER
-        if op == "skin":
+        if op in RETOUCH_STAGES:
+            from retouch_runtime import resolve, paths
+            # Skin Compare has torch/Pillow but NO OpenCV requirement. Geometry
+            # detection alone uses the existing OpenCV model environment.
+            if op == "retouch_prepare":
+                python = discover_python("model", cancel_event=cancel_event, deadline=deadline)
+                weights = paths()
+            else:
+                selected, weights = resolve()
+                python = selected["python"]
+            worker = Path(__file__).with_name("retouch_worker.py")
+            env.pop("PYTHONHOME", None)
+            env.pop("PYTHONPATH", None)
+            env["RS_RETOUCH_WEIGHTS"] = json.dumps({k:str(v) for k,v in weights.items()})
+        elif op == "skin":
             from sapiens_runtime import resolve_runtime
             selected = resolve_runtime()
             python, worker = selected["python"], SAPIENS_WORKER
@@ -348,14 +363,14 @@ class Jobs:
             return {"ok": True, "complete": complete}
 
     def start(self, payload):
-        if payload.get("op") not in ("foreground", "instances", "sam31", "edit", "skin", "skin_edit"):
+        if payload.get("op") not in ("foreground", "instances", "sam31", "edit", "skin", "skin_edit") + RETOUCH_STAGES:
             raise ValueError("Невідома операція")
         work = dict(payload)
         with self.lock:
             self._expire()
             if any(v["state"] in ("running", "cancelling") for v in self.jobs.values()):
                 raise ValueError("Попереднє завдання ще працює. Закрийте ласо або дочекайтеся моделі.")
-            if not work.get("jpeg"):
+            if not work.get("jpeg") and (work.get("op") not in RETOUCH_STAGES or work.get("op") == "retouch_prepare"):
                 photo_id = str(work.get("photo_id") or "")
                 entry = self.photos.get(photo_id)
                 if not entry or "jpeg" not in entry:

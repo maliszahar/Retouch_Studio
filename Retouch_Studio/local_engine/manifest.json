@@ -1,8 +1,8 @@
 {
   "manifestVersion": 5,
-  "id": "ua.agentmode.retouchstudio",
-  "name": "Retouch Studio",
-  "version": "2.0.35",
+  "id": "ua.agentmode.retouchstudio.retouchlab",
+  "name": "Retouch Studio Retouch Lab",
+  "version": "2.0.36",
   "main": "index.html",
   "requiredPermissions": {
     "network": {

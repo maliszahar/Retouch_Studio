@@ -347,7 +347,8 @@ const { createPeoplePanel, profilePreset } = require(path.join(ENGINE, "workflow
   assert(!cssNoComments.includes(":not("), "UXP не підтримує :not()");
   assert.match(manifest.version, /^2\.0\.\d+$/);
   assert(mainJs.includes(`const BUILD_VERSION = "${manifest.version}";`));
-  assert(mainJs.includes("РЕТУШ ЗУПИНЕНО"));
+  assert(mainJs.includes("await peoplePanel.retouchSelected()"));
+  assert(mainJs.includes("createRetouchController"));
   assert(mainJs.includes("Ctrl+-") || mainJs.includes("ctrlKey")); // зум Ctrl+-/Ctrl+.
 
   console.log("OK: SAM31 panel route, four markers, lasso, profiles, settings, reset and removed RTMDet switches");

@@ -2,7 +2,7 @@
 <html lang="uk">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Retouch Studio 2.0.29</title><link rel="stylesheet" href="styles.css">
+<title>Retouch Studio 2.0.36</title><link rel="stylesheet" href="styles.css">
 </head>
 <body>
   <main class="launcher launcher-mini">
@@ -45,10 +45,28 @@
         </section>
         <aside class="settings">
           <div id="engineDownBar" class="engine-down-bar" style="display:none"><span id="engineDownText" aria-live="polite"></span></div>
+          <section id="nativeRetouchGroup" class="group" style="display:none">
+            <h2>Ретуш обличчя · тест у Photoshop</h2>
+            <label>Модель / спосіб
+              <select id="retouchMode">
+                <option value="soft_local" selected>ModelScope Local + пом'якшення CPU</option>
+                <option value="abpn">ModelScope ABPN · тільки blend</option>
+                <option value="soft">Пом'якшення CPU · не AI</option>
+              </select>
+            </label>
+            <label>Сила <select id="retouchAmount"><option value="0">0% · ДО</option><option value="0.35">35%</option><option value="0.7" selected>70%</option><option value="1">100%</option></select></label>
+            <label><input id="retouchConsent" type="checkbox">Дозволяю Local синтез дефектів; умови ваг дозволяють мій дослід. Родимки/веснянки можуть змінитися.</label>
+            <p class="hint">Вибери модель і натисни нижню кнопку Застосувати вибрану модель. Обчислення з оригіналу, не поверх попередньої ретуші. ДО/ПІСЛЯ - верхня кнопка. Зараз тест лише фронтального обличчя, не всього тіла. Старі повзунки ефектів не керують цим тестом. RGB8/16 sRGB, автоматична ROI до 1.5 Мп.</p>
+            <button id="retouchPickParser" class="tool">Вказати наявний resnet18.pt · захист</button>
+            <button id="retouchPickLocal" class="tool">Вказати joint_20210926.pth · Local</button>
+            <button id="retouchPickGenerator" class="tool">Вказати pytorch_model.pt · ABPN</button>
+            <p class="hint">Наявні ваги, без перевстановлення або автоматичного завантаження. Джерело ModelScope: modelscope.cn/models/damo/cv_unet_skin_retouching_torch/summary; умови ваг окремі від ліцензії коду. Не підтверджуй дозвіл, якщо умови не з'ясовані. Інші моделі ще не підключені.</p>
+          </section>
           <section id="peopleWorkflow" class="group">
-            <h2>Люди · маски та шкіра 2.0.35</h2>
+            <h2>Люди · маски та шкіра 2.0.36</h2>
             <p id="workflowStatus">Завантажую фото…</p>
             <button id="workflowResume" class="tool" style="display:none">Продовжити очікування завдання</button>
+            <button id="workflowSingle" class="tool" style="display:none" title="Я підтверджую: на фото одна людина. Загальна маска стає маскою цієї людини, без SAM.">Одна людина · виділити шкіру</button>
             <button id="workflowSeparate" class="tool" style="display:none">SAM 3.1 · розділити людей (до 4)</button>
             <div id="workflowDiagnosticNotice" class="workflow-readout">Розділення також порівнює автоматичні рамки тією самою моделлю, не замінюючи основних масок. Карти — лише в пам’яті. Фото на диск не записується.</div>
             <div id="workflowDiagnostics" style="display:none">
@@ -107,7 +125,7 @@
           </div></section>
         </aside>
       </div>
-      <div class="bottom-bar"><span id="canvasMessage" class="canvas-message">Оберіть людину на фото</span><span id="resolutionInfo">Фото не змінено</span><span class="spacer"></span><button id="cutoutLayerButton" class="tool" disabled title="Створити окремий шар із пікселями вибраної людини та прозорим фоном">Шар виділеного</button><button id="cancelButton" class="tool" title="Скинути маску й ручні правки поточного сеансу, повернутися до початку">Скасувати всі дії</button><button id="applyButton" class="apply" style="background-color:transparent;border-width:0;box-shadow:none" title="Ефекти ретуші ще не підключено до маски людини">Ретуш ще не підключено</button></div>
+      <div class="bottom-bar"><span id="canvasMessage" class="canvas-message">Оберіть людину на фото</span><span id="resolutionInfo">Фото не змінено</span><span class="spacer"></span><button id="cutoutLayerButton" class="tool" disabled title="Створити окремий шар із пікселями вибраної людини та прозорим фоном">Шар виділеного</button><button id="cancelButton" class="tool" title="Скинути маску й ручні правки поточного сеансу, повернутися до початку">Скасувати всі дії</button><button id="applyButton" class="apply" style="background-color:transparent;border-width:0;box-shadow:none" title="Експеримент: вибрана модель на захищеному обличчі, окремим шаром">Застосувати вибрану модель</button></div>
       <div id="settingsDrawer" class="log-drawer">
         <div class="log-drawer-head"><span>Налаштування</span><span class="spacer"></span><button id="closeSettingsButton" class="tool">Закрити</button></div>
         <div class="settings-drawer-body">

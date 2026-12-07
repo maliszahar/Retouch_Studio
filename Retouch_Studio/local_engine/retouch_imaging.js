@@ -91,7 +91,7 @@ function createRetouchImaging({imaging, modal, currentDocument, createLayer, rev
       snapshots.add(snapshot);
       return snapshot;
     },
-    async writeNewLayer({source, roi, renderedRGB, effectAlpha, personId, amount, validateCurrent}) {
+    async writeNewLayer({source, roi, renderedRGB, effectAlpha, personId, amount, validateCurrent, onWritten}) {
       if (normalBlendMode === undefined || normalBlendMode === null) throw new Error("Потрібна Photoshop constants.BlendMode.NORMAL");
       if (!source || !snapshots.has(source)) throw new Error("Немає живого native оригіналу цього сеансу");
       const b = bounds(roi,source), w=b.right-b.left, h=b.bottom-b.top;
@@ -148,6 +148,7 @@ function createRetouchImaging({imaging, modal, currentDocument, createLayer, rev
           }
           validateCurrent(); docCheck(source);
           layer.visible=true;
+          if (onWritten) await onWritten(layer);
           return layer;
         } catch (error) {
           try { await layer.delete(); }

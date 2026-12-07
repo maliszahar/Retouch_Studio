@@ -832,8 +832,8 @@ def retouch_skin(pixels, width, height, faces_in, strength=35):
 # Photoshop кожен повзунок керував opacity свого шару (див. main.js).
 # moles=0 ЗА ЗАМОВЧУВАННЯМ → родинки ЗАЛИШАЮТЬСЯ (користувач сам вмикає їх прибирання).
 
-ENGINE_VERSION = "2.0.35"
-ENGINE_BUILD = "2.0.35"   # мітка збірки: панель звіряє її зі своєю (build-версія)
+ENGINE_VERSION = "2.0.36"
+ENGINE_BUILD = "2.0.36"   # мітка збірки: панель звіряє її зі своєю (build-версія)
 DEBUG_DUMP = os.environ.get("RS_DEBUG_DUMP", "") == "1"   # дамп фото на диск ТІЛЬКИ за явним дозволом
 PIPELINE_LOCK = MODEL_RESOURCES.lock   # 1.6.7: ThreadingHTTPServer + спільні моделі → серіалізуємо важкі запити
 _MP_TASK_DET = None                # кеш mediapipe task-детектора (створюється один раз)
@@ -1612,6 +1612,9 @@ class Handler(BaseHTTPRequestHandler):
                 "startup_state": "ready" if DEVICE_READY and np is not None and cv2 is not None else "starting",
                 "workflow_device": "CPU / CUDA",  # BiRefNet/ONNX CPU; SAM/Sapiens2 short-lived CUDA child
                 "skin_models": ["sapiens2_1b", "sapiens2_04b"],
+                "retouch_modes": ["soft_local", "abpn", "soft"],
+                "retouch_scope": "experimental_frontal_face_native",
+                "retouch_photoshop_validated": False,
                 "model_idle_unload_sec": MODEL_IDLE_UNLOAD_SEC,
                 "model_execution": "sequential_process_exit_before_next_job",
                 "startup_error": None if np is not None and cv2 is not None else "Відсутні numpy / OpenCV у середовищі рушія",
@@ -1690,6 +1693,13 @@ class Handler(BaseHTTPRequestHandler):
             return
         finally:
             self.connection.settimeout(self.timeout)
+        if path == "/workflow/retouch_config":
+            try:
+                from retouch_runtime import configure
+                self._json(200, configure(json.loads(self._request_body.decode("utf-8"))))
+            except (ValueError, TypeError, OSError) as error:
+                self._json(400, {"ok": False, "error": str(error)})
+            return
         if path == "/workflow/mask_pixels":
             try:
                 if length <= 0 or length > self.MAX_BODY:

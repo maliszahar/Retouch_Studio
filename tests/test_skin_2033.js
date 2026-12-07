@@ -36,7 +36,7 @@ function harness(overrides={}){
    rect:()=>({left:10,top:10,width:100,height:100}),viewport:()=>({w:250,h:200}),
    capture:async()=>{captures++;return overrides.capture?overrides.capture():{jpeg:'abc',width:100,height:100};},
    ready:async()=>overrides.ready?overrides.ready():undefined,endpoint:()=>'',timeout:p=>p,
-   cutout:async(...args)=>cutouts.push(args),snapshot:()=>({sliders:{}}),restore:()=>{}});
+   retouch:overrides.retouch,cutout:async(...args)=>cutouts.push(args),snapshot:()=>({sliders:{}}),restore:()=>{}});
  return {panel,$,calls,notices,logs,cutouts,setDoc:d=>current=d,setOpen:x=>opened=x,
    counts:()=>({captures,starts,uploads})};
 }
@@ -97,5 +97,22 @@ function harness(overrides={}){
  h2.$('workflowSkin').click();await settle();assert(h2.$('workflowSkin').disabled);assert(h2.$('workflowSkinModel').disabled);
  s2.person().mask='NEW_PERSON';gate.resolve();await settle();assert.equal(s2.skinForSelected(),null);
  assert(h2.notices.some(n=>n.includes('застарілу шкіру')));
+ // 2.0.36: single-person button goes straight to skin, NEVER calls SAM.
+ const h3=harness({request:async url=>url.endsWith('/poll')?{state:'done',result:{...mask,kind:'skin',mask:'SINGLE_SKIN'}}:undefined,retouch:async({session,run,validate})=>{
+   validate();assert.equal(session.person().mask,'GENERAL');
+   assert(h3.$('retouchMode').disabled);await run('retouch_finish',{mode:'soft'});return {changed:1};
+ }});
+ const s3=h3.panel.getState();s3.jpeg='abc';s3.setGeneral({...mask,head:person.head});h3.panel.render();
+ assert.equal(h3.$('workflowSingle').style.display,'block');
+ h3.$('workflowSingle').click();await settle();
+ assert.equal(s3.people().length,1);assert.equal(s3.person().mask,'GENERAL');assert.equal(s3.model,'SINGLE');
+ assert.deepStrictEqual(h3.calls.filter(c=>c.url.endsWith('/start')).map(c=>c.data.op),['skin']);assert.equal(h3.$('workflowSkin').style.display,'block');
+ assert.equal(s3.skinForSelected().mask,'SINGLE_SKIN');
+ assert.equal(h3.$('workflowSeparate').style.display,'none');
+ s3.person().profile='woman';s3.person().confirmed=true;
+ s3.acceptSkin({...mask,kind:'skin'}, {id:s3.person().id,mask:s3.person().mask});
+ await h3.panel.retouchSelected();
+ assert(h3.calls.some(c=>c.data.op==='retouch_finish'));assert.equal(s3.skinVisible,false);assert.equal(s3.visible,false);
+ assert.equal(h3.$('retouchMode').disabled,false);
  console.log('2.0.33 panel: original person cutout, cyan preview/toggle, existing skin lasso, Cancel/failure/stale isolation OK');
 })().catch(e=>{console.error(e);process.exitCode=1;});

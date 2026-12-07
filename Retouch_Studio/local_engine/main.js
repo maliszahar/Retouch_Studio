@@ -25,13 +25,13 @@ let currentDocument = null;
 let previewImage = null;          // {width, height} джерела прев’ю
 /* НОМЕР ЗБІРКИ: виден у заголовку вікна і в чіпі рушія — щоб завжди було
    видно, яка збірка встановлена (легко перевірити перед відкатом на стару). */
-const BUILD_VERSION = "2.0.35";
+const BUILD_VERSION = "2.0.36";
 let peoplePanel = null;
 let previewDocId = null;
 // Новий протокол масок потребує відповідного рушія.
-// 2.0.35 requires native-resolution additive proposals from the worker.
-// Older engines only provide diagnostic previews; do not silently accept them.
-const COMPATIBLE_ENGINE_BUILDS = ["2.0.35"];
+// 2.0.36 requires native additions plus the isolated retouch-stage protocol.
+// Do not silently send native retouch jobs to an older engine.
+const COMPATIBLE_ENGINE_BUILDS = ["2.0.36"];
 let originalPreviewURI = null;    // dataURI/BlobURL оригіналу (ДО ретуші)
 let retouchedPreviewURI = null;   // dataURI композита з шарами ретуші (ПІСЛЯ)
 let previewIsRetouched = false;   // що зараз показано у вікні плагіна
@@ -400,11 +400,11 @@ function updateEngineUi() {
     apply.disabled = false;
     const s = peoplePanel && peoplePanel.getState ? peoplePanel.getState() : null;
     const ready = localEngineReady && !!s && s.canRetouch();
-    apply.textContent = localEngineReady ? "Ретуш ще не підключено" : "Перевірити рушій";
+    apply.textContent = localEngineReady ? "Застосувати вибрану модель" : "Перевірити рушій";
     apply.title = ready
-      ? "Маску підтверджено; ретуш шкіри ще не підключено. Можна створити шар виділеного."
+      ? "Вибрана модель: захищене фронтальне обличчя, окремий native шар"
       : (localEngineReady
-          ? "Ретуш шкіри ще не підключено. Для окремого прозорого шару натисніть «Шар виділеного»."
+          ? "Одна людина або SAM, виділіть шкіру, виберіть профіль і підтвердьте людину"
           : "Рушій не відповідає. НАЖМИ — перевірю ще раз і підкажу, як перезапустити без перезавантаження Photoshop.");
   }
   const testBtn = $("testDocButton");
@@ -1670,11 +1670,9 @@ function gatherPaintedZones() {
   return rects.slice(0, 8);
 }
 
-/* Тимчасова зупинка: колишній вибір прямокутної ділянки не відділяв
-   інших людей. Поки немає перевіреної маски людини, пікселі не записуємо. */
+/* Experimental mask-bound native retouch. The former rectangle-only path stays disabled. */
 async function retouchSkinTest() {
-  diag("РЕТУШ ЗУПИНЕНО: очікуємо на точне виділення людини замість прямокутної області.");
-  toast("Ретуш тимчасово недоступна: підключення ефектів до маски людини ще не завершено. Можна створити шар виділеного.");
+  if (peoplePanel) await peoplePanel.retouchSelected();
 }
 
 /* ---------- До / Після: показати або приховати шар результату ---------- */
@@ -1724,6 +1722,17 @@ function scheduleRetouchPreviewRefresh() {
 
 async function toggleCompare() {
   const doc = getDocument();
+  const session = peoplePanel && peoplePanel.getState();
+  if (session && nativeRetouch.hasResult(session)) {
+    if (peoplePanel.isBusy()) { toast("Дочекайтеся завершення завдання"); return; }
+    try {
+      const visible=await nativeRetouch.compare(session);
+      await refreshRetouchPreview(doc,true);
+      $("canvasMessage").textContent=visible ? "ПІСЛЯ · вибрана людина" : "ДО · ретуш вибраної людини прихована";
+      toast(visible ? "ПІСЛЯ: вибрана модель показана" : "ДО: ретуш цієї людини прихована");
+    } catch(error) { toast(errorText(error)); }
+    return;
+  }
   if (!doc || !lastRetouchLayers.length) {
     toast("Спершу зробіть «Ретуш шкіри» — тоді «До / Після» перемкне оригінал ↔ результат.");
     return;
@@ -2077,17 +2086,6 @@ $("findFacesButton").addEventListener("click", () => {
 $("applyButton").addEventListener("click", () => {
   if (peoplePanel && peoplePanel.isBusy()) { toast("Дочекайтеся завершення поточної операції."); return; }
   if (!localEngineReady) { recoverEngine(); return; }   // «Перевірити рушій» = перевірка/відновлення рушія
-  const s = peoplePanel && peoplePanel.getState ? peoplePanel.getState() : null;
-  if (!s || !s.canRetouch()) {
-    // Ретуш ще не готова — посилаємо на те, що потрібно зробити, замість «недоступна».
-    if (!s || !s.people().length) {
-      toast("Спершу знайдіть людей: відкрийте фото, потім оберіть цифру людини.");
-    } else {
-      toast("Ретуш шкіри ще не підключено. Доступне створення шару виділеного.");
-    }
-    openLogDrawer();
-    return;
-  }
   retouchSkinTest();
 });
 /* 2.0.3: збільшення/зменшення з ярукою, як у Photoshop — Ctrl+- і Ctrl+. (Ctrl+=). */
@@ -2438,16 +2436,48 @@ try {
 
 
 /* 2.0.3: окремий модуль процесу; старе ласо та пензель не замінюємо. */
+function nativeHistory(doc) {
+  const state=doc && doc.activeHistoryState;
+  const id=state && (state.id !== undefined ? state.id : state._id);
+  if(!Number.isInteger(id))throw new Error("Photoshop не надав ID історії. Native ретуш не записує пікселі без перевірки оригіналу.");
+  return id;
+}
+const nativeRetouch=require("./retouch_controller.js").createRetouchController({
+  imaging,modal:ensureModal,currentDocument:getDocument,createLayer:createPixelLayer,history:nativeHistory,
+  isRGBDocument:doc=>doc.mode===require("photoshop").constants.DocumentMode.RGB,
+  normalBlendMode:require("photoshop").constants.BlendMode.NORMAL
+});
+for(const [id,kind] of [["retouchPickParser","parser"],["retouchPickLocal","local"],["retouchPickGenerator","generator"]]) {
+  $(id).addEventListener("click",async()=>{
+    if(peoplePanel && peoplePanel.isBusy())return;
+    try {
+      const file=await require("uxp").storage.localFileSystem.getFileForOpening({types:kind==="local"?["pth"]:["pt"],allowMultiple:false});
+      if(!file)return;
+      await ensureEngineReady();
+      const response=await fetch(`${engineUrl}/workflow/retouch_config`,{method:"POST",headers:{"Content-Type":"text/plain"},body:JSON.stringify({kind,path:file.nativePath})});
+      const data=JSON.parse(await response.text());if(!response.ok || !data.ok)throw new Error(data.error || "Не збережено шлях ваг");
+      const session=peoplePanel && peoplePanel.getState();if(session)session.retouchWeightRevision=(session.retouchWeightRevision || 0)+1;
+      toast("Шлях збережено. SHA-256 перевірятиметься перед запуском. Модель не перевстановлюється.");
+    } catch(error) {toast(errorText(error));}
+  });
+}
 peoplePanel = require("./workflow_panel.js").createPeoplePanel({
   $, doc:getDocument, clear:hardClearChildren, notify:toast, log:diag,
   workspaceOpen:isWorkspaceOpen,
-  documentIds:() => Array.from(app.documents).map(document => document.id),
+  documentIds:() => { const ids=Array.from(app.documents).map(document=>document.id); nativeRetouch.closeMissing(ids); return ids; },
   rect:() => lastPhotoRect, viewport:frameSize, positions:faceChipPositions,
   ready:ensureEngineReady, endpoint:() => engineUrl, snapshot:collectSettingsSnapshot,
   restore:applySettingsSnapshot, timeout:withTimeout,
   engineReady:() => localEngineReady,
   activity:text => setWorkspaceActivity("workflow", text),
   cutout:createSelectedPersonLayer,
+  retouch:async options=>{
+    nativeRetouch.closeMissing(Array.from(app.documents).map(d=>d.id));
+    const result=await nativeRetouch.apply({...options,mode:$("retouchMode").value,amount:Number($("retouchAmount").value),consent:$("retouchConsent").checked});
+    await refreshRetouchPreview(getDocument(),true);
+    $("canvasMessage").textContent=result.zero ? "ДО · сила 0%" : "ПІСЛЯ · вибрана модель; ДО/ПІСЛЯ зверху";
+    return result;
+  },
   openLog:openLogDrawer,
   capture:async (docId, trace) => {
     let image = null;
@@ -2459,6 +2489,8 @@ peoplePanel = require("./workflow_panel.js").createPeoplePanel({
         if (trace) trace.record("photoshop.modal_wait", modalEntered-modalBegan);
         if (!getDocument() || getDocument().id !== docId) throw new Error("Документ змінився. Повторіть дію.");
         const document = getDocument();
+        let sourceHistory=null;
+        try { sourceHistory=nativeHistory(document); } catch (_) { /* Mask-only workflow must still work. */ }
         if (Number(document.width) * Number(document.height) > 40000000) throw new Error("Ліміт цієї збірки — 40 Мп.");
         // Повний растр лише в пам'яті, щоб ласо мало справжні пікселі при зумі.
         const read = () => imaging.getPixels({documentID:docId, colorSpace:"RGB", componentSize:8, applyAlpha:true});
@@ -2474,7 +2506,7 @@ peoplePanel = require("./workflow_panel.js").createPeoplePanel({
         return {jpeg, width:image.width, height:image.height,
           sourceBounds:result.sourceBounds ? {left:result.sourceBounds.left, top:result.sourceBounds.top,
             right:result.sourceBounds.right, bottom:result.sourceBounds.bottom} : {left:0, top:0},
-          documentWidth:Number(getDocument().width), documentHeight:Number(getDocument().height)};
+          documentWidth:Number(getDocument().width), documentHeight:Number(getDocument().height), sourceHistory};
       }, "Retouch Studio · читання фото для маски");
     } finally {
       if (image) {

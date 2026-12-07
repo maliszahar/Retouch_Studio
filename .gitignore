@@ -23,3 +23,6 @@ tools/skin_compare/runtime/
 tools/skin_compare/results/
 
 Retouch_Studio/local_engine/sapiens_config.json
+
+Retouch_Studio/local_engine/retouch_config.json
+Retouch_Studio/local_engine/retouch_config.json.tmp
