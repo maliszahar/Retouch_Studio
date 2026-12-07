@@ -97,22 +97,84 @@ function harness(overrides={}){
  h2.$('workflowSkin').click();await settle();assert(h2.$('workflowSkin').disabled);assert(h2.$('workflowSkinModel').disabled);
  s2.person().mask='NEW_PERSON';gate.resolve();await settle();assert.equal(s2.skinForSelected(),null);
  assert(h2.notices.some(n=>n.includes('застарілу шкіру')));
- // 2.0.36: single-person button goes straight to skin, NEVER calls SAM.
+ // 2.0.37: the actual skin button is available on GENERAL, no alternate button/marker.
  const h3=harness({request:async url=>url.endsWith('/poll')?{state:'done',result:{...mask,kind:'skin',mask:'SINGLE_SKIN'}}:undefined,retouch:async({session,run,validate})=>{
    validate();assert.equal(session.person().mask,'GENERAL');
    assert(h3.$('retouchMode').disabled);await run('retouch_finish',{mode:'soft'});return {changed:1};
  }});
  const s3=h3.panel.getState();s3.jpeg='abc';s3.setGeneral({...mask,head:person.head});h3.panel.render();
- assert.equal(h3.$('workflowSingle').style.display,'block');
- h3.$('workflowSingle').click();await settle();
+ assert.equal(h3.$('workflowSkin').style.display,'block');
+ assert.equal(h3.$('workflowSkin').disabled,false);
+ assert.equal(h3.$('workflowSkinModelLabel').style.display,'block');
+ h3.$('workflowSkin').click();await settle();
  assert.equal(s3.people().length,1);assert.equal(s3.person().mask,'GENERAL');assert.equal(s3.model,'SINGLE');
  assert.deepStrictEqual(h3.calls.filter(c=>c.url.endsWith('/start')).map(c=>c.data.op),['skin']);assert.equal(h3.$('workflowSkin').style.display,'block');
  assert.equal(s3.skinForSelected().mask,'SINGLE_SKIN');
  assert.equal(h3.$('workflowSeparate').style.display,'none');
- s3.person().profile='woman';s3.person().confirmed=true;
- s3.acceptSkin({...mask,kind:'skin'}, {id:s3.person().id,mask:s3.person().mask});
+ s3.person().profile='woman';
+ const singleSkin=s3.skinForSelected(),singleMask=s3.person().mask;
+ h3.$('workflowConfirm').click();await settle();
+ assert(s3.canRetouch());assert.equal(s3.phase,'retouch');
+ assert.strictEqual(s3.skinForSelected(),singleSkin,'confirmation must NOT discard generated SINGLE skin');
+ assert.equal(s3.person().mask,singleMask);
+ assert(h3.$('workflowStatus').textContent.includes('Застосувати вибрану модель'));
+ assert(!h3.notices.some(n=>n.includes('ретуш ще не підключено')));
  await h3.panel.retouchSelected();
  assert(h3.calls.some(c=>c.data.op==='retouch_finish'));assert.equal(s3.skinVisible,false);assert.equal(s3.visible,false);
  assert.equal(h3.$('retouchMode').disabled,false);
+ // No mask yet: button is visible, labelled and disabled, never disappears.
+ const waiting=harness();waiting.panel.render();
+ assert.equal(waiting.$('workflowSkin').style.display,'block');assert.equal(waiting.$('workflowSkin').disabled,true);
+ const empty=waiting.panel.getState();empty.setGeneral({...mask,empty:true});waiting.panel.render();
+ assert.equal(waiting.$('workflowSkin').style.display,'block');assert.equal(waiting.$('workflowSkin').disabled,true);
+
+ // Actual foreground completion must reveal/enable the skin path before ANY SAM/marker click.
+ const foreground=harness({request:async url=>url.endsWith('/poll')?{state:'done',result:{...mask,head:person.head}}:undefined});
+ await foreground.panel.autoDetect();
+ assert.equal(foreground.panel.getState().person(),null);
+ assert.equal(foreground.$('workflowSkin').style.display,'block');assert.equal(foreground.$('workflowSkin').disabled,false);
+ assert(foreground.$('workflowSkin').textContent.includes('одна людина'));
+ assert.deepStrictEqual(foreground.calls.filter(c=>c.url.endsWith('/start')).map(c=>c.data.op),['foreground']);
+
+ // Actual SAM completion with one person selects 1 automatically, never requires a marker.
+ let currentOp='';
+ const one=harness({request:async(url,data)=>{
+   if(url.endsWith('/start')){currentOp=data.op;return {job_id:'one'};}
+   if(url.endsWith('/poll'))return {state:'done',result:currentOp==='sam31'?{people:[person]}:{...mask,kind:'skin',mask:'ONE_SKIN'}};
+ }});
+ const oneState=one.panel.getState();oneState.jpeg='abc';oneState.setGeneral({...mask,head:person.head});
+ one.$('workflowSeparate').click();await settle();
+ assert.equal(oneState.phase,'select');assert.equal(oneState.selected,0);assert.equal(oneState.person().confirmed,false);
+ assert.equal(oneState.person().profile,'unknown');assert.equal(one.$('workflowSkin').disabled,false);
+ const oneMask=oneState.person().mask,oneId=oneState.person().id;
+ one.$('workflowSkin').click();await settle();
+ assert.equal(oneState.person().mask,oneMask);assert.equal(oneState.person().id,oneId);
+ assert.equal(oneState.skinForSelected().mask,'ONE_SKIN');
+ assert.deepStrictEqual(one.calls.filter(c=>c.url.endsWith('/start')).map(c=>c.data.op),['sam31','skin']);
+
+ // Cached single result still in auto: skin action selects it, no fabricated person/rewritten mask.
+ const cached=harness({request:async url=>url.endsWith('/poll')?{state:'done',result:{...mask,kind:'skin'}}:undefined});
+ const cachedState=cached.panel.getState();cachedState.jpeg='abc';cachedState.setGeneral(mask);cachedState.confirmGeneral();
+ cachedState.addVariant('SAM31',{people:[person]});cached.panel.render();assert.equal(cachedState.phase,'auto');
+ assert.equal(cached.$('workflowSkin').disabled,false);cached.$('workflowSkin').click();await settle();
+ assert.equal(cachedState.phase,'select');assert.equal(cached.calls.find(c=>c.data.op==='skin').data.mask,'PERSON');
+
+ // Multiple people: visible but disabled until real selection. No fallback to GENERAL/all people.
+ const many=harness();const manyState=many.panel.getState();manyState.jpeg='abc';manyState.setGeneral(mask);manyState.confirmGeneral();
+ manyState.addVariant('SAM31',{people:[person,{...person,mask:'BOY'}]});many.panel.render();
+ assert.equal(many.$('workflowSkin').style.display,'block');assert.equal(many.$('workflowSkin').disabled,true);
+ const multiBefore=JSON.stringify(manyState.people());many.$('workflowSkin').click();await settle();
+ assert.equal(many.calls.length,0);assert.equal(JSON.stringify(manyState.people()),multiBefore);
+ assert(many.notices.some(n=>n.includes('вибери цифру')));
+ const fs=require('fs');const html=fs.readFileSync(require('path').join(__dirname,'../Retouch_Studio/local_engine/index.html'),'utf8');
+ // Confirmation without skin tells the real missing prerequisite, not a disconnected stub.
+ const missing=harness();const ms=missing.panel.getState();ms.setGeneral(mask);ms.useGeneralAsSingle();ms.person().profile='woman';
+ missing.$('workflowConfirm').click();await settle();
+ assert(missing.notices.some(n=>n.includes('Натисни Виділити шкіру')));
+ assert(missing.$('workflowStatus').textContent.includes('непорожня маска шкіри'));
+ assert(!html.includes('Ретуш ще не підключено'));
+ assert(!html.includes('Виділення шкіри та ретуш ще недоступні'));
+ assert(/id="workflowSkin"[^>]*disabled/.test(html));assert(!/id="workflowSkin"[^>]*display:none/.test(html));
+ assert(html.indexOf('id="workflowSkin"')<html.indexOf('id="workflowSeparate"'),'skin action must be ABOVE split, not behind its diagnostics');
  console.log('2.0.33 panel: original person cutout, cyan preview/toggle, existing skin lasso, Cancel/failure/stale isolation OK');
 })().catch(e=>{console.error(e);process.exitCode=1;});

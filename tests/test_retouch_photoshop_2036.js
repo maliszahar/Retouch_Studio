@@ -16,8 +16,11 @@ function fixture(depth=8){
  s.useGeneralAsSingle();assert.strictEqual(s.person().mask,general.mask);assert.strictEqual(s.displayMask().mask,general.mask);
  assert.equal(s.phase,'select');assert(s.generalConfirmed);assert.equal(s.person().profile,'unknown');
  assert.throws(()=>s.useGeneralAsSingle());
- s.person().profile='woman';s.person().confirmed=true;
+ s.person().profile='woman';
  s.acceptSkin({...mask('SKIN'),kind:'skin'},{id:s.person().id,mask:s.person().mask});
+ const accepted=s.skinForSelected();s.confirmPerson();
+ assert.strictEqual(s.skinForSelected(),accepted,'real SINGLE -> skin -> profile -> confirm -> native retouch path');
+ assert(s.canRetouch());
  const Type=depth===16?Uint16Array:Uint8Array,source=new Type(128*128*3).fill(depth===16?33333:130);
  const original=source.slice(),doc={id:1,width:128,height:128,rev:10,layers:[{id:1}]};
  let active=doc,serial=1,captures=0,disposed=0;const calls=[],writes=[];

@@ -364,8 +364,18 @@ function createPeoplePanel(api) {
   const STATUS = {
     auto: "А · Авто-пошук: знайдені люди, зелена маска на всіх. Оберіть цифру, щоб працювати з людиною.",
     select: "Б/В · Обранна людина. Оберіть профіль або виправте маску у ласо.",
-    retouch: "Г · Людину підтверджено. Доступний «Шар виділеного»; ретуш шкіри ще не підключено."
+    retouch: "Людину підтверджено. Перевір маску шкіри й вибери спосіб у блоці Ретуш обличчя · тест у Photoshop."
   };
+
+  function retouchStep(s) {
+    const p=s && s.person();
+    if(!p)return "Спочатку вибери людину або натисни Виділити шкіру · одна людина.";
+    if(!s.hasProfile(p))return "Вибери профіль людини вручну, потім підтвердь маску.";
+    if(!p.confirmed)return "Підтвердь маску людини перед тестовою ретушшю.";
+    const skin=s.skinForSelected();
+    if(!skin || skin.empty)return "Людину підтверджено. Натисни Виділити шкіру; для ретуші потрібна непорожня маска шкіри.";
+    return "Маски готові до тесту. Вибери модель / спосіб і натисни Застосувати вибрану модель. Результат - окремий шар, ДО/ПІСЛЯ зверху.";
+  }
 
   // Новий img на кожну іншу маску; не покладаємося на replaceChild у UXP.
   // Старий вузол ховаємо явно, навіть якщо його видалення мовчки не спрацювало.
@@ -429,15 +439,27 @@ function createPeoplePanel(api) {
         : "Окремий шар за загальною маскою: до розділення вона може містити кількох людей";
     }
 
-    show("workflowSingle", hasGeneral && !hasVariant && phase === "auto" && !s.general.empty);
     const skin=s && s.skinForSelected();
     show("nativeRetouchGroup", !!p && phase!=="auto");
     ["retouchMode","retouchAmount","retouchConsent","retouchPickParser","retouchPickGenerator","retouchPickLocal"].forEach(id=>setEnabled(id,!busy && !pendingJob));
-    show("workflowSkin",!!p && !p.empty && phase!=="auto");
-    show("workflowSkinModelLabel",!!p && !p.empty && phase!=="auto");
+    // The SAME skin button exists before SAM/markers. A general mask is used
+    // only when the user explicitly clicks its one-person-labelled action.
+    const generalSkin = !!(hasGeneral && !hasVariant && s.general.mask && !s.general.empty);
+    const personSkin = !!(p && !p.empty && (single || phase!=="auto"));
+    const skinReady = generalSkin || personSkin;
+    show("workflowSkin",true);
+    show("workflowSkinModelLabel",true);
+    if($("workflowSkin")) {
+      $("workflowSkin").textContent=generalSkin ? "Виділити шкіру · одна людина" : "Виділити шкіру · Sapiens2";
+      $("workflowSkin").title=generalSkin
+        ? "Якщо на фото ОДНА людина, натисни тут: використати загальну маску і відразу виділити шкіру, без SAM та вибору цифри. Якщо людей кілька, спочатку Розділити людей."
+        : (skinReady ? "Шкіра вибраної людини. Для єдиної людини вибір цифри не потрібен."
+          : (hasVariant ? "Вибери цифру людини після розділення." : "Дочекайся непорожньої загальної маски BiRefNet."));
+    }
     show("workflowSkinToggle",!!skin && phase!=="auto");
     show("workflowSkinEdit",!!skin && phase!=="auto");
-    ["workflowSkin","workflowSkinModel","workflowSkinToggle","workflowSkinEdit"].forEach(id=>setEnabled(id,!busy && !pendingJob && !resetInFlight));
+    ["workflowSkin","workflowSkinModel"].forEach(id=>setEnabled(id,skinReady && !busy && !pendingJob && !resetInFlight));
+    ["workflowSkinToggle","workflowSkinEdit"].forEach(id=>setEnabled(id,!busy && !pendingJob && !resetInFlight));
     if($("workflowSkinToggle"))$("workflowSkinToggle").textContent=s && s.skinVisible ? "Повернути маску людини" : "Показати шкіру · блакитне";
     show("workflowSkinInfo",!!p && phase!=="auto");
     if($("workflowSkinInfo"))$("workflowSkinInfo").textContent=skin
@@ -445,11 +467,14 @@ function createPeoplePanel(api) {
         "Фото НЕ ретушується. Очі, брови й борода ще не захищені автоматично. Губи виключені класами моделі, це не окремий захист обличчя. «Шар виділеного» як і раніше вирізає людину, не шкіру."
       : "Sapiens2 1B або 0.4B: наявні ваги й середовище Skin Compare, без повторного встановлення. RGB усього кадру → шкіра тільки в межах вибраної людини. SAM і Sapiens2 працюють по черзі й вивантажуються після завдання; інші моделі — після 60 с простою. Без ретушування.";
 
+    const nextStep = generalSkin
+      ? "Одна людина: натисни Виділити шкіру. Кілька людей: спочатку Розділити людей."
+      : (single && phase==="auto" ? "Єдина людина: натисни Виділити шкіру, вибір цифри не потрібен." : (phase==="retouch" ? retouchStep(s) : (s ? STATUS[phase] : STATUS.auto)));
     // Текст стану
     $(`workflowStatus`).textContent = busy
       ? "Працюю… Якщо відкрито ласо: Ctrl+S повертає маску у плагін, закриття — запитає про зміни."
-      : (s ? STATUS[phase] : "А · Авто-пошук: знайдені люди, зелена маска на всіх.");
-    $(`stepsPill`).textContent = busy ? "Очікування моделі / ласо" : (s ? STATUS[phase] : STATUS.auto);
+      : nextStep;
+    $(`stepsPill`).textContent = busy ? "Очікування моделі / ласо" : nextStep;
 
     /* --- Верхні кнопки роботи з масками: з'являються за станом --- */
     // Разділити людей — кнопка з'являється, якщо є загальна маска, але людей ще не розділено
@@ -634,7 +659,7 @@ function createPeoplePanel(api) {
       s.setGeneral(result);
       if (result.empty) { s.markDetectFailed(); notify("Загальна маска порожня — натисніть «Виправити маску» для ласо."); return; }
       render();
-      notify("Загальна маска готова — зелена маска на всіх. Натисніть «Разділити людей».");
+      notify("Загальна маска готова. Одна людина: натисни Виділити шкіру. Кілька людей: спочатку Розділити людей.");
     });
   }
 
@@ -645,12 +670,14 @@ function createPeoplePanel(api) {
     await job("sam31", s, {mask:s.general.mask, diagnostics:true, box_experiment:true, addition_proposals:true}, inst => {
       s.confirmGeneral();
       s.addVariant("SAM31", inst);
+      if(s.people().length===1) { s.select(0); syncSlidersForPerson(s.person()); }
       const readout = diagnosticReadout(inst.diagnostics, null, s.people());
       if (readout.summary) log("ПЕРЕВІРКА РАМОК: " + readout.summary);
       render();
       showMarkers(true);
-      notify(inst.people.length
-        ? `SAM 3.1: знайдено ${inst.people.length}. Ліміт — 4. Перевірте кількість і руки; оберіть цифру. Якщо когось пропущено — додайте у ласо.`
+      notify(inst.people.length===1
+        ? "Знайдено одну людину: вибрано автоматично. Натисни Виділити шкіру, цифру вибирати не потрібно."
+        : inst.people.length ? `SAM 3.1: знайдено ${inst.people.length}. Ліміт - 4. Перевірте кількість і руки; оберіть цифру. Якщо когось пропущено - додайте у ласо.`
         : "Людей не знайдено. Натисніть «Додати людину вручну» для ласо.");
     });
   }
@@ -694,11 +721,6 @@ function createPeoplePanel(api) {
     await runSeparate(s);
   });
 
-  if($("workflowSingle"))bind("workflowSingle", async s=>{
-    saveSettings();s.useGeneralAsSingle();syncSlidersForPerson(s.person());
-    await generateSkin(s);
-  });
-
   bind("cutoutLayerButton", async s => {
     const person = s && (s.people().length ? s.person() : s.general);
     if (!person || !person.mask || person.empty) throw new Error("Оберіть людину з непорожньою маскою.");
@@ -708,6 +730,14 @@ function createPeoplePanel(api) {
   });
 
   async function generateSkin(s) {
+    if(!s)throw new Error("Відкрийте фото.");
+    if(!s.variant()) {
+      s.useGeneralAsSingle();syncSlidersForPerson(s.person());
+    } else if(s.people().length===1 && s.phase==="auto") {
+      s.select(0);syncSlidersForPerson(s.person());
+    } else if(s.phase==="auto") {
+      throw new Error("Після розділення кількох людей спочатку вибери цифру людини.");
+    }
     const p=s.person();if(!p || p.empty)throw new Error("Оберіть людину з непорожньою маскою.");
     const before={id:p.id,mask:p.mask};saveSettings();
     const skinModel=$("workflowSkinModel") && $("workflowSkinModel").value || "sapiens2_1b";
@@ -772,9 +802,7 @@ function createPeoplePanel(api) {
     try {
       s.confirmPerson();
       syncSlidersForPerson(s.person());
-      notify(s.canRetouch()
-        ? "Людину підтверджено. Доступний «Шар виділеного»; ретуш ще не підключено."
-        : "Оберіть профіль людини, щоб включити ретуш.");
+      notify(retouchStep(s));
     } catch (error) {
       notify(error.message);
     }

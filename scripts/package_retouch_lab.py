@@ -1,4 +1,4 @@
-"""2.0.36 experimental plugin: frozen allowlist + explicit retouch additions.
+"""2.0.37 experimental plugin: frozen allowlist + explicit retouch additions.
 
 No directory walk over user data, no weights/env/config/private photos. Older
 ZIP/CCX files are never overwritten. The Lab has a separate Photoshop ID.
@@ -11,7 +11,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 ENGINE = ROOT/'Retouch_Studio/local_engine'
-VERSION = '2.0.36'
+VERSION = '2.0.37'
 ADDITIONS = (
     'retouch_controller.js', 'retouch_imaging.js', 'retouch_state.js',
     'retouch_runtime.py', 'retouch_worker.py', 'retouch_core.py',

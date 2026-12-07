@@ -25,13 +25,13 @@ let currentDocument = null;
 let previewImage = null;          // {width, height} джерела прев’ю
 /* НОМЕР ЗБІРКИ: виден у заголовку вікна і в чіпі рушія — щоб завжди було
    видно, яка збірка встановлена (легко перевірити перед відкатом на стару). */
-const BUILD_VERSION = "2.0.36";
+const BUILD_VERSION = "2.0.37";
 let peoplePanel = null;
 let previewDocId = null;
 // Новий протокол масок потребує відповідного рушія.
-// 2.0.36 requires native additions plus the isolated retouch-stage protocol.
+// 2.0.37 requires native additions plus the isolated retouch-stage protocol.
 // Do not silently send native retouch jobs to an older engine.
-const COMPATIBLE_ENGINE_BUILDS = ["2.0.36"];
+const COMPATIBLE_ENGINE_BUILDS = ["2.0.37"];
 let originalPreviewURI = null;    // dataURI/BlobURL оригіналу (ДО ретуші)
 let retouchedPreviewURI = null;   // dataURI композита з шарами ретуші (ПІСЛЯ)
 let previewIsRetouched = false;   // що зараз показано у вікні плагіна
@@ -949,7 +949,7 @@ async function drawDocumentPreview(doc) {
   try {
     diag(`ЗБІРКА ПАНЕЛІ: ${BUILD_VERSION}`);
     diag(`Photoshop ${app.version || "версія невідома"} · документ «${doc.name || "без назви"}»`);
-    diag(`${BUILD_VERSION}: цифри вибору без рамок; стару прямокутну маску прибрано, ретуш тимчасово недоступна.`);
+    diag(`${BUILD_VERSION}: цифри вибору без рамок; стару прямокутну маску прибрано; native тест ретуші запускається через вибрані маски людини та шкіри.`);
     loadingText.textContent = "Читаю прев’ю з Photoshop…";
     /* getPixels/encodeImageData вимагають модальну область (UXP) */
     let jpegBase64 = null;

@@ -367,7 +367,7 @@ class WorkflowState {
     if (!["woman", "man", "child"].includes(person.profile)) throw new Error("Виберіть профіль людини вручну.");
     /* Legacy ONNX compatibility only. SAM31: one detection may omit someone,
        so confirmation MUST NOT replace that mask with the whole general mask. */
-    if (this.model !== "SAM31" && this.isSingle() && !person.edited && !person.manual && this.general) {
+    if (this.model !== "SAM31" && this.model !== "SINGLE" && this.isSingle() && !person.edited && !person.manual && this.general) {
       const g = this.general;
       person.skin=null;
       Object.assign(person, {mask: g.mask, overlay: g.overlay, width: g.width, height: g.height, empty: g.empty, maskCoverage:g.maskCoverage});

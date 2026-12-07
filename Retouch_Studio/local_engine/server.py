@@ -832,8 +832,8 @@ def retouch_skin(pixels, width, height, faces_in, strength=35):
 # Photoshop кожен повзунок керував opacity свого шару (див. main.js).
 # moles=0 ЗА ЗАМОВЧУВАННЯМ → родинки ЗАЛИШАЮТЬСЯ (користувач сам вмикає їх прибирання).
 
-ENGINE_VERSION = "2.0.36"
-ENGINE_BUILD = "2.0.36"   # мітка збірки: панель звіряє її зі своєю (build-версія)
+ENGINE_VERSION = "2.0.37"
+ENGINE_BUILD = "2.0.37"   # мітка збірки: панель звіряє її зі своєю (build-версія)
 DEBUG_DUMP = os.environ.get("RS_DEBUG_DUMP", "") == "1"   # дамп фото на диск ТІЛЬКИ за явним дозволом
 PIPELINE_LOCK = MODEL_RESOURCES.lock   # 1.6.7: ThreadingHTTPServer + спільні моделі → серіалізуємо важкі запити
 _MP_TASK_DET = None                # кеш mediapipe task-детектора (створюється один раз)

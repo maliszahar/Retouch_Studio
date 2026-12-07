@@ -128,7 +128,7 @@ def test_pinned_real_model_detail_smoke_if_cache_present():
 
 def test_current_archives_contain_exact_automatic_module():
     version = json.loads((ENGINE / 'manifest.json').read_text())['version']
-    assert version == '2.0.36'  # legacy CPU module remains packaged unchanged, not selected automatically
+    assert version == '2.0.37'  # legacy CPU module remains packaged unchanged, not selected automatically
     source = (ENGINE / 'skin_mask.py').read_bytes()
     with zipfile.ZipFile(ROOT / f'Retouch_Studio_{version}_full.zip') as archive:
         assert archive.read('local_engine/skin_mask.py') == source
