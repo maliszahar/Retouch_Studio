@@ -337,7 +337,7 @@ def test_worker_code_keeps_user_tested_api_and_no_caches_downloads_or_photo_file
 
 
 def test_archives_include_exact_modules_and_no_runtime_config_or_models():
-    version=json.loads((ENGINE/'manifest.json').read_text())['version'];assert version=='2.0.37'
+    version=json.loads((ENGINE/'manifest.json').read_text())['version'];assert version=='2.0.38'
     with zipfile.ZipFile(ROOT/f'Retouch_Studio_{version}_full.zip') as archive:
         for name in ['sapiens_runtime.py','sapiens_worker.py','model_lifecycle.py','CONFIGURE_SKIN_MODELS.bat','configure_skin_models.ps1']:
             assert archive.read('local_engine/'+name)==(ENGINE/name).read_bytes()

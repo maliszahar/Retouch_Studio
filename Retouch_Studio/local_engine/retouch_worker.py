@@ -94,8 +94,8 @@ def prepare(p, detector=None):
     scale = min(1., 1600/max(shape))
     small = cv2.resize(rgb, (max(1,round(shape[1]*scale)), max(1,round(shape[0]*scale))))
     if detector is None:
-        cascade = cv2.CascadeClassifier(cv2.data.haarcascades + 'haarcascade_frontalface_default.xml')
-        if cascade.empty(): raise ValueError('У runtime відсутній стандартний OpenCV frontal face detector')
+        from retouch_detector import load_cascade
+        cascade = load_cascade()
         detector = lambda image: cascade.detectMultiScale(cv2.cvtColor(image, cv2.COLOR_RGB2GRAY), scaleFactor=1.1, minNeighbors=6, minSize=(64,64))
     boxes = detector(small); owned = []
     for x,y,w,h in boxes:

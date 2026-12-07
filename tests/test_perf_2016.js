@@ -12,6 +12,7 @@ const {createTrace} = require('../Retouch_Studio/local_engine/perf_trace.js');
   trace.http('poll','response_parse',3,10);trace.http('poll','response_parse',2,20);
   trace.finish(false);
   const rows=logs.map(line=>JSON.parse(line.slice('[RS_PERF] '.length)));
+  assert(rows.every(r=>r.v===require('../Retouch_Studio/local_engine/manifest.json').version),'timing version must match the installed panel');
   assert.strictEqual(rows.find(r=>r.stage==='photoshop.fake').ms,12);
   assert.strictEqual(rows.find(r=>r.stage==='worker.failure').failed,true);
   assert.deepStrictEqual(rows.filter(r=>r.stage==='http.poll.response_parse').map(r=>[r.ms,r.count,r.chars]),[[5,2,30]]);

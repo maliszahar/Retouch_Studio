@@ -1,6 +1,7 @@
-"""2.0.37 experimental plugin: frozen allowlist + explicit retouch additions.
+"""2.0.38 experimental plugin: frozen allowlist + explicit retouch additions.
 
-No directory walk over user data, no weights/env/config/private photos. Older
+No directory walk over user data, no retouch weights/env/config/private photos.
+Includes only a pinned, licensed OpenCV geometry-proposal XML. Older
 ZIP/CCX files are never overwritten. The Lab has a separate Photoshop ID.
 """
 import hashlib
@@ -11,10 +12,12 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 ENGINE = ROOT/'Retouch_Studio/local_engine'
-VERSION = '2.0.37'
+VERSION = '2.0.38'
 ADDITIONS = (
     'retouch_controller.js', 'retouch_imaging.js', 'retouch_state.js',
     'retouch_runtime.py', 'retouch_worker.py', 'retouch_core.py',
+    'retouch_detector.py', 'retouch_detection/haarcascade_frontalface_default.xml',
+    'retouch_detection/README_LICENSE.txt',
     'retouch_candidate.py', 'retouch_local.py', 'retouch_texture.py',
     'retouch_vendor/__init__.py', 'retouch_vendor/unet.py',
     'retouch_vendor/detection_module.py', 'retouch_vendor/detection_unet_in.py',
@@ -40,6 +43,13 @@ def archive_bytes(entries):
 
 
 def payload():
+    # Check the bundled detector BEFORE generating any installer/archive.
+    import sys
+    sys.path.insert(0, str(ENGINE))
+    from retouch_detector import CASCADE_PATH, CASCADE_SIZE, CASCADE_SHA256
+    detector = CASCADE_PATH.read_bytes()
+    if len(detector) != CASCADE_SIZE or hashlib.sha256(detector).hexdigest() != CASCADE_SHA256:
+        raise ValueError('Bundled detector identity mismatch')
     with zipfile.ZipFile(ROOT/'Retouch_Studio/Retouch_Studio_2.0.35.ccx') as baseline:
         ccx_names=set(baseline.namelist()) | set(ADDITIONS)
     with zipfile.ZipFile(ROOT/'Retouch_Studio_2.0.35_full.zip') as baseline:
@@ -47,6 +57,7 @@ def payload():
     ccx={name:(ENGINE/name).read_bytes() for name in ccx_names}
     manifest=json.loads(ccx['manifest.json'])
     assert manifest['version']==VERSION and manifest['id']=='ua.agentmode.retouchstudio.retouchlab'
+    assert ('v:"'+VERSION+'"').encode() in ccx['perf_trace.js']
     full={'local_engine/'+name:(ENGINE/name).read_bytes() for name in engine_names|ccx_names}
     for name in ('REGISTER_START_BUTTON.bat','START_LOCAL_ENGINE.bat','STOP_LOCAL_ENGINE.bat'):
         full[name]=(ROOT/'Retouch_Studio'/name).read_bytes()
