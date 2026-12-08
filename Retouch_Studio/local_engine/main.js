@@ -25,13 +25,13 @@ let currentDocument = null;
 let previewImage = null;          // {width, height} джерела прев’ю
 /* НОМЕР ЗБІРКИ: виден у заголовку вікна і в чіпі рушія — щоб завжди було
    видно, яка збірка встановлена (легко перевірити перед відкатом на стару). */
-const BUILD_VERSION = "2.0.38";
+const BUILD_VERSION = "2.0.39";
 let peoplePanel = null;
 let previewDocId = null;
 // Новий протокол масок потребує відповідного рушія.
-// 2.0.38 requires native additions plus the isolated retouch-stage protocol.
+// 2.0.39 requires native additions plus the isolated retouch-stage protocol.
 // Do not silently send native retouch jobs to an older engine.
-const COMPATIBLE_ENGINE_BUILDS = ["2.0.38"];
+const COMPATIBLE_ENGINE_BUILDS = ["2.0.39"];
 let originalPreviewURI = null;    // dataURI/BlobURL оригіналу (ДО ретуші)
 let retouchedPreviewURI = null;   // dataURI композита з шарами ретуші (ПІСЛЯ)
 let previewIsRetouched = false;   // що зараз показано у вікні плагіна
@@ -1836,14 +1836,11 @@ async function openWorkspace() {
   }, 120);
 }
 
-/* × у шапці: закрити робочий простір і ЧИСТО скинути стан сеансу,
-   щоб при відкритті панелі все було з нуля (можна повторити позари).
-   Стан збережено лише як «чистий» — жодних масок/правок не залишається. */
+/* Closing the workspace keeps the current masks and native source. */
 function closeWorkspacePanel() {
   engineActivation.hide();
   hideZoomValue();
-  // 2.0.3: закриття × = скасування всіх дій сеансу (чисто, з нуля).
-  if (peoplePanel && peoplePanel.resetAll) peoplePanel.resetAll();
+  // Closing the workspace preserves masks and retouch model-switching state.
   dialog.style.display = "none";
   dialog.classList.remove("open");
   document.body.classList.remove("ws-open");
@@ -1882,9 +1879,9 @@ const closeWindowBtn = $("closeWindow");
 if (closeWindowBtn) closeWindowBtn.addEventListener("click", closeWorkspacePanel);   /* хрестик прибрано: закриття — рідний × Photoshop на панелі */
 $("cancelButton").addEventListener("click", async () => {
   /* 2.0.3: «Скасувати всі дії» — чисте скидання сеансу, вікно залишається.
-     Закриття вікна — лише через хрестик × у шапці (він теж скидає). */
-  if (peoplePanel && peoplePanel.resetAll) await peoplePanel.resetAll();
-  toast("Поточний сеанс очищено — можна почати з нуля.");
+     Закриття вікна зберігає маски й результат. */
+  if (peoplePanel && peoplePanel.resetAll && await peoplePanel.resetAll())
+    toast("Сеанс очищено. Шари ретуші приховано, не видалено. Можна почати з нуля.");
 });
 function updatePresetTitle() {
   const select = $("presetSelect");
@@ -2447,6 +2444,21 @@ const nativeRetouch=require("./retouch_controller.js").createRetouchController({
   isRGBDocument:doc=>doc.mode===require("photoshop").constants.DocumentMode.RGB,
   normalBlendMode:require("photoshop").constants.BlendMode.NORMAL
 });
+const retouchModeButtons = [["retouchModeLocal","soft_local"],["retouchModeAbpn","abpn"],["retouchModeSoft","soft"]];
+function showRetouchMode() {
+  for(const [id,mode] of retouchModeButtons){
+    const chosen=$("retouchMode").value===mode;
+    $(id).setAttribute("aria-pressed",chosen ? "true" : "false");
+    $(id).textContent=(chosen ? "[Обрано] " : "")+require("./retouch_controller.js").MODES[mode];
+  }
+}
+for(const [id,mode] of retouchModeButtons)$(id).addEventListener("click",()=>{
+  if(nativeRetouch.isBusy() || (peoplePanel && peoplePanel.isBusy()))return;
+  $("retouchMode").value=mode;showRetouchMode();
+  toast("Обрано: "+require("./retouch_controller.js").MODES[mode]+". Натисніть Застосувати вибраний режим. Скидати маски не потрібно.");
+});
+$("retouchMode").addEventListener("change",showRetouchMode);
+showRetouchMode();
 for(const [id,kind] of [["retouchPickParser","parser"],["retouchPickLocal","local"],["retouchPickGenerator","generator"]]) {
   $(id).addEventListener("click",async()=>{
     if(peoplePanel && peoplePanel.isBusy())return;
@@ -2477,6 +2489,16 @@ peoplePanel = require("./workflow_panel.js").createPeoplePanel({
     await refreshRetouchPreview(getDocument(),true);
     $("canvasMessage").textContent=result.zero ? "ДО · сила 0%" : "ПІСЛЯ · вибрана модель; ДО/ПІСЛЯ зверху";
     return result;
+  },
+  resetRetouch:async docId=>{
+    await nativeRetouch.reset(docId);
+    const doc=getDocument();
+    if(doc && doc.id===docId){
+      await refreshRetouchPreview(doc,true);
+      originalPreviewURI=$("photoImage").src;
+      retouchedPreviewURI=null;previewIsRetouched=false;
+      $("canvasMessage").textContent="Скасовано · шари ретуші приховано, не видалено";
+    }
   },
   openLog:openLogDrawer,
   capture:async (docId, trace) => {

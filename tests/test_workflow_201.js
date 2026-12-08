@@ -328,8 +328,8 @@ const { createPeoplePanel, profilePreset } = require(path.join(ENGINE, "workflow
   els.workflowCancelReset.trigger("click");
   assert.strictEqual(overlayEl().src, "data:image/png;base64,OV_PERSON_FIXED");
 
-  // 5. resetAll — чисте скидання (хрестик × і «Скасувати всі дії»).
-  panel.resetAll();
+  // 5. Explicit Cancel waits for native cancellation before clearing masks.
+  await panel.resetAll();
   assert.strictEqual(panel.getState().general, null);
   assert.strictEqual(panel.getState().people().length, 0);
 

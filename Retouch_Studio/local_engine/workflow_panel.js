@@ -440,8 +440,8 @@ function createPeoplePanel(api) {
     }
 
     const skin=s && s.skinForSelected();
-    show("nativeRetouchGroup", !!p && phase!=="auto");
-    ["retouchMode","retouchAmount","retouchConsent","retouchPickParser","retouchPickGenerator","retouchPickLocal"].forEach(id=>setEnabled(id,!busy && !pendingJob));
+    show("nativeRetouchGroup", true);
+    ["retouchMode","retouchModeLocal","retouchModeAbpn","retouchModeSoft","retouchAmount","retouchConsent","retouchPickParser","retouchPickGenerator","retouchPickLocal"].forEach(id=>setEnabled(id,!busy && !pendingJob));
     // The SAME skin button exists before SAM/markers. A general mask is used
     // only when the user explicitly clicks its one-person-labelled action.
     const generalSkin = !!(hasGeneral && !hasVariant && s.general.mask && !s.general.empty);
@@ -869,11 +869,12 @@ function createPeoplePanel(api) {
       return;
     }
     // No job is running inside this action, but release its cached photo.
+    if(api.resetRetouch)await api.resetRetouch(s.docId);
     await release(null, s.photoId);
     const clean = new WorkflowState(s.docId); clean.detectFailed = true;
     sessions.set(s.docId, clean);
     resetFor = null;
-    notify("Сеанс скинуто — можете почати з нуля.");
+    notify("Сеанс скинуто. Шари ретуші приховано, не видалено. Можна почати з нуля.");
   });
   $(`workflowCancelReset`).addEventListener("click", () => { resetFor = null; render(); });
   if ($("workflowLogButton")) $("workflowLogButton").addEventListener("click", () => {
@@ -936,16 +937,18 @@ function createPeoplePanel(api) {
     resetAll() {
       const s = state(), oldJob = pendingJob, previous = activeCompletion;
       const gen = ++generation;
-      if (s) {
-        const clean = new WorkflowState(s.docId); clean.detectFailed = true;
-        sessions.set(s.docId, clean);
-      }
       resetFor = null; moving = false; pendingJob = null;
       resetInFlight = true; busy = true;
       hideProgress(); render();
-      return release(oldJob && oldJob.id, s && s.photoId).then(() => previous).catch(error => {
+      return release(oldJob && oldJob.id, s && s.photoId).then(() => previous).then(async () => {
+        if(gen!==generation)return false;
+        if(s && api.resetRetouch)await api.resetRetouch(s.docId);
+        if(s){const clean=new WorkflowState(s.docId);clean.detectFailed=true;sessions.set(s.docId,clean);}
+        return true;
+      }).catch(error => {
         log("СКАСУВАННЯ: " + error.message);
-        notify("Не вдалося підтвердити зупинку рушія. Перевірте журнал.");
+        notify("Скасування не завершено: " + error.message + ". Маски збережено; перевірте журнал.");
+        return false;
       }).finally(() => { if (gen === generation) { resetInFlight = false; busy = false; render(); } });
     },
     toggleMask() { const s = state(); if (s && s.general) { s.visible = !s.visible; render(); } },

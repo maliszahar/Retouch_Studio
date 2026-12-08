@@ -1,4 +1,4 @@
-/* Retouch Studio 2.0.38 - local numeric timing journal, no image/path payloads. */
+/* Retouch Studio 2.0.39 - local numeric timing journal, no image/path payloads. */
 function clock() {
   return typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now();
 }
@@ -9,7 +9,7 @@ function createTrace(log, op) {
   const totals = {};
   function record(stage, ms, fields) {
     if (typeof stage !== "string" || !/^[a-zA-Z0-9_.]{1,80}$/.test(stage) || !Number.isFinite(ms) || ms < 0) return;
-    const row = {v:"2.0.38", trace:id, op, stage, ms:Math.round(ms*1000)/1000,
+    const row = {v:"2.0.39", trace:id, op, stage, ms:Math.round(ms*1000)/1000,
       elapsed_ms:Math.round((clock()-began)*1000)/1000};
     Object.keys(fields || {}).forEach(key => {
       const value = fields[key];

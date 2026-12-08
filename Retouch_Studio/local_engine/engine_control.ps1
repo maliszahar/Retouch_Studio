@@ -1,6 +1,6 @@
 param(
     [ValidateSet('Prepare','Stop')][string]$Action = 'Prepare',
-    [string]$Version = '2.0.38'
+    [string]$Version = '2.0.39'
 )
 $ErrorActionPreference = 'Stop'
 $Here = $PSScriptRoot

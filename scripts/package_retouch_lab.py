@@ -1,4 +1,4 @@
-"""2.0.38 experimental plugin: frozen allowlist + explicit retouch additions.
+"""2.0.39 experimental plugin: frozen allowlist + explicit retouch additions.
 
 No directory walk over user data, no retouch weights/env/config/private photos.
 Includes only a pinned, licensed OpenCV geometry-proposal XML. Older
@@ -12,7 +12,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 ENGINE = ROOT/'Retouch_Studio/local_engine'
-VERSION = '2.0.38'
+VERSION = '2.0.39'
 ADDITIONS = (
     'retouch_controller.js', 'retouch_imaging.js', 'retouch_state.js',
     'retouch_runtime.py', 'retouch_worker.py', 'retouch_core.py',

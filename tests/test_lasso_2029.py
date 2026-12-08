@@ -163,7 +163,7 @@ def test_modifier_transition_is_not_lost():
 
 def test_rejected_click_feature_completely_absent_and_packaging_exact():
     version=json.loads((ENGINE/'manifest.json').read_text())['version']
-    assert version=='2.0.38'
+    assert version=='2.0.39'
     for name in ['main.js','workflow_panel.js','workflow_state.js','index.html','people_worker.py','people_workflow.py']:
         text=(ENGINE/name).read_text()
         for removed in ['workflowClick','click_edit','clickMode','clickAt','wantsClick','click_region']:

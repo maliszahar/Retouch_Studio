@@ -19,7 +19,7 @@ import threading
 import time
 import uuid
 
-VERSION = "2.0.38"
+VERSION = "2.0.39"
 ROOT = Path(__file__).resolve().parent.parent
 WORKER = Path(__file__).with_name("people_worker.py")
 SAM31_WORKER = Path(__file__).with_name("sam31_worker.py")

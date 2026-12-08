@@ -75,6 +75,30 @@ function fixture(depth=8){
   f.doc.rev++;await assert.rejects(f.apply(),/Історія/);
   f.controller.closeMissing([]);assert(!f.controller.hasResult(f.s));
  }
+ for(const depth of [8,16]){
+  const f=fixture(depth);await f.apply();await f.apply({mode:'abpn'});
+  const owned=f.doc.layers.filter(l=>l.id!==1),count=f.doc.layers.length;
+  const manual={id:999,visible:true};f.doc.layers.push(manual);
+  // Explicit Cancel also works after unrelated history edits or native Undo.
+  f.doc.rev++;
+  await f.controller.reset(1);
+  assert(owned.every(l=>l.visible===false),'all generated variants hidden');
+  assert.equal(manual.visible,true,'user layer untouched');
+  assert.equal(f.doc.layers.length,count+1,'no layer deleted');
+  assert(!f.controller.hasResult(f.s));
+  const next=fixture(depth).s;next.sourceHistory=f.doc.rev;
+  await f.apply({session:next,mode:'soft'});
+  assert.equal(f.counts().captures,2,'new session captures after owned layers hidden');
+  assert.deepStrictEqual(f.source,f.original,'original RGB unchanged');
+  await f.controller.reset(1);await f.controller.reset(1);
+ }
+ {
+  const f=fixture();await f.apply();f.setDoc({id:2});
+  await assert.rejects(f.controller.reset(1),/Документ змінився/);
+  assert(f.controller.hasResult(f.s),'failed reset preserves old state');
+  f.setDoc(f.doc);f.doc.layers=f.doc.layers.filter(l=>l.id===1);
+  await f.controller.reset(1);assert(!f.controller.hasResult(f.s),'external Undo removed owned layer');
+ }
  {
   const f=fixture();await assert.rejects(f.apply({consent:false}),/дозвольте/);assert.equal(f.calls.length,0);
   f.s.sourceHistory=9;await assert.rejects(f.apply(),/Фото змінилося/);assert.equal(f.doc.layers.length,1);

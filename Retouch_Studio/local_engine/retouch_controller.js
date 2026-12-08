@@ -30,7 +30,7 @@ function createRetouchController(api) {
     if(!doc || doc.id!==session.docId || Number(doc.width)!==session.width || Number(doc.height)!==session.height ||
        (session.sourceBounds && (session.sourceBounds.left!==0 || session.sourceBounds.top!==0))) throw new Error("Маски/документ змінили геометрію. Почніть новий сеанс.");
     let r=docs.get(doc.id);
-    if(!r){r={session,expected:api.history(doc),original:api.history(doc),source:null,people:new Map()};docs.set(doc.id,r);}
+    if(!r){r={session,expected:api.history(doc),original:api.history(doc),source:null,people:new Map(),layers:new Set()};docs.set(doc.id,r);}
     if(r.source && r.session!==session)throw new Error("Сеанс масок скинуто після ретуші. Збережіть PSD і відкрийте оригінал новим документом для нового досліду.");
     if(!r.source && r.session!==session){r.session=session;r.expected=api.history(doc);r.original=r.expected;}
     if(!r.source && session.sourceHistory!==r.expected)throw new Error("Фото змінилося після пошуку маски. Почніть новий сеанс перед ретушшю.");
@@ -103,12 +103,34 @@ function createRetouchController(api) {
             r.expected=api.history(api.currentDocument());
           }});
         if(!layer)throw new Error("Порожній результат ретуші");
+        r.layers.add(layer.id);
         r.people.set(p.id,{basis,cache,layer,visible:true});
         return {changed:rendered.changed,mode,layerId:layer.id};
       } catch(error){
         if(layer)await api.modal(async()=>{try{await layer.delete();}finally{if(r)r.expected=api.history(api.currentDocument());}},"Ретуш · прибрати лише невдалий новий шар");
         else if(writing && r)r.expected=api.history(api.currentDocument());
         throw error;
+      } finally {busy=false;}
+    },
+    async reset(docId) {
+      if(busy)throw new Error("Дочекайтеся завершення ретуші перед скасуванням");
+      const r=docs.get(docId);if(!r)return;
+      busy=true;
+      try {
+        await api.modal(async()=>{
+          const doc=api.currentDocument();
+          if(!doc || doc.id!==docId)throw new Error("Документ змінився. Скасування не виконано");
+          // Explicit cancellation hides only our own layers, including older
+          // model variants. Never rewind history, delete layers or edit RGB.
+          // Resolve live IDs: external Undo may have removed an owned layer.
+          const hide=layers=>{for(const layer of Array.from(layers || [])){
+            if(r.layers.has(layer.id))layer.visible=false;
+            if(layer.layers)hide(layer.layers);
+          }};
+          hide(doc.layers);
+        },"Ретуш · скасувати результати без видалення шарів");
+        if(r.source)r.source.dispose();
+        docs.delete(docId);
       } finally {busy=false;}
     },
     hasResult(session){return !!selected(session);},

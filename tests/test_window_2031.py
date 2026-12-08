@@ -59,7 +59,7 @@ def test_original_first_fit_uses_entire_final_canvas_without_cropping(photo,canv
 
 
 def test_exact_new_module_in_package_and_startup_order():
-    version=json.loads((ENGINE/'manifest.json').read_text())['version'];assert version=='2.0.38'
+    version=json.loads((ENGINE/'manifest.json').read_text())['version'];assert version=='2.0.39'
     with zipfile.ZipFile(ROOT/f'Retouch_Studio_{version}_full.zip') as z:
         assert z.read('local_engine/lasso_window.py')==(ENGINE/'lasso_window.py').read_bytes()
     code=(ENGINE/'people_worker.py').read_text()

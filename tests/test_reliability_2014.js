@@ -36,6 +36,7 @@ function harness(overrides={}){
    rect:()=>({left:10,top:10,width:100,height:100}),viewport:()=>({w:250,h:200}),
    capture:async()=>{captures++;return overrides.capture?overrides.capture():{jpeg:'abc',width:100,height:100};},
    ready:async()=>overrides.ready?overrides.ready():undefined,endpoint:()=>'',timeout:p=>p,
+   resetRetouch:overrides.resetRetouch,
    cutout:async(...args)=>cutouts.push(args),snapshot:()=>({sliders:{}}),restore:()=>{}});
  return {panel,$,calls,notices,logs,cutouts,setDoc:d=>current=d,setOpen:x=>opened=x,
    counts:()=>({captures,starts,uploads})};
@@ -118,9 +119,10 @@ function harness(overrides={}){
    });
    const operation=h.panel.autoDetect();await entered.promise;
    const old=h.panel.getState(),reset=h.panel.resetAll();
-   assert.notStrictEqual(h.panel.getState(),old);
+   assert.strictEqual(h.panel.getState(),old,"keep masks until cancellation succeeds");
    gate.resolve({jpeg:'abc',width:100,height:100});
    await Promise.all([operation,reset]);await settle();
+   assert.notStrictEqual(h.panel.getState(),old);
    assert.strictEqual(h.panel.getState().general,null,phase);
    assert(!h.panel.isBusy(),phase);
    assert(!h.logs.some(l=>l.includes('accept')||l.includes('null')),phase);
@@ -128,5 +130,19 @@ function harness(overrides={}){
    if(phase==='poll')assert(h.calls.some(c=>c.url.endsWith('/release')&&c.data.job_id==='job1'));
    h.panel.sync();await settle();assert.strictEqual(h.panel.getState().general,null,'Reset must not re-detect');
  }
+ // Native reset is awaited before replacing masks, from either Cancel button.
+ const resetGate=deferred();let resetDoc=null;
+ h=harness({resetRetouch:async id=>{resetDoc=id;await resetGate.promise;}});
+ await h.panel.autoDetect();const kept=h.panel.getState();
+ const cancelling=h.panel.resetAll();await settle();
+ assert.equal(resetDoc,7);assert.strictEqual(h.panel.getState(),kept);
+ resetGate.resolve();assert.equal(await cancelling,true);
+ assert.notStrictEqual(h.panel.getState(),kept);
+ h=harness({resetRetouch:async()=>{throw Error('native modal refused');}});
+ await h.panel.autoDetect();const preserved=h.panel.getState();
+ assert.equal(await h.panel.resetAll(),false);
+ assert.strictEqual(h.panel.getState(),preserved,'failed cancel must preserve masks');
+ h.$('workflowReset').click();await settle();h.$('workflowReset').click();await settle();
+ assert.strictEqual(h.panel.getState(),preserved,'second reset route uses same native guard');
  console.log('2.0.14: general/person cutout, stable marker nodes, zero detections, manual retry and reset at five await boundaries OK');
 })().catch(e=>{console.error(e);process.exitCode=1;});

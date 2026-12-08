@@ -2,7 +2,7 @@
 <html lang="uk">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Retouch Studio 2.0.38</title><link rel="stylesheet" href="styles.css">
+<title>Retouch Studio 2.0.39</title><link rel="stylesheet" href="styles.css">
 </head>
 <body>
   <main class="launcher launcher-mini">
@@ -45,25 +45,29 @@
         </section>
         <aside class="settings">
           <div id="engineDownBar" class="engine-down-bar" style="display:none"><span id="engineDownText" aria-live="polite"></span></div>
-          <section id="nativeRetouchGroup" class="group" style="display:none">
+          <section id="nativeRetouchGroup" class="group">
             <h2>Ретуш обличчя · тест у Photoshop</h2>
-            <label>Модель / спосіб
+            <label>Режим ретуші (не модель виділення шкіри)
               <select id="retouchMode">
                 <option value="soft_local" selected>ModelScope Local + пом'якшення CPU</option>
                 <option value="abpn">ModelScope ABPN · тільки blend</option>
                 <option value="soft">Пом'якшення CPU · не AI</option>
               </select>
             </label>
+            <button id="retouchModeLocal" class="tool" aria-pressed="true">ModelScope Local + CPU</button>
+            <button id="retouchModeAbpn" class="tool" aria-pressed="false">ModelScope ABPN blend</button>
+            <button id="retouchModeSoft" class="tool" aria-pressed="false">CPU (не AI)</button>
+            <p class="hint">1. Обери режим кнопкою вище. 2. Натисни внизу Застосувати вибраний режим. Для порівняння іншого режиму повтори ці два кроки - маски та підтвердження зберігаються. Не натискай Скасувати всі дії для перемикання. Це різні способи обробки, не три незалежні AI-моделі.</p>
             <label>Сила <select id="retouchAmount"><option value="0">0% · ДО</option><option value="0.35">35%</option><option value="0.7" selected>70%</option><option value="1">100%</option></select></label>
             <label><input id="retouchConsent" type="checkbox">Дозволяю Local синтез дефектів; умови ваг дозволяють мій дослід. Родимки/веснянки можуть змінитися.</label>
-            <p class="hint">Вибери модель і натисни нижню кнопку Застосувати вибрану модель. Обчислення з оригіналу, не поверх попередньої ретуші. ДО/ПІСЛЯ - верхня кнопка. Зараз тест лише фронтального обличчя, не всього тіла. Старі повзунки ефектів не керують цим тестом. RGB8/16 sRGB, автоматична ROI до 1.5 Мп.</p>
+            <p class="hint">Вибери модель і натисни нижню кнопку Застосувати вибраний режим. Обчислення з оригіналу, не поверх попередньої ретуші. ДО/ПІСЛЯ - верхня кнопка. Зараз тест лише фронтального обличчя, не всього тіла. Старі повзунки ефектів не керують цим тестом. RGB8/16 sRGB, автоматична ROI до 1.5 Мп.</p>
             <button id="retouchPickParser" class="tool">Вказати наявний resnet18.pt · захист</button>
             <button id="retouchPickLocal" class="tool">Вказати joint_20210926.pth · Local</button>
             <button id="retouchPickGenerator" class="tool">Вказати pytorch_model.pt · ABPN</button>
             <p class="hint">Наявні ваги, без перевстановлення або автоматичного завантаження. Джерело ModelScope: modelscope.cn/models/damo/cv_unet_skin_retouching_torch/summary; умови ваг окремі від ліцензії коду. Не підтверджуй дозвіл, якщо умови не з'ясовані. Інші моделі ще не підключені.</p>
           </section>
           <section id="peopleWorkflow" class="group">
-            <h2>Люди · маски та шкіра 2.0.38</h2>
+            <h2>Люди · маски та шкіра 2.0.39</h2>
             <p id="workflowStatus">Завантажую фото…</p>
             <label id="workflowSkinModelLabel">Модель шкіри для наступного запуску
               <select id="workflowSkinModel" disabled aria-label="Модель шкіри для наступного запуску">
@@ -104,7 +108,7 @@
             <button id="workflowBack" class="tool" style="display:none">Повернутися до перевірки кількості</button>
             <button id="workflowReset" class="tool">Скасувати всі дії</button>
             <button id="workflowCancelReset" class="tool" style="display:none">Скасувати скидання</button>
-            <p class="hint">Виділити шкіру доступно без SAM для однієї людини. Для кількох людей спочатку вибери цифру після SAM. Маски, профілі та ручні правки окремі. Тест ретуші обличчя запускає нижня кнопка Застосувати вибрану модель; весь кадр не ретушується.</p>
+            <p class="hint">Виділити шкіру доступно без SAM для однієї людини. Для кількох людей спочатку вибери цифру після SAM. Маски, профілі та ручні правки окремі. Тест ретуші обличчя запускає нижня кнопка Застосувати вибраний режим; весь кадр не ретушується.</p>
           </section>
           <section class="group" id="subjectGroup" style="display:none"><h2>Хто на фото</h2><label class="preset preset-panel"><select id="subjectSelect" title="Оберіть профіль цієї людини вручну">
             <option value="unknown">Тип людини — оберіть вручну</option>
@@ -124,7 +128,7 @@
           </div></section>
         </aside>
       </div>
-      <div class="bottom-bar"><span id="canvasMessage" class="canvas-message">Оберіть людину на фото</span><span id="resolutionInfo">Фото не змінено</span><span class="spacer"></span><button id="cutoutLayerButton" class="tool" disabled title="Створити окремий шар із пікселями вибраної людини та прозорим фоном">Шар виділеного</button><button id="cancelButton" class="tool" title="Скинути маску й ручні правки поточного сеансу, повернутися до початку">Скасувати всі дії</button><button id="applyButton" class="apply" style="background-color:transparent;border-width:0;box-shadow:none" title="Експеримент: вибрана модель на захищеному обличчі, окремим шаром">Застосувати вибрану модель</button></div>
+      <div class="bottom-bar"><span id="canvasMessage" class="canvas-message">Оберіть людину на фото</span><span id="resolutionInfo">Фото не змінено</span><span class="spacer"></span><button id="cutoutLayerButton" class="tool" disabled title="Створити окремий шар із пікселями вибраної людини та прозорим фоном">Шар виділеного</button><button id="cancelButton" class="tool" title="Приховати створені ретушшю шари, скинути маски та ручні правки; шари не видаляються">Скасувати всі дії</button><button id="applyButton" class="apply" style="background-color:transparent;border-width:0;box-shadow:none" title="Експеримент: вибрана модель на захищеному обличчі, окремим шаром">Застосувати вибраний режим</button></div>
       <div id="settingsDrawer" class="log-drawer">
         <div class="log-drawer-head"><span>Налаштування</span><span class="spacer"></span><button id="closeSettingsButton" class="tool">Закрити</button></div>
         <div class="settings-drawer-body">
