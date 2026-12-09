@@ -57,9 +57,11 @@ class MechanicsTest(unittest.TestCase):
         r['units'].append(enemy)
         game.update_points(r, 30)
         self.assertEqual(point['capture_time'], 59, 'contested capture pauses')
+        self.assertTrue(point['capture_paused'])
         r['units'].remove(enemy)
         game.update_points(r, 1)
         self.assertEqual(point['owner'], 'ally')
+        self.assertFalse(point['capture_paused'])
         before = r['credits'][0]
         game.update_points(r, 9.9); self.assertEqual(r['credits'][0], before)
         game.update_points(r, .1); self.assertEqual(r['credits'][0], before + 25)

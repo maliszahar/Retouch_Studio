@@ -46,6 +46,13 @@ vm.runInContext(`units=[{team:'enemy',x:10,y:10,hp:10}];updatePoints(59);`,conte
 assert.equal(vm.runInContext('points[0].owner',context),'ally','old owner retained during capture');
 vm.runInContext('updatePoints(1);',context);
 assert.equal(vm.runInContext('points[0].owner',context),'enemy');
+const arcs=[];drawing.arc=(...args)=>arcs.push(args);
+vm.runInContext(`points=[{x:10,y:10,owner:null,capture_team:'ally',capture_time:30,capture_paused:false}];draw();`,context);
+const half=arcs.find(a=>a[2]===39 && Math.abs((a[4]-a[3])-Math.PI)<0.0001);
+assert(half,'half capture draws a half-circle');
+arcs.length=0;
+vm.runInContext(`points=[{x:10,y:10,owner:'ally',capture_team:null,capture_time:0}];draw();`,context);
+assert(arcs.some(a=>a[2]===39 && Math.abs((a[4]-a[3])-2*Math.PI)<0.0001),'owned point draws a full circle');
 let modal=el('hangarDialog');
 modal.handlers.click({currentTarget:modal,target:modal,clientX:200,clientY:200});
 assert(!modal.closed, 'inside click must not close the hangar');

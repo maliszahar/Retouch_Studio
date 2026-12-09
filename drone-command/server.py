@@ -51,6 +51,7 @@ def update_points(r, dt):
         p.setdefault('payout_time', 0.0)
         nearby = {u['team'] for u in r['units'] if u['hp'] > 0 and dist(u, p) < 55}
         contested = any(not allied(r, a, b) for a in nearby for b in nearby)
+        p['capture_paused'] = bool(contested and p['capture_team'] in nearby)
         captured = False
         if not nearby:
             p['capture_team'] = None; p['capture_time'] = 0.0
