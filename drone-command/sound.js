@@ -10,9 +10,10 @@
   };
   const Audio = window.AudioContext || window.webkitAudioContext;
   const button = document.getElementById('soundToggle');
-  let context = null, master = null, voices = new Map(), enabled = true, lastUpdate = -Infinity;
+  let context = null, master = null, voices = new Map(), enabled = true, lastUpdate = -Infinity, activeEffects = 0;const lastEffect = new Map();
   function label() {
-    button.textContent = enabled ? '🔊 ЗВУК: УВІМК.' : '🔇 ЗВУК: ВИМК.';
+    button.textContent = enabled ? '🔊' : '🔇';
+    button.title = enabled ? 'Вимкнути звук' : 'Увімкнути звук';
     button.setAttribute('aria-pressed', String(enabled));
     button.setAttribute('aria-label', enabled ? 'Вимкнути звук дронів' : 'Увімкнути звук дронів');
   }
@@ -72,10 +73,33 @@
       voice.osc.frequency.setTargetAtTime(profiles[group.type].pitch + (group.variant-1)*4 + (group.moving ? 12 : 0), context.currentTime, 0.12);
     }
   }
+  function playEffect(kind,variant=1,subtype='') {
+    if (!context || !enabled || document.hidden || context.state !== 'running' || activeEffects >= 8) return;
+    const sounds = {
+      recon: {freq:760, end:320, time:.11, type:'sine', volume:.18},
+      scout: {freq:430, end:115, time:.16, type:'square', volume:.15},
+      heavy: {freq:190, end:48, time:.30, type:'sawtooth', volume:.24},
+      bomber: {freq:115, end:38, time:.35, type:'triangle', volume:.26},
+      turret: {freq:280, end:75, time:.20, type:'square', volume:.20},
+      explosion: {freq:105, end:30, time:.55, type:'sawtooth', volume:.42}
+    };
+    const p = sounds[kind]; if (!p) return;
+    const now = context.currentTime;
+    if (now - (lastEffect.get(kind) ?? -Infinity) < (kind === 'explosion' ? .10 : .07)) return;
+    lastEffect.set(kind, now); activeEffects++;
+    const osc=context.createOscillator(), gain=context.createGain(), filter=context.createBiquadFilter();
+    const variation=Math.max(0,Math.min(9,(Number(variant)||1)-1))*10;
+    const weight=kind==='explosion'?({heavy:-22,bomber:-12,recon:35,scout:18,medic:27}[subtype]||0):0;
+    osc.type=p.type; osc.frequency.setValueAtTime(p.freq+variation+weight,now); osc.frequency.exponentialRampToValueAtTime(p.end,now+p.time);
+    filter.type='lowpass'; filter.frequency.value=kind==='explosion'?500:1400;
+    gain.gain.setValueAtTime(p.volume,now); gain.gain.exponentialRampToValueAtTime(.001,now+p.time);
+    osc.connect(filter); filter.connect(gain); gain.connect(master); osc.start(now); osc.stop(now+p.time+.02);
+    osc.onended=()=>{activeEffects--;osc.disconnect();filter.disconnect();gain.disconnect()};
+  }
   button.addEventListener('click', () => {
     enabled = !enabled; label();
-    if (enabled) { unlock(); lastUpdate = -Infinity; }
-    else if (context) { for (const key of voices.keys()) removeVoice(key); }
+    if (enabled) { unlock(); if(master)master.gain.setTargetAtTime(.14,context.currentTime,.03); lastUpdate = -Infinity; }
+    else if (context) { master.gain.setTargetAtTime(0,context.currentTime,.03); for (const key of voices.keys()) removeVoice(key); }
   });
   // Create/resume only from a user gesture (required by Android/iOS browsers).
   document.addEventListener('pointerdown', unlock, {passive:true});
@@ -85,5 +109,5 @@
   });
   if (!Audio) { button.disabled = true; button.textContent = 'ЗВУК НЕДОСТУПНИЙ'; }
   else label();
-  window.DroneAudio = {update};
+  window.DroneAudio = {update,playEffect};
 })();

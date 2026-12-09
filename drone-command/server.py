@@ -74,7 +74,7 @@ def tick(r):
             target=min(opponents,key=lambda v:dist(u,v)) if opponents else None
             if target and dist(u,target)<u['range']+(35 if target['max']==1000 else 0):
                 if u['cool']<=0:
-                    r['event_seq']+=1; r['events'].append(dict(id=r['event_seq'], time=r['elapsed'], x=u['x'], y=u['y'], tx=target['x'], ty=target['y'], kind=u['type'], team=u['team']))
+                    r['event_seq']+=1; r['events'].append(dict(id=r['event_seq'], time=r['elapsed'], x=u['x'], y=u['y'], tx=target['x'], ty=target['y'], kind=u['type'], variant=u['variant'], team=u['team']))
                     damage=u['damage']*(1+(r['levels'][TEAMS.index(u['team'])]-1)*.25)
                     if u['type']=='scout' and target in r['units']: damage*=1.2
                     hit(target,damage)
@@ -94,8 +94,13 @@ def tick(r):
     for t in r['turrets']:
         t['cool']-=dt
         enemies=[u for u in r['units'] if not allied(r,t['team'],u['team']) and u['hp']>0 and dist(t,u)<155]
-        if enemies and t['cool']<=0: hit(min(enemies,key=lambda u:dist(t,u)),18); t['cool']=1
+        if enemies and t['cool']<=0:
+            target=min(enemies,key=lambda u:dist(t,u)); hit(target,18); t['cool']=1
+            r['event_seq']+=1; r['events'].append(dict(id=r['event_seq'],time=r['elapsed'],x=t['x'],y=t['y'],tx=target['x'],ty=target['y'],kind='turret',team=t['team']))
     destroyed={b['team'] for b in r['bases'] if b['hp']<=0}
+    for u in r['units']:
+        if u['hp']<=0 or u['team'] in destroyed:
+            r['event_seq']+=1; r['events'].append(dict(id=r['event_seq'],time=r['elapsed'],x=u['x'],y=u['y'],tx=u['x'],ty=u['y'],kind='explosion',team=u['team'],subtype=u['type'],variant=u['variant']))
     r['units']=[u for u in r['units'] if u['hp']>0 and u['team'] not in destroyed]
     r['turrets']=[t for t in r['turrets'] if t['hp']>0 and t['team'] not in destroyed]
     for p in r['points']:

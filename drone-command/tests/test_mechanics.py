@@ -36,6 +36,16 @@ class MechanicsTest(unittest.TestCase):
         self.assertGreater(game.unit('ally','recon',0,0,10)['range'], game.unit('ally','recon',0,0,1)['range'])
         self.assertEqual(friend['hp'], friend['max'])
 
+    def test_destroyed_drone_emits_explosion_once(self):
+        r = game.new_room('ffa'); r['tokens'][1:] = ['a', 'b']
+        u = game.unit('enemy', 'recon', 700, 400); u['hp'] = 0
+        r['units'] = [u]; r['last'] = time.monotonic() - .05
+        game.tick(r)
+        self.assertNotIn(u, r['units'])
+        self.assertEqual([e['kind'] for e in r['events']].count('explosion'), 1)
+        r['last'] = time.monotonic() - .05; game.tick(r)
+        self.assertEqual([e['kind'] for e in r['events']].count('explosion'), 1)
+
     def test_fuel_return(self):
         r = game.new_room('ffa'); r['tokens'][1:] = ['a', 'b']
         u = game.unit('ally', 'recon', 400, 400); u['fuel'] = 0

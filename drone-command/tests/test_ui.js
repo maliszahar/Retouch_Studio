@@ -12,16 +12,21 @@ function el(id) {
     getContext:()=>drawing, addEventListener(type, fn){this.handlers[type]=fn},
     getBoundingClientRect:()=>({left:100,right:500,top:100,bottom:500,width:400,height:400}),
     querySelector:()=>el(id+'child'), appendChild(x){this.children.push(x)}, replaceChildren(){this.children=[]},
-    showModal:noop, close(){this.closed=true}
+    showModal:noop, setAttribute:noop, close(){this.closed=true}
   };
 }
 let counter=0;
 const storage={data:{},getItem(k){return this.data[k]||null},setItem(k,v){this.data[k]=v}};
-const context={localStorage:storage,document:{getElementById:el,createElement:()=>el('generated'+(++counter)),querySelector:()=>el('production'),querySelectorAll:()=>[]}, Image:function(){this.complete=true;this.naturalWidth=256;this.naturalHeight=140},window:{addEventListener:noop,matchMedia:()=>({matches:false})},requestAnimationFrame:noop,console};
+const context={localStorage:storage,document:{addEventListener:noop,getElementById:el,createElement:()=>el('generated'+(++counter)),querySelector:(query)=>el(query===' .never'?'unused':query),querySelectorAll:()=>[]}, Image:function(){this.complete=true;this.naturalWidth=256;this.naturalHeight=140},window:{addEventListener:noop,matchMedia:()=>({matches:false})},requestAnimationFrame:noop,console};
 const source=fs.readFileSync(path.join(__dirname,'../game.js'),'utf8');
 vm.createContext(context);
 vm.runInContext(source+'\nanimationTime=1; draw();',context);
 assert.equal(el('droneCatalog').children.length,30);
+assert(el('lanMount').children.includes(el('.lan-bar')),'LAN controls moved to menu');
+assert(el('hudResources').children.includes(el('.resources')),'resources moved into battlefield');
+assert(el('.canvas-wrap').children.includes(el('.quickbar')),'controls moved into battlefield');
+el('lanGame').onclick();assert.equal(el('menuLanPanel').hidden,false);assert.equal(el('menuButtons').hidden,true);
+el('lanBack').onclick();assert.equal(el('menuLanPanel').hidden,true);assert.equal(el('menuButtons').hidden,false);
 assert.equal(vm.runInContext('playMode',context), 'menu');
 el('newGame').onclick();
 assert(storage.data['drone-command-save-v1'],'new game saves to browser storage');

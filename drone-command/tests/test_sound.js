@@ -3,7 +3,7 @@ const fs = require('fs');
 const vm = require('vm');
 const path = require('path');
 const events = {}, buttonEvents = {}, oscillators = [];
-const param = () => ({value:0, setTargetAtTime(value){this.value=value}, cancelScheduledValues(){}});
+const param = () => ({value:0, setTargetAtTime(value){this.value=value},setValueAtTime(value){this.value=value},exponentialRampToValueAtTime(value){this.value=value}, cancelScheduledValues(){}});
 const node = () => ({connect(){}, disconnect(){}});
 const button = {setAttribute(){}, addEventListener(type,fn){buttonEvents[type]=fn}};
 class AudioContext {
@@ -31,5 +31,6 @@ assert.equal(oscillators.length,6,'no new voices when muted');
 buttonEvents.click();
 window.DroneAudio.update(units,[],'ally',1000,false);
 assert.equal(oscillators.length,9,'unmute resumes sounds');
+window.DroneAudio.playEffect('scout');window.DroneAudio.playEffect('explosion');assert.equal(oscillators.length,11,'different shot and explosion effects');assert.notEqual(oscillators[9].type,oscillators[10].type);
 document.hidden=true;events.visibilitychange();assert(oscillators.every(o=>o.stopped));
 console.log('Engine profiles, variants, gesture, mute and background: OK');
