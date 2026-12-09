@@ -1,0 +1,156 @@
+#!/usr/bin/env python3
+"""LAN server for Drone Command. No third-party packages required."""
+import json, math, secrets, threading, time
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+rooms = {}
+lock = threading.RLock()
+
+TEAMS = ['ally', 'enemy', 'third']
+COSTS = {'scout': 100, 'heavy': 200, 'recon': 120, 'bomber': 240, 'medic': 180}
+STATS = {'scout': (100,72,10,115), 'heavy': (190,48,19,130), 'recon': (75,105,5,105), 'bomber': (130,55,30,140), 'medic': (100,65,0,115)}
+
+def unit(team, kind, x, y):
+    hp,speed,damage,attack_range=STATS[kind]
+    return dict(id=secrets.token_hex(6), team=team, type=kind, x=x, y=y,
+                hp=hp, max=hp, speed=speed, damage=damage, range=attack_range, cool=0, order=None)
+
+def allied(r, a, b):
+    return a==b or (r['mode'] != 'ffa' and a in TEAMS[:2] and b in TEAMS[:2])
+
+def new_room(mode='ffa'):
+    return dict(mode=mode, tokens=[secrets.token_urlsafe(24), None, 'AI' if mode=='coop' else None], units=[
+        unit('ally','scout',210,390),unit('ally','scout',250,435),unit('ally','heavy',180,450),
+        unit('enemy','scout',850,210),unit('enemy','scout',895,270),unit('enemy','heavy',920,215),
+        unit('third','scout',490,120),unit('third','scout',550,130),unit('third','heavy',520,180)],
+        bases=[dict(team='ally',x=150,y=490,hp=1000,max=1000),dict(team='enemy',x=950,y=150,hp=1000,max=1000),dict(team='third',x=500,y=75,hp=1000,max=1000)],
+        points=[dict(x=330,y=275,owner=None),dict(x=750,y=420,owner=None),dict(x=570,y=320,owner=None)], turrets=[],
+        credits=[600,600,600], levels=[1,1,1], elapsed=0, income=0, last=time.monotonic(), touched=time.monotonic(), winner=None, ai_spawn=0)
+
+def dist(a,b): return math.hypot(a['x']-b['x'],a['y']-b['y'])
+
+def tick(r):
+    now=time.monotonic(); dt=min(now-r['last'], .2); r['last']=now
+    if not all(r['tokens']) or r['winner']: return
+    r['elapsed']+=dt; r['income']+=dt
+    for p in r['points']:
+        nearby={u['team'] for u in r['units'] if u['hp']>0 and dist(u,p)<55}
+        if len(nearby)==1: p['owner']=next(iter(nearby))
+    while r['income']>=5:
+        r['income']-=5
+        for i,team in enumerate(TEAMS): r['credits'][i]+=25+25*sum(p['owner']==team for p in r['points'])
+    if r['mode']=='coop' and r['elapsed']-r['ai_spawn']>=20 and r['bases'][2]['hp']>0:
+        r['ai_spawn']=r['elapsed']
+        if sum(u['team']=='third' for u in r['units'])<15: r['units'].append(unit('third','heavy',520,160))
+    for u in r['units']:
+        if u['hp']<=0: continue
+        u['cool']-=dt
+        if u['type']=='medic':
+            damaged=[v for v in r['units']+r['bases']+r['turrets'] if v is not u and allied(r,u['team'],v['team']) and 0<v['hp']<v['max'] and dist(u,v)<115]
+            if damaged and u['cool']<=0:
+                target=min(damaged,key=lambda v:v['hp']/v['max']); target['hp']=min(target['max'],target['hp']+12); u['cool']=1
+        else:
+            opponents=[v for v in r['units']+r['bases']+r['turrets'] if not allied(r,u['team'],v['team']) and v['hp']>0]
+            target=min(opponents,key=lambda v:dist(u,v)) if opponents else None
+            if target and dist(u,target)<u['range']+(35 if target['max']==1000 else 0):
+                if u['cool']<=0:
+                    target['hp']-=u['damage']*(1+(r['levels'][TEAMS.index(u['team'])]-1)*.25)
+                    u['cool']=1.6 if u['type']=='bomber' else (1.1 if u['type']=='heavy' else .65)
+                continue
+        dest=u['order']
+        if r['mode']=='coop' and u['team']=='third' and not dest:
+            targets=[b for b in r['bases'][:2] if b['hp']>0]; dest=min(targets,key=lambda b:dist(u,b)) if targets else None
+        if dest:
+            dx=dest['x']-u['x']; dy=dest['y']-u['y']; length=math.hypot(dx,dy)
+            if length>6:
+                step=min(length,u['speed']*dt); u['x']+=dx/length*step; u['y']+=dy/length*step
+            elif u['order']: u['order']=None
+    for t in r['turrets']:
+        t['cool']-=dt
+        enemies=[u for u in r['units'] if not allied(r,t['team'],u['team']) and u['hp']>0 and dist(t,u)<155]
+        if enemies and t['cool']<=0: min(enemies,key=lambda u:dist(t,u))['hp']-=18; t['cool']=1
+    destroyed={b['team'] for b in r['bases'] if b['hp']<=0}
+    r['units']=[u for u in r['units'] if u['hp']>0 and u['team'] not in destroyed]
+    r['turrets']=[t for t in r['turrets'] if t['hp']>0 and t['team'] not in destroyed]
+    for p in r['points']:
+        if p['owner'] in destroyed: p['owner']=None
+    alive=[b['team'] for b in r['bases'] if b['hp']>0]
+    if r['mode']=='ffa':
+        if len(alive)==1: r['winner']=alive[0]
+    elif not any(t in alive for t in TEAMS[:2]): r['winner']='third'
+    elif 'third' not in alive: r['winner']='alliance'
+
+def worker():
+    while True:
+        time.sleep(.05)
+        with lock:
+            for code,r in list(rooms.items()):
+                if time.monotonic()-r['touched']>3600: del rooms[code]
+                else: tick(r)
+
+class Handler(SimpleHTTPRequestHandler):
+    def __init__(self,*args,**kwargs): super().__init__(*args,directory=str(ROOT),**kwargs)
+    def response(self,data,status=200):
+        raw=json.dumps(data).encode(); self.send_response(status); self.send_header('Content-Type','application/json'); self.send_header('Cache-Control','no-store'); self.send_header('Content-Length',str(len(raw))); self.end_headers(); self.wfile.write(raw)
+    def do_POST(self):
+        if not self.path.startswith('/api/'): return self.response({'error':'Невідомий запит'},404)
+        try:
+            n=int(self.headers.get('Content-Length','0'))
+            if n>16384: return self.response({'error':'Завеликий запит'},413)
+            data=json.loads(self.rfile.read(n) or b'{}')
+            if not isinstance(data,dict): raise ValueError()
+            with lock:
+                if self.path=='/api/create':
+                    code=secrets.token_hex(3).upper()
+                    while code in rooms: code=secrets.token_hex(3).upper()
+                    mode=data.get('mode','ffa')
+                    if mode not in ('ffa','team','coop'): raise ValueError()
+                    r=rooms[code]=new_room(mode); return self.response({'code':code,'token':r['tokens'][0],'team':'ally','mode':mode})
+                code=str(data.get('code','')).upper(); r=rooms.get(code)
+                if not r: return self.response({'error':'Кімнату не знайдено'},404)
+                if self.path=='/api/join':
+                    if all(r['tokens']): return self.response({'error':'У кімнаті вже три гравці'},409)
+                    index=r['tokens'].index(None); r['tokens'][index]=secrets.token_urlsafe(24); r['last']=time.monotonic(); r['touched']=r['last']
+                    return self.response({'code':code,'token':r['tokens'][index],'team':['ally','enemy','third'][index],'mode':r['mode']})
+                token=data.get('token')
+                if not isinstance(token,str) or token=='AI' or token not in r['tokens']: return self.response({'error':'Немає доступу до кімнати'},403)
+                index=r['tokens'].index(token); team=['ally','enemy','third'][index]; r['touched']=time.monotonic()
+                if self.path=='/api/state':
+                    return self.response({'units':r['units'],'bases':r['bases'],'points':r['points'],'turrets':r['turrets'],'mode':r['mode'],'credits':r['credits'][index],'level':r['levels'][index], 'elapsed':r['elapsed'],'ready':all(r['tokens']),'players':sum(bool(t) and t!='AI' for t in r['tokens']),'winner':r['winner']})
+                if self.path!='/api/command': return self.response({'error':'Невідомий запит'},404)
+                if not all(r['tokens']) or r['winner'] or r['bases'][index]['hp']<=0: return self.response({'error':'Бій не активний або базу знищено'},409)
+                action=data.get('action'); own=[u for u in r['units'] if u['team']==team]
+                if action=='move':
+                    ids=data.get('ids',[]); x=float(data['x']); y=float(data['y'])
+                    if not isinstance(ids,list) or len(ids)>20 or not math.isfinite(x) or not math.isfinite(y): raise ValueError()
+                    for i,u in enumerate(v for v in own if v['id'] in ids): u['order']={'x':max(20,min(1080,x+(i%4-1.5)*28)),'y':max(20,min(630,y+(i//4)*28))}
+                elif action=='build':
+                    kind=data.get('kind'); cost=COSTS.get(kind)
+                    if cost is None: raise ValueError()
+                    if r['credits'][index]<cost or len(own)>=20: return self.response({'error':'Недостатньо кредитів або досягнуто ліміту'},400)
+                    r['credits'][index]-=cost; x,y=[(230,520),(870,180),(480,150)][index]; r['units'].append(unit(team,kind,x+secrets.randbelow(40),y+secrets.randbelow(40)))
+                elif action=='turret':
+                    b=r['bases'][index]
+                    if r['credits'][index]<200 or sum(t['team']==team for t in r['turrets'])>=3: return self.response({'error':'Недостатньо кредитів або ліміт турелей'},400)
+                    n=sum(t['team']==team for t in r['turrets']); r['credits'][index]-=200
+                    r['turrets'].append(dict(team=team,x=max(30,min(1070,b['x']+70+n*25)),y=max(30,min(620,b['y']-65+n*55)),hp=220,max=220,cool=0))
+                elif action=='upgrade':
+                    cost=250*r['levels'][index]
+                    if r['levels'][index]>=4 or r['credits'][index]<cost: return self.response({'error':'Недостатньо кредитів або досягнуто максимуму'},400)
+                    r['credits'][index]-=cost; r['levels'][index]+=1
+                elif action=='repair':
+                    b=r['bases'][index]
+                    if b['hp']>=b['max'] or r['credits'][index]<150: return self.response({'error':'База ціла або недостатньо кредитів'},400)
+                    r['credits'][index]-=150; b['hp']=min(b['max'],b['hp']+300)
+                else: raise ValueError()
+                return self.response({'ok':True})
+        except (ValueError,TypeError,KeyError, json.JSONDecodeError): return self.response({'error':'Некоректний запит'},400)
+
+if __name__=='__main__':
+    import argparse
+    parser=argparse.ArgumentParser(); parser.add_argument('--port',type=int,default=8000); args=parser.parse_args()
+    threading.Thread(target=worker,daemon=True).start()
+    print(f'Drone Command: http://0.0.0.0:{args.port}',flush=True)
+    ThreadingHTTPServer(('0.0.0.0',args.port),Handler).serve_forever()
