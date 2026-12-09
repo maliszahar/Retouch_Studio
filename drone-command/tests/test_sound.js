@@ -1,0 +1,33 @@
+const assert = require('assert');
+const fs = require('fs');
+const vm = require('vm');
+const path = require('path');
+const events = {}, buttonEvents = {}, oscillators = [];
+const param = () => ({value:0, setTargetAtTime(value){this.value=value}, cancelScheduledValues(){}});
+const node = () => ({connect(){}, disconnect(){}});
+const button = {setAttribute(){}, addEventListener(type,fn){buttonEvents[type]=fn}};
+class AudioContext {
+  constructor(){ this.currentTime=1;this.state='running';this.destination={}; }
+  createGain(){return {...node(),gain:param()};}
+  createBiquadFilter(){return {...node(),frequency:param()};}
+  createOscillator(){const o={...node(),frequency:param(),start(){},stop(){this.stopped=true}};oscillators.push(o);return o;}
+}
+const document={getElementById:()=>button, addEventListener(type,fn){events[type]=fn}, hidden:false};
+const window={AudioContext};
+vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../sound.js'),'utf8'),{window,document,Number,Map,Math,Array,String});
+assert.equal(oscillators.length,0, 'audio must wait for a gesture');
+events.pointerdown();
+let units=[{team:'ally',type:'recon',variant:1,hp:75},{team:'ally',type:'recon',variant:2,hp:75},{team:'ally',type:'heavy',variant:1,hp:190}];
+window.DroneAudio.update(units,[],'ally',200,false);
+assert.equal(oscillators.length,3);
+assert.notEqual(oscillators[0].frequency.value,oscillators[1].frequency.value);
+assert.notEqual(oscillators[0].type,oscillators[2].type);
+buttonEvents.click();
+assert(oscillators.every(o=>o.stopped),'mute stops all engines');
+window.DroneAudio.update(units,[],'ally',500,false);
+assert.equal(oscillators.length,3,'no new voices when muted');
+buttonEvents.click();
+window.DroneAudio.update(units,[],'ally',700,false);
+assert.equal(oscillators.length,6,'unmute resumes sounds');
+document.hidden=true;events.visibilitychange();assert(oscillators.every(o=>o.stopped));
+console.log('Engine profiles, variants, gesture, mute and background: OK');
