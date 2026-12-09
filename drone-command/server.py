@@ -12,9 +12,11 @@ TEAMS = ['ally', 'enemy', 'third']
 COSTS = {'scout': 100, 'heavy': 200, 'recon': 120, 'bomber': 240, 'medic': 180}
 STATS = {'scout': (100,72,10,115), 'heavy': (190,48,19,130), 'recon': (75,105,5,105), 'bomber': (130,55,30,140), 'medic': (100,65,0,115)}
 
-def unit(team, kind, x, y):
+def unit(team, kind, x, y, variant=1):
     hp,speed,damage,attack_range=STATS[kind]
-    return dict(id=secrets.token_hex(6), team=team, type=kind, x=x, y=y,
+    hp += (variant-1)*10; speed -= (variant-1)*2
+    if kind != 'medic': damage += (variant-1)*2
+    return dict(variant=variant, heal=12+(variant-1)*2 if kind=='medic' else 0, id=secrets.token_hex(6), team=team, type=kind, x=x, y=y,
                 hp=hp, max=hp, speed=speed, damage=damage, range=attack_range, cool=0, order=None)
 
 def allied(r, a, b):
@@ -50,7 +52,7 @@ def tick(r):
         if u['type']=='medic':
             damaged=[v for v in r['units']+r['bases']+r['turrets'] if v is not u and allied(r,u['team'],v['team']) and 0<v['hp']<v['max'] and dist(u,v)<115]
             if damaged and u['cool']<=0:
-                target=min(damaged,key=lambda v:v['hp']/v['max']); target['hp']=min(target['max'],target['hp']+12); u['cool']=1
+                target=min(damaged,key=lambda v:v['hp']/v['max']); target['hp']=min(target['max'],target['hp']+u['heal']); u['cool']=1
         else:
             opponents=[v for v in r['units']+r['bases']+r['turrets'] if not allied(r,u['team'],v['team']) and v['hp']>0]
             target=min(opponents,key=lambda v:dist(u,v)) if opponents else None
@@ -127,10 +129,11 @@ class Handler(SimpleHTTPRequestHandler):
                     if not isinstance(ids,list) or len(ids)>20 or not math.isfinite(x) or not math.isfinite(y): raise ValueError()
                     for i,u in enumerate(v for v in own if v['id'] in ids): u['order']={'x':max(20,min(1080,x+(i%4-1.5)*28)),'y':max(20,min(630,y+(i//4)*28))}
                 elif action=='build':
-                    kind=data.get('kind'); cost=COSTS.get(kind)
-                    if cost is None: raise ValueError()
+                    kind=data.get('kind'); variant=data.get('variant',1)
+                    if kind not in COSTS or type(variant) is not int or not 1<=variant<=10: raise ValueError()
+                    cost=COSTS[kind]+15*(variant-1)
                     if r['credits'][index]<cost or len(own)>=20: return self.response({'error':'Недостатньо кредитів або досягнуто ліміту'},400)
-                    r['credits'][index]-=cost; x,y=[(230,520),(870,180),(480,150)][index]; r['units'].append(unit(team,kind,x+secrets.randbelow(40),y+secrets.randbelow(40)))
+                    r['credits'][index]-=cost; x,y=[(230,520),(870,180),(480,150)][index]; r['units'].append(unit(team,kind,x+secrets.randbelow(40),y+secrets.randbelow(40),variant))
                 elif action=='turret':
                     b=r['bases'][index]
                     if r['credits'][index]<200 or sum(t['team']==team for t in r['turrets'])>=3: return self.response({'error':'Недостатньо кредитів або ліміт турелей'},400)
