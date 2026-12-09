@@ -32,6 +32,8 @@ class MechanicsTest(unittest.TestCase):
         game.tick(r)
         self.assertLess(enemy1['hp'], enemy1['max'])
         self.assertLess(enemy2['hp'], enemy2['max'])
+        self.assertEqual(r['events'][0]['kind'], 'bomber')
+        self.assertGreater(game.unit('ally','recon',0,0,10)['range'], game.unit('ally','recon',0,0,1)['range'])
         self.assertEqual(friend['hp'], friend['max'])
 
     def test_fuel_return(self):
@@ -42,5 +44,7 @@ class MechanicsTest(unittest.TestCase):
         game.tick(r)
         self.assertLess(game.dist(u, r['bases'][0]), before)
         self.assertIsNone(u['order'])
+        self.assertTrue(u['moving'])
+        self.assertNotEqual(u['facing'], 0)
 
 if __name__ == '__main__': unittest.main()

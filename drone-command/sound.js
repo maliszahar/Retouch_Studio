@@ -51,7 +51,7 @@
   function update(units, selected, team, timestamp, ended) {
     if (!context || !enabled || document.hidden || !Number.isFinite(timestamp) || timestamp - lastUpdate < 180) return;
     lastUpdate = timestamp;
-    const own = ended ? [] : units.filter(u => u.team === team && u.hp > 0 && profiles[u.type]);
+    const own = ended ? [] : units.filter(u => u.team === team && u.hp > 0 && u.moving && profiles[u.type]);
     const chosen = selected.filter(u => own.includes(u));
     // A selected squad is easier to listen to. Otherwise mix up to four distinct
     // types/variants of the player's drones, keeping sound levels bounded.
@@ -61,7 +61,7 @@
       const variant = Math.max(1, Math.min(10, Number(u.variant) || 1));
       const key = u.type + ':' + variant;
       if (!groups.has(key)) groups.set(key, {type:u.type, variant, count:0, moving:false});
-      const g = groups.get(key); g.count++; g.moving ||= !!u.order;
+      const g = groups.get(key); g.count++; g.moving ||= !!u.moving;
     }
     const active = new Map(Array.from(groups).slice(0,4));
     for (const key of voices.keys()) if (!active.has(key)) removeVoice(key);

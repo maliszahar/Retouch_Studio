@@ -17,10 +17,10 @@ STATS = {'scout': (100,72,10,115), 'heavy': (190,48,19,130), 'recon': (75,105,5,
 
 def unit(team, kind, x, y, variant=1):
     hp,speed,damage,attack_range=STATS[kind]
-    hp += (variant-1)*10; speed -= (variant-1)*2
+    hp += (variant-1)*10; speed -= (variant-1)*2; attack_range += (variant-1)*4
     if kind != 'medic': damage += (variant-1)*2
     return dict(variant=variant, armor=min(45, ARMOR[kind]+variant-1), fuel=FUEL[kind]+(variant-1)*30, max_fuel=FUEL[kind]+(variant-1)*30, upgrading=0, heal=12+(variant-1)*2 if kind=='medic' else 0, id=secrets.token_hex(6), team=team, type=kind, x=x, y=y,
-                hp=hp, max=hp, speed=speed, damage=damage, range=attack_range, cool=0, order=None)
+                hp=hp, max=hp, speed=speed, damage=damage, range=attack_range, cool=0, order=None, moving=False, facing=0)
 
 def allied(r, a, b):
     return a==b or (r['mode'] != 'ffa' and a in TEAMS[:2] and b in TEAMS[:2])
@@ -32,7 +32,7 @@ def new_room(mode='ffa'):
         unit('third','scout',490,120),unit('third','scout',550,130),unit('third','heavy',520,180)],
         bases=[dict(team='ally',x=150,y=490,hp=1000,max=1000),dict(team='enemy',x=950,y=150,hp=1000,max=1000),dict(team='third',x=500,y=75,hp=1000,max=1000)],
         points=[dict(x=330,y=275,owner=None),dict(x=750,y=420,owner=None),dict(x=570,y=320,owner=None)], turrets=[],
-        credits=[600,600,600], levels=[1,1,1], elapsed=0, income=0, last=time.monotonic(), touched=time.monotonic(), winner=None, ai_spawn=0)
+        events=[], event_seq=0, credits=[600,600,600], levels=[1,1,1], elapsed=0, income=0, last=time.monotonic(), touched=time.monotonic(), winner=None, ai_spawn=0)
 
 def dist(a,b): return math.hypot(a['x']-b['x'],a['y']-b['y'])
 
@@ -43,6 +43,7 @@ def tick(r):
     now=time.monotonic(); dt=min(now-r['last'], .2); r['last']=now
     if not all(r['tokens']) or r['winner']: return
     r['elapsed']+=dt; r['income']+=dt
+    r['events']=[e for e in r['events'] if r['elapsed']-e['time']<2]
     for p in r['points']:
         nearby={u['team'] for u in r['units'] if u['hp']>0 and dist(u,p)<55}
         if len(nearby)==1: p['owner']=next(iter(nearby))
@@ -54,18 +55,18 @@ def tick(r):
         if sum(u['team']=='third' for u in r['units'])<15: r['units'].append(unit('third','heavy',520,160))
     for u in r['units']:
         if u['hp']<=0: continue
-        u['cool']-=dt
+        u['cool']-=dt; u['moving']=False
         home=next(b for b in r['bases'] if b['team']==u['team'])
         if dist(u,home)<90: u['fuel']=min(u['max_fuel'],u['fuel']+180*dt)
         if u['fuel']<=0:
             u['order']=None
             d=dist(u,home)
             if d>65:
-                step=min(d-65,u['speed']*dt); u['x']+=(home['x']-u['x'])/d*step; u['y']+=(home['y']-u['y'])/d*step
+                step=min(d-65,u['speed']*dt); u['moving']=step>0; u['facing']=math.atan2(home['y']-u['y'],home['x']-u['x']); u['x']+=(home['x']-u['x'])/d*step; u['y']+=(home['y']-u['y'])/d*step
             else: u['fuel']=min(u['max_fuel'],u['fuel']+180*dt)
             continue
         if u['type']=='medic':
-            damaged=[v for v in r['units']+r['bases']+r['turrets'] if v is not u and allied(r,u['team'],v['team']) and 0<v['hp']<v['max'] and dist(u,v)<115]
+            damaged=[v for v in r['units']+r['bases']+r['turrets'] if v is not u and allied(r,u['team'],v['team']) and 0<v['hp']<v['max'] and dist(u,v)<u['range']]
             if damaged and u['cool']<=0:
                 target=min(damaged,key=lambda v:v['hp']/v['max']); target['hp']=min(target['max'],target['hp']+u['heal']); u['cool']=1
         else:
@@ -73,6 +74,7 @@ def tick(r):
             target=min(opponents,key=lambda v:dist(u,v)) if opponents else None
             if target and dist(u,target)<u['range']+(35 if target['max']==1000 else 0):
                 if u['cool']<=0:
+                    r['event_seq']+=1; r['events'].append(dict(id=r['event_seq'], time=r['elapsed'], x=u['x'], y=u['y'], tx=target['x'], ty=target['y'], kind=u['type'], team=u['team']))
                     damage=u['damage']*(1+(r['levels'][TEAMS.index(u['team'])]-1)*.25)
                     if u['type']=='scout' and target in r['units']: damage*=1.2
                     hit(target,damage)
@@ -87,7 +89,7 @@ def tick(r):
         if dest:
             dx=dest['x']-u['x']; dy=dest['y']-u['y']; length=math.hypot(dx,dy)
             if length>6:
-                step=min(length,u['speed']*dt); u['x']+=dx/length*step; u['y']+=dy/length*step; u['fuel']=max(0,u['fuel']-step)
+                step=min(length,u['speed']*dt); u['moving']=step>0; u['facing']=math.atan2(dy,dx); u['x']+=dx/length*step; u['y']+=dy/length*step; u['fuel']=max(0,u['fuel']-step)
             elif u['order']: u['order']=None
     for t in r['turrets']:
         t['cool']-=dt
@@ -140,7 +142,7 @@ class Handler(SimpleHTTPRequestHandler):
                 if not isinstance(token,str) or token=='AI' or token not in r['tokens']: return self.response({'error':'Немає доступу до кімнати'},403)
                 index=r['tokens'].index(token); team=['ally','enemy','third'][index]; r['touched']=time.monotonic()
                 if self.path=='/api/state':
-                    return self.response({'units':r['units'],'bases':r['bases'],'points':r['points'],'turrets':r['turrets'],'mode':r['mode'],'credits':r['credits'][index],'level':r['levels'][index], 'elapsed':r['elapsed'],'ready':all(r['tokens']),'players':sum(bool(t) and t!='AI' for t in r['tokens']),'winner':r['winner']})
+                    return self.response({'units':r['units'],'bases':r['bases'],'points':r['points'],'turrets':r['turrets'],'mode':r['mode'],'events':r['events'],'credits':r['credits'][index],'level':r['levels'][index], 'elapsed':r['elapsed'],'ready':all(r['tokens']),'players':sum(bool(t) and t!='AI' for t in r['tokens']),'winner':r['winner']})
                 if self.path!='/api/command': return self.response({'error':'Невідомий запит'},404)
                 if not all(r['tokens']) or r['winner'] or r['bases'][index]['hp']<=0: return self.response({'error':'Бій не активний або базу знищено'},409)
                 action=data.get('action'); own=[u for u in r['units'] if u['team']==team]
