@@ -9,6 +9,8 @@ rooms = {}
 lock = threading.RLock()
 
 TEAMS = ['ally', 'enemy', 'third']
+ARMOR = {'scout': 4, 'heavy': 24, 'recon': 2, 'bomber': 12, 'medic': 6}
+FUEL = {'scout': 1300, 'heavy': 1100, 'recon': 2000, 'bomber': 1500, 'medic': 1400}
 COSTS = {'scout': 100, 'heavy': 200, 'recon': 120, 'bomber': 240, 'medic': 180}
 STATS = {'scout': (100,72,10,115), 'heavy': (190,48,19,130), 'recon': (75,105,5,105), 'bomber': (130,55,30,140), 'medic': (100,65,0,115)}
 
@@ -16,7 +18,7 @@ def unit(team, kind, x, y, variant=1):
     hp,speed,damage,attack_range=STATS[kind]
     hp += (variant-1)*10; speed -= (variant-1)*2
     if kind != 'medic': damage += (variant-1)*2
-    return dict(variant=variant, heal=12+(variant-1)*2 if kind=='medic' else 0, id=secrets.token_hex(6), team=team, type=kind, x=x, y=y,
+    return dict(variant=variant, armor=min(45, ARMOR[kind]+variant-1), fuel=FUEL[kind]+(variant-1)*30, max_fuel=FUEL[kind]+(variant-1)*30, upgrading=0, heal=12+(variant-1)*2 if kind=='medic' else 0, id=secrets.token_hex(6), team=team, type=kind, x=x, y=y,
                 hp=hp, max=hp, speed=speed, damage=damage, range=attack_range, cool=0, order=None)
 
 def allied(r, a, b):
@@ -32,6 +34,9 @@ def new_room(mode='ffa'):
         credits=[600,600,600], levels=[1,1,1], elapsed=0, income=0, last=time.monotonic(), touched=time.monotonic(), winner=None, ai_spawn=0)
 
 def dist(a,b): return math.hypot(a['x']-b['x'],a['y']-b['y'])
+
+def hit(target, damage):
+    target['hp']-=damage*(1-target.get('armor',0)/100)
 
 def tick(r):
     now=time.monotonic(); dt=min(now-r['last'], .2); r['last']=now
@@ -49,6 +54,15 @@ def tick(r):
     for u in r['units']:
         if u['hp']<=0: continue
         u['cool']-=dt
+        home=next(b for b in r['bases'] if b['team']==u['team'])
+        if dist(u,home)<90: u['fuel']=min(u['max_fuel'],u['fuel']+180*dt)
+        if u['fuel']<=0:
+            u['order']=None
+            d=dist(u,home)
+            if d>65:
+                step=min(d-65,u['speed']*dt); u['x']+=(home['x']-u['x'])/d*step; u['y']+=(home['y']-u['y'])/d*step
+            else: u['fuel']=min(u['max_fuel'],u['fuel']+180*dt)
+            continue
         if u['type']=='medic':
             damaged=[v for v in r['units']+r['bases']+r['turrets'] if v is not u and allied(r,u['team'],v['team']) and 0<v['hp']<v['max'] and dist(u,v)<115]
             if damaged and u['cool']<=0:
@@ -58,7 +72,12 @@ def tick(r):
             target=min(opponents,key=lambda v:dist(u,v)) if opponents else None
             if target and dist(u,target)<u['range']+(35 if target['max']==1000 else 0):
                 if u['cool']<=0:
-                    target['hp']-=u['damage']*(1+(r['levels'][TEAMS.index(u['team'])]-1)*.25)
+                    damage=u['damage']*(1+(r['levels'][TEAMS.index(u['team'])]-1)*.25)
+                    if u['type']=='scout' and target in r['units']: damage*=1.2
+                    hit(target,damage)
+                    if u['type']=='bomber':
+                        for other in opponents:
+                            if other is not target and dist(other,target)<45: hit(other,damage*.4)
                     u['cool']=1.6 if u['type']=='bomber' else (1.1 if u['type']=='heavy' else .65)
                 continue
         dest=u['order']
@@ -67,12 +86,12 @@ def tick(r):
         if dest:
             dx=dest['x']-u['x']; dy=dest['y']-u['y']; length=math.hypot(dx,dy)
             if length>6:
-                step=min(length,u['speed']*dt); u['x']+=dx/length*step; u['y']+=dy/length*step
+                step=min(length,u['speed']*dt); u['x']+=dx/length*step; u['y']+=dy/length*step; u['fuel']=max(0,u['fuel']-step)
             elif u['order']: u['order']=None
     for t in r['turrets']:
         t['cool']-=dt
         enemies=[u for u in r['units'] if not allied(r,t['team'],u['team']) and u['hp']>0 and dist(t,u)<155]
-        if enemies and t['cool']<=0: min(enemies,key=lambda u:dist(t,u))['hp']-=18; t['cool']=1
+        if enemies and t['cool']<=0: hit(min(enemies,key=lambda u:dist(t,u)),18); t['cool']=1
     destroyed={b['team'] for b in r['bases'] if b['hp']<=0}
     r['units']=[u for u in r['units'] if u['hp']>0 and u['team'] not in destroyed]
     r['turrets']=[t for t in r['turrets'] if t['hp']>0 and t['team'] not in destroyed]
@@ -134,6 +153,14 @@ class Handler(SimpleHTTPRequestHandler):
                     cost=COSTS[kind]+15*(variant-1)
                     if r['credits'][index]<cost or len(own)>=20: return self.response({'error':'Недостатньо кредитів або досягнуто ліміту'},400)
                     r['credits'][index]-=cost; x,y=[(230,520),(870,180),(480,150)][index]; r['units'].append(unit(team,kind,x+secrets.randbelow(40),y+secrets.randbelow(40),variant))
+                elif action=='unit_upgrade':
+                    uid=data.get('id'); target=next((u for u in own if u['id']==uid),None)
+                    if target is None: return self.response({'error':'Оберіть власний дрон'},400)
+                    if target['upgrading']>=3 or r['credits'][index]<120: return self.response({'error':'Недостатньо кредитів або максимальний рівень'},400)
+                    r['credits'][index]-=120; target['upgrading']+=1; target['max']+=30; target['hp']+=30
+                    target['armor']=min(45,target['armor']+3); target['speed']+=3
+                    if target['type']=='medic': target['heal']+=4
+                    else: target['damage']+=4
                 elif action=='turret':
                     b=r['bases'][index]
                     if r['credits'][index]<200 or sum(t['team']==team for t in r['turrets'])>=3: return self.response({'error':'Недостатньо кредитів або ліміт турелей'},400)
