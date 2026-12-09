@@ -1,7 +1,7 @@
 const canvas=document.getElementById('game'),ctx=canvas.getContext('2d');
 const $=id=>document.getElementById(id), W=1100,H=650;
 let units,bases,credits,selected,elapsed,lastIncome,lastSpawn,gameOver,drag,particles,markers,lastTime,wave,weaponLevel,points,turrets;
-let net=null, polling=false, touchMode='select';const fog=document.createElement('canvas');fog.width=W;fog.height=H;const f=fog.getContext('2d');
+let net=null, polling=false, touchMode='select', animationTime=0;const reducedMotion=window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)');const fog=document.createElement('canvas');fog.width=W;fog.height=H;const f=fog.getContext('2d');
 const myTeam=()=>net?net.team:'ally';
 const terrain=[]; let seed=7; function random(){seed=(seed*16807)%2147483647;return(seed-1)/2147483646} for(let i=0;i<230;i++)terrain.push({x:random()*W,y:random()*H,r:2+random()*10,a:random()});
 const armorBase={scout:4,heavy:24,recon:2,bomber:12,medic:6},fuelBase={scout:1300,heavy:1100,recon:2000,bomber:1500,medic:1400};
@@ -24,10 +24,31 @@ ctx.strokeStyle='#667059';ctx.globalAlpha=.35;ctx.lineWidth=65;ctx.beginPath();c
 for(let t of terrain.filter((_,i)=>i%13===0)){ctx.fillStyle='#26382e';ctx.beginPath();ctx.arc(t.x,t.y,13+t.r,0,7);ctx.fill();ctx.fillStyle='#425743';ctx.beginPath();ctx.arc(t.x-4,t.y-5,10+t.r*.7,0,7);ctx.fill()}
 for(let p of points){ctx.save();ctx.translate(p.x,p.y);ctx.strokeStyle=p.owner?(p.owner===myTeam()?'#c6f46c':'#ff826f'):'#c5d1ab';ctx.lineWidth=2;ctx.beginPath();ctx.arc(0,0,27,0,7);ctx.stroke();ctx.fillStyle='#192820';ctx.fillRect(-12,-12,24,24);ctx.fillStyle=ctx.strokeStyle;ctx.textAlign='center';ctx.font='bold 16px Arial';ctx.fillText('◈',0,6);ctx.restore()}for(let t of turrets){ctx.save();ctx.translate(t.x,t.y);ctx.fillStyle='#1c2a22';ctx.strokeStyle=t.team===myTeam()?'#c5f26c':'#ff806c';ctx.lineWidth=2;ctx.fillRect(-13,-13,26,26);ctx.strokeRect(-13,-13,26,26);ctx.fillStyle=ctx.strokeStyle;ctx.fillRect(-3,-20,6,22);ctx.restore()}
 for(let b of bases){let ally=isFriendly(b.team),c=ally?'#c5f26c':(b.team==='third'?'#c197f5':'#ff806c');ctx.save();ctx.translate(b.x,b.y);ctx.fillStyle='#101b17aa';ctx.beginPath();ctx.ellipse(7,22,68,44,0,0,7);ctx.fill();ctx.fillStyle=ally?'#63775a':'#765349';ctx.strokeStyle=c;ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(-48,-25);ctx.lineTo(0,-48);ctx.lineTo(48,-25);ctx.lineTo(48,25);ctx.lineTo(0,48);ctx.lineTo(-48,25);ctx.closePath();ctx.fill();ctx.stroke();ctx.fillStyle='#25342d';ctx.fillRect(-25,-25,50,50);ctx.strokeStyle=c;ctx.strokeRect(-25,-25,50,50);ctx.fillStyle=c;ctx.font='bold 28px Arial';ctx.textAlign='center';ctx.fillText(ally?'✥':'⌖',0,10);ctx.fillStyle='#0b1711';ctx.fillRect(-50,-65,100,7);ctx.fillStyle=c;ctx.fillRect(-50,-65,100*Math.max(0,b.hp/b.max),7);ctx.font='bold 10px monospace';ctx.fillStyle='#e5eddd';ctx.fillText(b.team===myTeam()?'ТВОЯ БАЗА':(ally?'СОЮЗНА БАЗА':'ВОРОЖА БАЗА'),0,-74);if(b.team===myTeam()){ctx.fillStyle='#273b2c';ctx.fillRect(43,13,44,38);ctx.strokeStyle='#c5f26c';ctx.strokeRect(43,13,44,38);ctx.fillStyle='#c5f26c';ctx.font='9px monospace';ctx.fillText('АНГАР',65,35)}ctx.restore()}
-for(let u of units){let ally=isFriendly(u.team),c=ally?'#c6f46c':(u.team==='third'?'#c197f5':'#ff826f');ctx.save();ctx.translate(u.x,u.y);ctx.fillStyle='#07130d77';ctx.beginPath();ctx.ellipse(3,14,25,12,0,0,7);ctx.fill();if(selected.includes(u)){ctx.strokeStyle='#d4ff80';ctx.lineWidth=2;ctx.beginPath();ctx.arc(0,0,31,0,7);ctx.stroke()}let sprite=sprites[u.type+':'+(u.variant||1)];if(sprite&&sprite.complete&&sprite.naturalWidth){let sw=66,sh=sw*sprite.naturalHeight/sprite.naturalWidth;ctx.drawImage(sprite,-sw/2,-sh/2,sw,sh)}else{ctx.fillStyle='#9aab91';ctx.beginPath();ctx.arc(0,0,6,0,7);ctx.fill()}ctx.fillStyle='#1a2820';ctx.fillRect(-22,-31,44,5);ctx.fillStyle=c;ctx.fillRect(-22,-31,44*Math.max(0,u.hp/u.max),5);ctx.fillStyle=c;ctx.beginPath();ctx.arc(25,17,4,0,7);ctx.fill();ctx.fillStyle='#fff';ctx.font='bold 9px Arial';ctx.textAlign='center';ctx.fillText(String(u.variant||1),0,28);ctx.restore()}
+for(let u of units){
+ let ally=isFriendly(u.team),c=ally?'#c6f46c':(u.team==='third'?'#c197f5':'#ff826f');
+ let phase=u.id?parseInt(u.id.slice(0,4),16)/10000:(u.variant||1)*1.7+(u.team==='ally'?0:2);
+ let motion=reducedMotion&&reducedMotion.matches?0:animationTime;
+ let bob=motion?Math.sin(motion*2.5+phase)*2.2:0;
+ ctx.save();ctx.translate(u.x,u.y);
+ ctx.fillStyle='#07130d77';ctx.beginPath();ctx.ellipse(3,16,25-bob*.5,10-bob*.2,0,0,7);ctx.fill();
+ if(selected.includes(u)){ctx.strokeStyle='#d4ff80';ctx.lineWidth=2;ctx.beginPath();ctx.arc(0,0,31,0,7);ctx.stroke()}
+ let sprite=sprites[u.type+':'+(u.variant||1)];
+ if(sprite&&sprite.complete&&sprite.naturalWidth){
+   ctx.save();ctx.translate(0,bob);
+   let sw=66,sh=sw*sprite.naturalHeight/sprite.naturalWidth;
+   ctx.drawImage(sprite,-sw/2,-sh/2,sw,sh);
+   if(motion&&['scout','heavy','medic'].includes(u.type)){
+     ctx.strokeStyle='rgba(225,242,225,0.30)';ctx.lineWidth=.8;
+     for(let x of [-22,22]){ctx.save();ctx.translate(x,-3);ctx.rotate(motion*9+phase);ctx.beginPath();ctx.ellipse(0,0,6,3,0,0,Math.PI*1.6);ctx.stroke();ctx.restore()}
+   }
+   ctx.restore();
+ }else{ctx.fillStyle='#9aab91';ctx.beginPath();ctx.arc(0,0,6,0,7);ctx.fill()}
+ ctx.fillStyle='#1a2820';ctx.fillRect(-22,-31,44,5);ctx.fillStyle=c;ctx.fillRect(-22,-31,44*Math.max(0,u.hp/u.max),5);
+ ctx.beginPath();ctx.arc(25,17,4,0,7);ctx.fill();ctx.fillStyle='#fff';ctx.font='bold 9px Arial';ctx.textAlign='center';ctx.fillText(String(u.variant||1),0,28);ctx.restore()
+}
 f.globalCompositeOperation='source-over';f.clearRect(0,0,W,H);f.fillStyle='rgba(4,12,10,.88)';f.fillRect(0,0,W,H);f.globalCompositeOperation='destination-out';for(let o of [...units,...bases,...turrets].filter(o=>isFriendly(o.team))){f.beginPath();f.arc(o.x,o.y,o.type==='recon'?250:(o.max===1000?190:145),0,7);f.fill()}ctx.drawImage(fog,0,0);
 for(let p of particles){ctx.strokeStyle=p.team==='ally'?'#d8ff83':'#ff9982';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(p.x,p.y);ctx.lineTo(p.tx,p.ty);ctx.stroke()}for(let m of markers){ctx.strokeStyle='#d6f995';ctx.globalAlpha=m.t;ctx.beginPath();ctx.arc(m.x,m.y,20*(1-m.t)+5,0,7);ctx.stroke();ctx.globalAlpha=1}if(drag){ctx.strokeStyle='#d0ff79';ctx.fillStyle='#c1f36922';let x=drag.start.x,y=drag.start.y,w=drag.end.x-x,h=drag.end.y-y;ctx.fillRect(x,y,w,h);ctx.strokeRect(x,y,w,h)}}
-function loop(t){if(!lastTime)lastTime=t;let dt=Math.min((t-lastTime)/1000,.05);lastTime=t;if(!net)update(dt);else {markers.forEach(m=>m.t-=dt);markers=markers.filter(m=>m.t>0)}draw();requestAnimationFrame(loop)}init();requestAnimationFrame(loop);
+function loop(t){animationTime=t/1000;if(!lastTime)lastTime=t;let dt=Math.min((t-lastTime)/1000,.05);lastTime=t;if(!net)update(dt);else {markers.forEach(m=>m.t-=dt);markers=markers.filter(m=>m.t>0)}draw();requestAnimationFrame(loop)}init();requestAnimationFrame(loop);
 
 async function api(path,body){let response=await fetch('/api/'+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});let data=await response.json();if(!response.ok)throw new Error(data.error||'Помилка сервера');return data}
 async function startRoom(join){try{let code=$('roomCode').value.trim().toUpperCase();let data=await api(join?'join':'create',join?{code}:{mode:$('gameMode').value});net={...data,ready:false};selected=[];gameOver=false;$('overlay').classList.add('hidden');$('roomCode').value=data.code;$('createRoom').disabled=true;$('joinRoom').disabled=true;$('leaveRoom').hidden=false;$('lanStatus').textContent='Кімната '+data.code+' · '+(join?'ви приєдналися':'очікуємо двох гравців');poll()}catch(e){$('lanStatus').textContent='Не вдалося підключитися: '+e.message+'. Запусти server.py.'}}
@@ -40,6 +61,7 @@ function setTouchMode(mode){touchMode=mode;$('touchSelect').classList.toggle('ac
 $('touchSelect').onclick=()=>setTouchMode('select');$('touchMove').onclick=()=>setTouchMode('move');
 
 $('hangarContent').appendChild(document.querySelector('.production'));$('openHangar').onclick=()=>$('hangarDialog').showModal();$('quickAll').onclick=()=>$('selectAll').click();
+$('hangarDialog').addEventListener('click',e=>{const r=e.currentTarget.getBoundingClientRect();if(e.target===e.currentTarget&&(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom))e.currentTarget.close()});
 document.querySelectorAll('[data-close]').forEach(b=>b.onclick=()=>$(b.dataset.close).close());
 function info(title,text){$('infoTitle').textContent=title;$('infoText').textContent=text;$('infoDialog').showModal()}
 $('showObjective').onclick=()=>info('Твоя задача','Захищай свою базу та знищуй ворожі. Захоплюй ресурсні точки, щоб отримувати більше кредитів. У командному режимі захищай союзника.');
