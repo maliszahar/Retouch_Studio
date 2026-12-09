@@ -9,6 +9,7 @@ rooms = {}
 lock = threading.RLock()
 
 TEAMS = ['ally', 'enemy', 'third']
+AVAILABLE = {'recon': 10, 'bomber': 10, 'medic': 8, 'scout': 1, 'heavy': 1}
 ARMOR = {'scout': 4, 'heavy': 24, 'recon': 2, 'bomber': 12, 'medic': 6}
 FUEL = {'scout': 1300, 'heavy': 1100, 'recon': 2000, 'bomber': 1500, 'medic': 1400}
 COSTS = {'scout': 100, 'heavy': 200, 'recon': 120, 'bomber': 240, 'medic': 180}
@@ -149,7 +150,7 @@ class Handler(SimpleHTTPRequestHandler):
                     for i,u in enumerate(v for v in own if v['id'] in ids): u['order']={'x':max(20,min(1080,x+(i%4-1.5)*28)),'y':max(20,min(630,y+(i//4)*28))}
                 elif action=='build':
                     kind=data.get('kind'); variant=data.get('variant',1)
-                    if kind not in COSTS or type(variant) is not int or not 1<=variant<=10: raise ValueError()
+                    if kind not in COSTS or type(variant) is not int or not 1<=variant<=AVAILABLE[kind]: raise ValueError()
                     cost=COSTS[kind]+15*(variant-1)
                     if r['credits'][index]<cost or len(own)>=20: return self.response({'error':'Недостатньо кредитів або досягнуто ліміту'},400)
                     r['credits'][index]-=cost; x,y=[(230,520),(870,180),(480,150)][index]; r['units'].append(unit(team,kind,x+secrets.randbelow(40),y+secrets.randbelow(40),variant))
