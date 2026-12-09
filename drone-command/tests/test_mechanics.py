@@ -46,6 +46,46 @@ class MechanicsTest(unittest.TestCase):
         r['last'] = time.monotonic() - .05; game.tick(r)
         self.assertEqual([e['kind'] for e in r['events']].count('explosion'), 1)
 
+    def test_points_capture_income_contest_and_recapture(self):
+        r = game.new_room('ffa'); point = r['points'][0]
+        ally = game.unit('ally', 'medic', point['x'], point['y'])
+        enemy = game.unit('enemy', 'medic', point['x'], point['y'])
+        r['units'] = [ally]
+        game.update_points(r, 59)
+        self.assertIsNone(point['owner'])
+        self.assertEqual(point['capture_team'], 'ally')
+        r['units'].append(enemy)
+        game.update_points(r, 30)
+        self.assertEqual(point['capture_time'], 59, 'contested capture pauses')
+        r['units'].remove(enemy)
+        game.update_points(r, 1)
+        self.assertEqual(point['owner'], 'ally')
+        before = r['credits'][0]
+        game.update_points(r, 9.9); self.assertEqual(r['credits'][0], before)
+        game.update_points(r, .1); self.assertEqual(r['credits'][0], before + 25)
+        r['units'] = [enemy]
+        game.update_points(r, 30)
+        self.assertEqual(point['owner'], 'ally', 'ownership persists while being captured')
+        r['units'] = []
+        game.update_points(r, 1)
+        self.assertEqual(point['capture_time'], 0, 'leaving resets progress')
+        r['units'] = [enemy]
+        game.update_points(r, 60)
+        self.assertEqual(point['owner'], 'enemy')
+        previous = r['credits'][1]
+        game.update_points(r, 10)
+        self.assertEqual(r['credits'][1], previous + 25)
+
+    def test_friendly_team_defends_allied_point(self):
+        r = game.new_room('team'); p = r['points'][0]; p['owner'] = 'ally'
+        r['units'] = [game.unit('enemy', 'medic', p['x'], p['y'])]
+        game.update_points(r, 70)
+        self.assertEqual(p['owner'], 'ally')
+        self.assertIsNone(p['capture_team'])
+        r['units'].append(game.unit('third', 'medic', p['x'], p['y']))
+        game.update_points(r, 60)
+        self.assertEqual(p['owner'], 'ally', 'enemy cannot capture while ally defends')
+
     def test_fuel_return(self):
         r = game.new_room('ffa'); r['tokens'][1:] = ['a', 'b']
         u = game.unit('ally', 'recon', 400, 400); u['fuel'] = 0

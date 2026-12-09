@@ -39,17 +39,51 @@ def dist(a,b): return math.hypot(a['x']-b['x'],a['y']-b['y'])
 def hit(target, damage):
     target['hp']-=damage*(1-target.get('armor',0)/100)
 
+def update_points(r, dt):
+    """Capture requires 60 seconds with an uncontested drone in range.
+
+    A contest pauses progress while the capturing side remains; leaving the
+    area resets progress. The existing owner keeps income/vision until lost.
+    """
+    for p in r['points']:
+        p.setdefault('capture_team', None)
+        p.setdefault('capture_time', 0.0)
+        p.setdefault('payout_time', 0.0)
+        nearby = {u['team'] for u in r['units'] if u['hp'] > 0 and dist(u, p) < 55}
+        contested = any(not allied(r, a, b) for a in nearby for b in nearby)
+        captured = False
+        if not nearby:
+            p['capture_team'] = None; p['capture_time'] = 0.0
+        elif contested:
+            if p['capture_team'] not in nearby:
+                p['capture_team'] = None; p['capture_time'] = 0.0
+        elif p['owner'] and any(allied(r, t, p['owner']) for t in nearby):
+            p['capture_team'] = None; p['capture_time'] = 0.0
+        else:
+            team = p['capture_team'] if p['capture_team'] in nearby else next(t for t in TEAMS if t in nearby)
+            if p['capture_team'] != team:
+                p['capture_team'] = team; p['capture_time'] = 0.0
+            p['capture_time'] += dt
+            if p['capture_time'] >= 60 - 1e-8:
+                p['owner'] = team; p['capture_team'] = None; p['capture_time'] = 0.0
+                p['payout_time'] = 0.0; captured = True
+        if p['owner'] and not captured:
+            p['payout_time'] += dt
+            while p['payout_time'] >= 10 - 1e-8:
+                p['payout_time'] = max(0, p['payout_time'] - 10)
+                r['credits'][TEAMS.index(p['owner'])] += 25
+        elif not p['owner']:
+            p['payout_time'] = 0.0
+
 def tick(r):
     now=time.monotonic(); dt=min(now-r['last'], .2); r['last']=now
     if not all(r['tokens']) or r['winner']: return
     r['elapsed']+=dt; r['income']+=dt
     r['events']=[e for e in r['events'] if r['elapsed']-e['time']<2]
-    for p in r['points']:
-        nearby={u['team'] for u in r['units'] if u['hp']>0 and dist(u,p)<55}
-        if len(nearby)==1: p['owner']=next(iter(nearby))
+    update_points(r, dt)
     while r['income']>=5:
         r['income']-=5
-        for i,team in enumerate(TEAMS): r['credits'][i]+=25+25*sum(p['owner']==team for p in r['points'])
+        for i in range(len(TEAMS)): r['credits'][i]+=25
     if r['mode']=='coop' and r['elapsed']-r['ai_spawn']>=20 and r['bases'][2]['hp']>0:
         r['ai_spawn']=r['elapsed']
         if sum(u['team']=='third' for u in r['units'])<15: r['units'].append(unit('third','heavy',520,160))
@@ -104,7 +138,7 @@ def tick(r):
     r['units']=[u for u in r['units'] if u['hp']>0 and u['team'] not in destroyed]
     r['turrets']=[t for t in r['turrets'] if t['hp']>0 and t['team'] not in destroyed]
     for p in r['points']:
-        if p['owner'] in destroyed: p['owner']=None
+        if p['owner'] in destroyed: p['owner']=None; p['payout_time']=0.0
     alive=[b['team'] for b in r['bases'] if b['hp']>0]
     if r['mode']=='ffa':
         if len(alive)==1: r['winner']=alive[0]
