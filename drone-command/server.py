@@ -14,7 +14,13 @@ MAPS = {
     'desert': {'bases': [(135,500),(965,135),(560,75)], 'points': [(275,300),(805,365),(550,330)]},
     'winter': {'bases': [(165,500),(935,150),(530,75)], 'points': [(340,345),(790,305),(550,470)]},
 }
-WEATHER = {'clear','rain','snow','mist'}
+MAPS['donetsk'] = {'bases': [(240,1040),(1960,260),(800,140)], 'points': [(600,600),(1100,420),(1600,660),(1100,940)], 'width':2200, 'height':1300}
+
+def world_size(r):
+    definition=MAPS[r['map_id']]
+    return definition.get('width',1100), definition.get('height',650)
+
+WEATHER = {'clear'}
 AVAILABLE = {'recon': 10, 'bomber': 10, 'medic': 8, 'scout': 1, 'heavy': 1}
 ARMOR = {'scout': 4, 'heavy': 24, 'recon': 2, 'bomber': 12, 'medic': 6}
 FUEL = {'scout': 1300, 'heavy': 1100, 'recon': 2000, 'bomber': 1500, 'medic': 1400}
@@ -71,7 +77,7 @@ def set_rally(r, team, kind, building_id, route):
     for p in route:
         if not isinstance(p,dict): raise ValueError('Некоректна точка')
         x,y=p.get('x'),p.get('y')
-        if type(x) not in (int,float) or type(y) not in (int,float) or not math.isfinite(x) or not math.isfinite(y) or not (0<=x<=1100 and 0<=y<=650): raise ValueError('Некоректна точка')
+        if type(x) not in (int,float) or type(y) not in (int,float) or not math.isfinite(x) or not math.isfinite(y) or not (0<=x<=world_size(r)[0] and 0<=y<=world_size(r)[1]): raise ValueError('Некоректна точка')
         points.append({'x':x,'y':y})
     target['rally']=points
 
@@ -124,13 +130,13 @@ def launch_builder(r, team):
     if b['hp']<=0 or b.get('build_remaining',0)>0: raise ValueError('Головна база недоступна')
     if r['credits'][index]<240 or len(own)>=20: raise ValueError('Недостатньо кредитів або ліміт дронів')
     r['credits'][index]-=240
-    new=unit(team,'medic',max(20,min(1080,b['x']+60)),max(20,min(630,b['y']+50)),5); apply_rally(new,b); r['units'].append(new)
+    new=unit(team,'medic',max(20,min(world_size(r)[0]-20,b['x']+60)),max(20,min(world_size(r)[1]-20,b['y']+50)),5); apply_rally(new,b); r['units'].append(new)
 
 def place_structure(r,team,builder_id,kind,x,y,angle):
     if kind not in ('base','hangar') or type(angle) is not int or not 0<=angle<360: raise ValueError('Некоректна будівля')
     if isinstance(x,bool) or isinstance(y,bool) or not isinstance(x,(int,float)) or not isinstance(y,(int,float)) or not math.isfinite(x) or not math.isfinite(y): raise ValueError('Некоректне місце')
     builder=next((u for u in r['units'] if u['id']==builder_id and u['team']==team and u['type']=='medic' and u['variant']==5 and u['hp']>0),None)
-    if not builder or not(60<=x<=1040 and 60<=y<=590) or dist(builder,{'x':x,'y':y})>180: raise ValueError('Потрібен власний дрон 05 поблизу')
+    if not builder or not(60<=x<=world_size(r)[0]-60 and 60<=y<=world_size(r)[1]-60) or dist(builder,{'x':x,'y':y})>180: raise ValueError('Потрібен власний дрон 05 поблизу')
     b=r['bases'][TEAMS.index(team)]; cost=500 if kind=='base' else 300
     if kind=='base' and b['hp']>0: raise ValueError('Можлива лише одна база')
     if r['credits'][TEAMS.index(team)]<cost: raise ValueError('Недостатньо кредитів')
@@ -266,7 +272,7 @@ def ai_step(r):
     base=r['bases'][2]; builder=next((u for u in r['units'] if u['team']=='third' and u['type']=='medic' and u['variant']==5 and u['hp']>0),None)
     if base['hp']<=0:
         if builder and r['credits'][2]>=500:
-            try: place_structure(r,'third',builder['id'],'base',max(60,min(1040,builder['x'])),max(60,min(590,builder['y'])),0)
+            try: place_structure(r,'third',builder['id'],'base',max(60,min(world_size(r)[0]-60,builder['x'])),max(60,min(world_size(r)[1]-60,builder['y'])),0)
             except ValueError: pass
         return
     if base.get('build_remaining',0)>0: return
@@ -275,7 +281,7 @@ def ai_step(r):
             try: launch_builder(r,'third'); builder=r['units'][-1]
             except ValueError: pass
         if builder and r['credits'][2]>=300:
-            try: place_structure(r,'third',builder['id'],'hangar',max(60,min(1040,base['x']+120)),max(60,min(590,base['y']+40)),0)
+            try: place_structure(r,'third',builder['id'],'hangar',max(60,min(world_size(r)[0]-60,base['x']+120)),max(60,min(world_size(r)[1]-60,base['y']+40)),0)
             except ValueError: pass
     if r['elapsed']>=r['ai_next_plan']:
         plan_ai(r); r['ai_next_plan']=r['elapsed']+6
@@ -286,7 +292,7 @@ def ai_step(r):
             # Alternating economy and combat choices produces small and large pushes.
             preferred=('recon','scout','heavy','scout','bomber','medic')[int(r['elapsed']//10)%6]
             kind=preferred if preferred in affordable else affordable[0]
-            r['credits'][2]-=COSTS[kind]; h=next(h for h in r['hangars'] if h['team']=='third' and h['hp']>0 and h.get('build_remaining',0)<=0); gate_event(r,h); r['units'].append(unit('third',kind,max(20,min(1080,h['x']+20)),max(20,min(630,h['y']+35))))
+            r['credits'][2]-=COSTS[kind]; h=next(h for h in r['hangars'] if h['team']=='third' and h['hp']>0 and h.get('build_remaining',0)<=0); gate_event(r,h); r['units'].append(unit('third',kind,max(20,min(world_size(r)[0]-20,h['x']+20)),max(20,min(world_size(r)[1]-20,h['y']+35))))
             r['ai_next_plan']=r['elapsed']
         r['ai_next_spawn']=r['elapsed']+8+secrets.randbelow(9)
 
@@ -399,7 +405,7 @@ class Handler(SimpleHTTPRequestHandler):
                     while code in rooms: code=secrets.token_hex(3).upper()
                     mode=data.get('mode','ffa')
                     if mode not in ('ffa','team','coop'): raise ValueError()
-                    map_id=data.get('map','valley'); weather=data.get('weather','clear')
+                    map_id=data.get('map','valley'); weather='clear'
                     if not isinstance(map_id,str) or map_id not in MAPS or not isinstance(weather,str) or weather not in WEATHER: raise ValueError()
                     r=rooms[code]=new_room(mode,map_id,weather); return self.response({'code':code,'token':r['tokens'][0],'team':'ally','mode':mode,'map':map_id,'weather':weather})
                 code=str(data.get('code','')).upper(); r=rooms.get(code)
@@ -420,11 +426,11 @@ class Handler(SimpleHTTPRequestHandler):
                     ids=data.get('ids',[]); x=float(data['x']); y=float(data['y'])
                     if not isinstance(ids,list) or len(ids)>20 or not math.isfinite(x) or not math.isfinite(y): raise ValueError()
                     for i,u in enumerate(v for v in own if v['id'] in ids):
-                        u['build_target']=None; u['clear_target']=None; u['waypoints']=[]; u['facing']=math.atan2(y-u['y'],x-u['x']); u['guard']=None; u['order']={'x':max(20,min(1080,x+(i%4-1.5)*28)),'y':max(20,min(630,y+(i//4)*28))}
+                        u['build_target']=None; u['clear_target']=None; u['waypoints']=[]; u['facing']=math.atan2(y-u['y'],x-u['x']); u['guard']=None; u['order']={'x':max(20,min(world_size(r)[0]-20,x+(i%4-1.5)*28)),'y':max(20,min(world_size(r)[1]-20,y+(i//4)*28))}
                 elif action=='guard':
                     ids=data.get('ids',[]); x=float(data['x']); y=float(data['y'])
                     if not isinstance(ids,list) or len(ids)>20 or not math.isfinite(x) or not math.isfinite(y): raise ValueError()
-                    x=max(20,min(1080,x)); y=max(20,min(630,y))
+                    x=max(20,min(world_size(r)[0]-20,x)); y=max(20,min(world_size(r)[1]-20,y))
                     for u in own:
                         if u['id'] in ids: u['build_target']=None; u['clear_target']=None; u['waypoints']=[]; u['guard']={'x':x,'y':y,'radius':u['range']+65}; u['order']=None
                 elif action=='set_rally':
@@ -452,7 +458,7 @@ class Handler(SimpleHTTPRequestHandler):
                     hangar_id=data.get('hangar_id'); hangar=next((h for h in r['hangars'] if h['team']==team and h['hp']>0 and h.get('build_remaining',0)<=0 and (hangar_id is None or h.get('construction_id')==hangar_id)),None)
                     if not hangar: return self.response({'error':'Спочатку побудуйте ангар'},400)
                     if r['credits'][index]<cost or len(own)>=20: return self.response({'error':'Недостатньо кредитів або досягнуто ліміту'},400)
-                    r['credits'][index]-=cost; base=hangar; dx,dy=(20,20); x=max(20,min(1040,base['x']+dx)); y=max(20,min(590,base['y']+dy)); new=unit(team,kind,x+secrets.randbelow(40),y+secrets.randbelow(40),variant); apply_rally(new,hangar); gate_event(r,hangar); r['units'].append(new)
+                    r['credits'][index]-=cost; base=hangar; dx,dy=(20,20); x=max(20,min(world_size(r)[0]-60,base['x']+dx)); y=max(20,min(world_size(r)[1]-60,base['y']+dy)); new=unit(team,kind,x+secrets.randbelow(40),y+secrets.randbelow(40),variant); apply_rally(new,hangar); gate_event(r,hangar); r['units'].append(new)
                 elif action in ('point_upgrade','point_repair','point_fortify'):
                     try: manage_point(r,team,data.get('point_index'),action)
                     except ValueError as e: return self.response({'error':str(e)},400)

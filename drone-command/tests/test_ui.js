@@ -51,14 +51,14 @@ assert(storage.data['drone-command-save-v1'],'new game saves to browser storage'
 vm.runInContext('credits=321; saveSolo();',context);
 el('continueGame').onclick();
 assert.equal(vm.runInContext('credits',context),321,'continue restores saved credits');
-el('soloMap').value='desert';el('soloMap').onchange();el('soloWeather').value='rain';el('soloWeather').onchange();
+el('soloMap').value='desert';el('soloMap').onchange();
 el('newGame').onclick();
 assert.equal(vm.runInContext('activeMap',context),'desert');
-assert.equal(vm.runInContext('activeWeather',context),'rain');
+assert.equal(vm.runInContext('activeWeather',context),'clear');
 assert.equal(vm.runInContext('bases[0].x',context),135,'selected map determines base positions');
 vm.runInContext('saveSolo()',context);el('soloMap').value='winter';el('soloMap').onchange();el('continueGame').onclick();
 assert.equal(vm.runInContext('activeMap',context),'desert','saved map is restored');
-assert.equal(vm.runInContext('activeWeather',context),'rain','saved weather is restored');
+assert.equal(vm.runInContext('activeWeather',context),'clear','old weather is ignored');
 el('graphicsQuality').value='low';el('graphicsQuality').onchange();
 assert.equal(vm.runInContext('canvasFit(400,800,3).pixelsWide',context),400,'low-quality pixel cap');
 vm.runInContext('animationTime=2;draw()',context);el('graphicsQuality').value='high';el('graphicsQuality').onchange();
@@ -113,7 +113,7 @@ assert.equal(el('previewSlots').children.length,4);
 el('battleMap').value='grand';el('battleMap').onchange();assert.equal(el('previewSlots').children.length,8);
 el('previewSlots').children[2].onclick();el('slotRole').value='poland';el('slotRole').onchange();
 el('previewSlots').children[7].onclick();el('slotRole').value='russia';el('slotRole').onchange();
-el('battleWeather').value='snow';el('battleWeather').onchange();assert.equal(el('previewWeather').className,'preview-weather snow');
+
 el('battleStart').onclick();
 assert.equal(vm.runInContext('bases.length',context),4);
 assert(vm.runInContext("alliedTeams('ally','third')&&!alliedTeams('ally','enemy')&&alliedTeams('enemy','eighth')",context));
@@ -318,3 +318,7 @@ vm.runInContext(`ruins=[{id:'lan-ruin',x:800,y:200,team:'ally'}];selected=[makeU
 vm.runInContext(`hangars=[{team:'enemy',x:600,y:200,hp:400,max:400,construction_id:'network-hangar'}];productionHangarId='network-hangar';credits=1000;refreshHangarUpgrade()`,context);el('upgradeHangar').onclick();await Promise.resolve();assert.equal(context.rallySent.at(-1).action,'upgrade_hangar');assert.equal(context.rallySent.at(-1).hangar_id,'network-hangar');
 console.log('Mouse, touch and LAN rally routes, limit, clearing, spawn and save: OK');
 })().catch(e=>{console.error(e);process.exitCode=1});
+
+assert(!html.includes('id="battleWeather"')&&!html.includes('id="lanWeather"')&&!html.includes('id="soloWeather"'));
+assert(fs.existsSync(path.join(__dirname,'../assets/terrain-donetsk.svg')));
+assert.equal(vm.runInContext("mapDefs.donetsk.image",context),'donetsk');
