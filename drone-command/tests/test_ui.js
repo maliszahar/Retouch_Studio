@@ -8,9 +8,9 @@ drawing.createRadialGradient=()=>({addColorStop:noop});
 const elements = {};
 function el(id) {
   return elements[id] ||= {
-    value: id === 'catalogFilter' ? 'all' : '1', children: [], handlers: {},
+    value: id === 'catalogFilter' ? 'all' : '1', children: [], handlers: {}, hidden:id==='hangarDialog',
     textContent: '', innerHTML: '', style: {}, classList: {add:noop,remove:noop,toggle:noop},
-    getContext:()=>drawing, addEventListener(type, fn){this.handlers[type]=fn},
+    getContext:()=>drawing, contains(target){return target===this || this.children.includes(target)}, addEventListener(type, fn){this.handlers[type]=fn},
     getBoundingClientRect:()=>({left:100,right:500,top:100,bottom:500,width:400,height:400}),
     querySelector:()=>el(id+'child'), appendChild(x){this.children.push(x)}, replaceChildren(){this.children=[]},
     showModal:noop, setAttribute:noop, setPointerCapture:noop, close(){this.closed=true}
@@ -18,7 +18,8 @@ function el(id) {
 }
 let counter=0;
 const storage={data:{},getItem(k){return this.data[k]||null},setItem(k,v){this.data[k]=v}};
-const context={localStorage:storage,document:{addEventListener:noop,getElementById:el,createElement:()=>el('generated'+(++counter)),querySelector:(query)=>el(query===' .never'?'unused':query),querySelectorAll:()=>[]}, Image:function(){this.complete=true;this.naturalWidth=256;this.naturalHeight=140},window:{addEventListener:noop,matchMedia:()=>({matches:false})},requestAnimationFrame:noop,console};
+const documentHandlers={};
+const context={localStorage:storage,document:{addEventListener(type,fn){(documentHandlers[type]??=[]).push(fn)},getElementById:el,createElement:()=>el('generated'+(++counter)),querySelector:(query)=>el(query===' .never'?'unused':query),querySelectorAll:()=>[]}, Image:function(){this.complete=true;this.naturalWidth=256;this.naturalHeight=140},window:{addEventListener:noop,matchMedia:()=>({matches:false})},requestAnimationFrame:noop,console};
 const source=fs.readFileSync(path.join(__dirname,'../game.js'),'utf8');
 vm.createContext(context);
 vm.runInContext(source+'\nanimationTime=1; draw();',context);
@@ -108,11 +109,16 @@ assert.equal(vm.runInContext("units.filter(u=>u.team==='enemy').length",context)
 vm.runInContext(`hangars.push({team:'enemy',x:800,y:300,hp:400,max:400});botStates.enemy.credits=200;botStates.enemy.nextSpawn=0;aiStep();`,context);
 assert.equal(vm.runInContext("units.filter(u=>u.team==='enemy').length",context),3);
 assert(vm.runInContext('botStates.enemy.credits>=0&&botStates.enemy.credits<200',context),'AI pays for the drone');
-let modal=el('hangarDialog');
-modal.handlers.click({currentTarget:modal,target:modal,clientX:200,clientY:200});
-assert(!modal.closed, 'inside click must not close the hangar');
-modal.handlers.click({currentTarget:modal,target:modal,clientX:50,clientY:200});
-assert(modal.closed, 'outside click closes the hangar');
+// Building panels overlay the field: opening them never changes camera scale or position.
+vm.runInContext(`net=null;battleSlots=null;activeMap='valley';baseCount=2;init();playMode='solo';zoom=1.5;camX=0;camY=200;hangars=[{team:'ally',x:300,y:300,hp:400,max:400,construction_id:'panel-h'}]`,context);
+const panel=el('hangarDialog');let cameraBefore=vm.runInContext('[zoom,camX,camY].join() ',context);
+const clickWorld=(x,y)=>({clientX:100+(x-vm.runInContext('camX',context))*vm.runInContext('zoom',context)/1100*400,clientY:100+(y-vm.runInContext('camY',context))*vm.runInContext('zoom',context)/650*400,button:0,pointerType:'mouse',pointerId:4,preventDefault:noop});
+canvas.handlers.pointerdown(clickWorld(300,300));assert.equal(panel.hidden,false);assert.equal(el('hangarContent').hidden,false);assert.equal(el('baseControls').hidden,true);assert.equal(vm.runInContext('productionHangarId',context),'panel-h');assert.equal(vm.runInContext('[zoom,camX,camY].join()',context),cameraBefore);
+documentHandlers.pointerdown[0]({target:panel});assert.equal(panel.hidden,false,'click inside leaves panel open');documentHandlers.pointerdown[0]({target:canvas});assert.equal(panel.hidden,true,'click outside closes panel');
+canvas.handlers.pointerdown(clickWorld(150,490));assert.equal(panel.hidden,false);assert.equal(el('baseControls').hidden,false);assert.equal(el('hangarContent').hidden,true);assert.equal(vm.runInContext('[zoom,camX,camY].join()',context),cameraBefore);documentHandlers.pointerdown[0]({target:canvas});assert.equal(panel.hidden,true);
+vm.runInContext(`net={team:'enemy',mode:'ffa'};bases=[{team:'enemy',x:350,y:300,hp:1000,max:1000}];hangars=[{team:'enemy',x:500,y:300,hp:400,max:400,construction_id:'lan-panel'}]`,context);
+canvas.handlers.pointerdown(clickWorld(500,300));assert.equal(panel.hidden,false);assert.equal(vm.runInContext('productionHangarId',context),'lan-panel');assert.equal(vm.runInContext('[zoom,camX,camY].join()',context),cameraBefore);documentHandlers.pointerdown[0]({target:canvas});
+canvas.handlers.pointerdown(clickWorld(350,300));assert.equal(panel.hidden,false);assert.equal(el('baseControls').hidden,false);documentHandlers.pointerdown[0]({target:canvas});vm.runInContext('net=null;zoom=1;camX=0;camY=0',context);
 console.log('UI catalog, animated drawing and hangar dismiss: OK');
 // Battle planner and country alliances.
 el('battleGame').onclick();assert.equal(el('battlePanel').hidden,false);
@@ -332,3 +338,5 @@ assert(!html.includes('id="rallyOk"')&&!html.includes('id="rallyCancel"'));conso
 assert(!html.includes('id="battleWeather"')&&!html.includes('id="lanWeather"')&&!html.includes('id="soloWeather"'));
 assert(fs.existsSync(path.join(__dirname,'../assets/terrain-donetsk.svg')));
 assert.equal(vm.runInContext("mapDefs.donetsk.image",context),'donetsk');
+
+assert(!html.includes('<span class="key">ЛКМ</span>'));assert(html.includes('concepts/medic-05.jpg'));
