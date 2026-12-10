@@ -53,6 +53,26 @@ def dist(a,b): return math.hypot(a['x']-b['x'],a['y']-b['y'])
 def hit(target, damage):
     target['hp']-=damage*(1-target.get('armor',0)/100)
 
+def mark_retaliation(r, target, attacker):
+    if target not in r['units'] or target['hp']<=0 or target['type']=='medic' or allied(r,target['team'],attacker['team']): return
+    is_turret=attacker in r['turrets']
+    if is_turret: attacker.setdefault('route_id',secrets.token_hex(8))
+    origin=(target.get('retaliation') or {}).get('origin')
+    if origin is None and not target.get('order') and not target.get('guard'): origin={'x':target['x'],'y':target['y']}
+    target['retaliation']={'kind':'turret' if is_turret else 'unit', 'id':attacker['route_id'] if is_turret else attacker['id'], 'until':r['elapsed']+8, 'origin':origin}
+
+def retaliation_target(r,u):
+    state=u.get('retaliation')
+    if not state: return None
+    candidates=r['turrets'] if state['kind']=='turret' else r['units']
+    target=next((v for v in candidates if v.get('route_id' if state['kind']=='turret' else 'id')==state['id'] and v['hp']>0 and not allied(r,u['team'],v['team'])),None)
+    if not target or r['elapsed']>state['until']:
+        u['retaliation']=None
+        if state.get('origin') and not u.get('order') and not u.get('guard'):
+            u['order']=state['origin'];u['defense_return']=True
+        return None
+    return target
+
 def record_resource_hit(r, target):
     for i,p in enumerate(r['points']):
         if target is p:
@@ -88,7 +108,7 @@ def apply_rally(u,building):
 
 def advance_order(u):
     u['order']=u.get('waypoints',[]).pop(0) if u.get('waypoints') else None
-    if u['order'] is None: u['rally_active']=False
+    if u['order'] is None: u['rally_active']=False;u['defense_return']=False
 
 def hangar_upgrade(r, team, hangar_id):
     h=next((h for h in r['hangars'] if h['team']==team and h.get('construction_id')==hangar_id and isinstance(hangar_id,str) and h['hp']>0 and h.get('build_remaining',0)<=0),None)
@@ -104,7 +124,7 @@ def assign_cleanup(r,team,drone_id,ruin_id):
     if not u or not target: raise ValueError('Оберіть свій дрон 05 та уламки')
     for v in r['units']:
         if v.get('clear_target')==ruin_id: v['clear_target']=None
-    u['clear_target']=ruin_id;u['build_target']=None;u['order']=None;u['guard']=None;u['waypoints']=[];u['rally_active']=False
+    u['clear_target']=ruin_id;u['build_target']=None;u['order']=None;u['guard']=None;u['waypoints']=[];u['rally_active']=False;u['retaliation']=None
     target.setdefault('clean_left',4.0)
 
 def clean_step(r,u,dt):
@@ -314,7 +334,7 @@ def tick(r):
         u['cool']-=dt; u['moving']=False
         home=next(b for b in r['bases'] if b['team']==u['team'])
         if home['hp']>0 and home.get('build_remaining',0)<=0 and dist(u,home)<90: u['fuel']=min(u['max_fuel'],u['fuel']+180*dt)
-        if u['fuel']<=0:
+        if u['fuel']<=0 and not (u['type']!='medic' and retaliation_target(r,u) and dist(u,retaliation_target(r,u))<u['range']):
             u['order']=None; u['build_target']=None; u['clear_target']=None; u['waypoints']=[]
             if home['hp']<=0 or home.get('build_remaining',0)>0: continue
             d=dist(u,home)
@@ -337,30 +357,31 @@ def tick(r):
                 target=min(damaged,key=lambda v:v['hp']/v['max']); target['hp']=min(target['max'],max(0,target['hp'])+u['heal']); u['cool']=1
         else:
             opponents=[v for v in r['units']+r['bases']+r['turrets']+r['hangars'] if not allied(r,u['team'],v['team']) and v['hp']>0] + [p for p in r['points'] if p['owner'] and not allied(r,u['team'],p['owner']) and p['hp']>0]
-            target=guard_target if guard else (min(opponents,key=lambda v:dist(u,v)) if opponents else None)
+            retaliation=retaliation_target(r,u)
+            target=retaliation or (guard_target if guard else (min(opponents,key=lambda v:dist(u,v)) if opponents else None))
             if target and dist(u,target)<u['range']+(35 if target['max']==1000 else 0):
                 if u['cool']<=0:
                     r['event_seq']+=1; r['events'].append(dict(id=r['event_seq'], time=r['elapsed'], x=u['x'], y=u['y'], tx=target['x'], ty=target['y'], kind=u['type'], variant=u['variant'], team=u['team']))
                     damage=u['damage']*(1+(r['levels'][TEAMS.index(u['team'])]-1)*.25)
                     if u['type']=='scout' and target in r['units']: damage*=1.2
-                    hit(target,damage); record_resource_hit(r,target); record_hangar_hit(r,target)
+                    hit(target,damage); mark_retaliation(r,target,u); record_resource_hit(r,target); record_hangar_hit(r,target)
                     if u['type']=='bomber':
                         for other in opponents:
-                            if other is not target and dist(other,target)<45: hit(other,damage*.4); record_resource_hit(r,other); record_hangar_hit(r,other)
+                            if other is not target and dist(other,target)<45: hit(other,damage*.4); mark_retaliation(r,other,u); record_resource_hit(r,other); record_hangar_hit(r,other)
                     u['cool']=1.6 if u['type']=='bomber' else (1.1 if u['type']=='heavy' else .65)
                 continue
-        dest=(guard_target if guard_target and u['type']!='medic' else guard) if guard else u['order']
+        dest=(retaliation_target(r,u) if u['type']!='medic' else None) or ((guard_target if guard_target and u['type']!='medic' else guard) if guard else u['order'])
         if dest:
             dx=dest['x']-u['x']; dy=dest['y']-u['y']; length=math.hypot(dx,dy)
             if length>6:
-                step=min(length,u['speed']*dt); u['moving']=step>0; u['facing']=math.atan2(dy,dx); u['x']+=dx/length*step; u['y']+=dy/length*step; u['fuel']=max(1 if u.get('rally_active') else 0,u['fuel']-step)
+                step=min(length,u['speed']*dt); u['moving']=step>0; u['facing']=math.atan2(dy,dx); u['x']+=dx/length*step; u['y']+=dy/length*step; u['fuel']=max(1 if u.get('rally_active') or u.get('retaliation') or u.get('defense_return') else 0,u['fuel']-step)
             elif u['order']: advance_order(u)
     advance_construction(r,dt)
     for t in r['turrets']:
         t['cool']-=dt
         enemies=[u for u in r['units'] if not allied(r,t['team'],u['team']) and u['hp']>0 and dist(t,u)<155]
         if enemies and t['cool']<=0:
-            target=min(enemies,key=lambda u:dist(t,u)); hit(target,18); t['cool']=1
+            target=min(enemies,key=lambda u:dist(t,u)); hit(target,18); mark_retaliation(r,target,t); t['cool']=1
             r['event_seq']+=1; r['events'].append(dict(id=r['event_seq'],time=r['elapsed'],x=t['x'],y=t['y'],tx=target['x'],ty=target['y'],kind='turret',team=t['team']))
     destroyed={b['team'] for b in r['bases'] if b['hp']<=0 and not any(u['team']==b['team'] and u['hp']>0 for u in r['units'])}
     for h in r['hangars']:
@@ -428,13 +449,13 @@ class Handler(SimpleHTTPRequestHandler):
                     ids=data.get('ids',[]); x=float(data['x']); y=float(data['y'])
                     if not isinstance(ids,list) or len(ids)>20 or not math.isfinite(x) or not math.isfinite(y): raise ValueError()
                     for i,u in enumerate(v for v in own if v['id'] in ids):
-                        u['build_target']=None; u['clear_target']=None; u['waypoints']=[]; u['rally_active']=False; u['facing']=math.atan2(y-u['y'],x-u['x']); u['guard']=None; u['order']={'x':max(20,min(world_size(r)[0]-20,x+(i%4-1.5)*28)),'y':max(20,min(world_size(r)[1]-20,y+(i//4)*28))}
+                        u['build_target']=None; u['clear_target']=None; u['waypoints']=[]; u['rally_active']=False; u['retaliation']=None; u['defense_return']=False; u['facing']=math.atan2(y-u['y'],x-u['x']); u['guard']=None; u['order']={'x':max(20,min(world_size(r)[0]-20,x+(i%4-1.5)*28)),'y':max(20,min(world_size(r)[1]-20,y+(i//4)*28))}
                 elif action=='guard':
                     ids=data.get('ids',[]); x=float(data['x']); y=float(data['y'])
                     if not isinstance(ids,list) or len(ids)>20 or not math.isfinite(x) or not math.isfinite(y): raise ValueError()
                     x=max(20,min(world_size(r)[0]-20,x)); y=max(20,min(world_size(r)[1]-20,y))
                     for u in own:
-                        if u['id'] in ids: u['build_target']=None; u['clear_target']=None; u['waypoints']=[]; u['rally_active']=False; u['guard']={'x':x,'y':y,'radius':u['range']+65}; u['order']=None
+                        if u['id'] in ids: u['build_target']=None; u['clear_target']=None; u['waypoints']=[]; u['rally_active']=False; u['retaliation']=None; u['defense_return']=False; u['guard']={'x':x,'y':y,'radius':u['range']+65}; u['order']=None
                 elif action=='set_rally':
                     try: set_rally(r,team,data.get('kind'),data.get('building_id'),data.get('points'))
                     except ValueError as e: return self.response({'error':str(e)},400)

@@ -13,7 +13,7 @@ function el(id) {
     getContext:()=>drawing, contains(target){return target===this || this.children.includes(target)}, addEventListener(type, fn){this.handlers[type]=fn},
     getBoundingClientRect:()=>({left:100,right:500,top:100,bottom:500,width:400,height:400}),
     querySelector:()=>el(id+'child'), appendChild(x){this.children.push(x)}, replaceChildren(){this.children=[]},
-    showModal:noop, setAttribute:noop, setPointerCapture:noop, close(){this.closed=true}
+    showModal:noop, setAttribute(k,v){this[k]=v}, getAttribute(k){return this[k]}, click(){if(this.onclick)this.onclick()}, setPointerCapture:noop, close(){this.closed=true}
   };
 }
 let counter=0;
@@ -97,6 +97,7 @@ vm.runInContext('zoom=1;camX=0;camY=0;selected=[];',context);
 const canvas=el('game'),event={clientX:100+100/1100*400,clientY:100+100/650*400,button:0,pointerType:'mouse',pointerId:1,preventDefault:noop};
 canvas.handlers.pointerdown(event);canvas.handlers.pointerup(event);
 assert.equal(vm.runInContext('selected.length',context),1,'single click selects one');
+assert.equal(el('hangarDialog').hidden,false);assert.equal(el('droneDetail').hidden,false);assert.equal(el('droneDetailImage').getAttribute('src'),'concepts/recon-02.jpg');assert(el('droneDetailStats').textContent.includes('Міцність'));assert.equal(vm.runInContext('panelView',context),'drone');assert.equal(vm.runInContext('[zoom,camX,camY].join()',context),'1,0,0','drone panel leaves camera unchanged');
 canvas.handlers.dblclick(event);
 assert.equal(vm.runInContext('selected.length',context),2,'double click selects matching models');
 
@@ -187,6 +188,7 @@ el('resourceRepair').onclick();assert.equal(vm.runInContext('points[0].hp',conte
 vm.runInContext("points[0].owner='enemy';updateResourcePanel()",context);assert.equal(el('resourceControls').hidden,true,'enemy point cannot be managed');
 vm.runInContext("points[0].owner='ally';points[0].hp=77;points[0].level=3;saveSolo();points=[]",context);el('continueGame').onclick();vm.runInContext('zoom=1;camX=0;camY=0',context);assert.equal(vm.runInContext('points[0].hp',context),77);assert.equal(vm.runInContext('points[0].level',context),3);
 vm.runInContext(`units=[makeUnit('enemy','scout',points[0].x+20,points[0].y)];units[0].cool=0;botStates.enemy.nextPlan=1000;botStates.enemy.nextSpawn=1000;`,context);let hpBefore=vm.runInContext('points[0].hp',context);vm.runInContext('update(.1)',context);assert(vm.runInContext('points[0].hp',context)<hpBefore,'enemy damages owned point');
+vm.runInContext(`net=null;battleSlots=null;activeMap='valley';init();playMode='solo';botStates={};let defender=makeUnit('ally','scout',300,300),attacker=makeUnit('enemy','bomber',430,300);defender.cool=0;attacker.cool=0;units=[defender,attacker];globalThis.enemyBefore=attacker.hp;for(let i=0;i<30;i++)update(.1);globalThis.enemyAfter=attacker.hp;globalThis.defenderX=defender.x;attacker.hp=0;for(let i=0;i<45;i++)update(.1);globalThis.backX=defender.x`,context);assert(context.enemyAfter<context.enemyBefore,'defender returns fire');assert(context.defenderX>300,'defender approaches attacker outside range');assert(Math.abs(context.backX-300)<6,'defender returns to initial position');
 console.log('Local resource management, combat and save: OK');
 
 // Type-specific prices, medic repair, attack warning and site defenses.

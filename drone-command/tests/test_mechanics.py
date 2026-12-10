@@ -202,6 +202,29 @@ class MechanicsTest(unittest.TestCase):
             r['last']=time.monotonic()-.2;game.tick(r)
         self.assertEqual((u['x'],u['y']),(x,y))
 
+    def test_drones_retaliate_against_out_of_range_attacker_and_turret(self):
+        r=game.new_room('ffa');r['tokens'][1:]=['second','third']
+        defender=game.unit('ally','scout',300,300);attacker=game.unit('enemy','bomber',430,300)
+        r['units']=[defender,attacker];defender['cool']=0;attacker['cool']=0;before=attacker['hp']
+        for _ in range(30):
+            r['last']=time.monotonic()-.1;game.tick(r)
+        self.assertLess(attacker['hp'],before,'drone closes distance and returns fire')
+        self.assertGreater(defender['x'],300)
+        attacker['hp']=0
+        for _ in range(45):
+            r['last']=time.monotonic()-.1;game.tick(r)
+        self.assertAlmostEqual(defender['x'],300,delta=6,msg='defender returns to its original position')
+        r=game.new_room('ffa');r['tokens'][1:]=['second','third']
+        defender=game.unit('ally','scout',300,300);r['units']=[defender]
+        turret=dict(team='enemy',x=440,y=300,hp=220,max=220,cool=0,route_id='enemy-gun');r['turrets']=[turret]
+        for _ in range(30):
+            r['last']=time.monotonic()-.1;game.tick(r)
+        self.assertLess(turret['hp'],220,'drone responds to attacking turret')
+        medic=game.unit('ally','medic',300,300);r['units'].append(medic)
+        game.mark_retaliation(r,medic,turret);self.assertNotIn('retaliation',medic,'unarmed repair drone stays unarmed')
+        r['mode']='coop';friend=game.unit('enemy','scout',300,300);r['units'].append(friend)
+        game.mark_retaliation(r,defender,friend);self.assertNotEqual((defender.get('retaliation') or {}).get('id'),friend['id'])
+
     def test_worker_orbit_pause_resume_and_authorization(self):
         r=game.new_room('ffa'); r['tokens'][1:]=['second','third']; r['credits'][0]=2000
         game.launch_builder(r,'ally'); u=r['units'][-1]; game.place_structure(r,'ally',u['id'],'hangar',300,540,37); h=r['hangars'][0]

@@ -49,3 +49,5 @@
 @media(max-width:700px){#hangarDialog:not([hidden]){top:50px;right:4px;bottom:4px;width:min(300px,57vw);padding:8px}#hangarDialog .drone-catalog{grid-template-columns:1fr}#hangarDialog .drone-card img{height:72px}#hangarUpgradeBar button{padding:7px;font-size:9px}}
 
 #baseControls[hidden],#hangarContent[hidden],#hangarUpgradeBar[hidden]{display:none!important}#baseControls h2{margin:0 0 10px}#baseControls p{color:#b6c9b8;font-size:12px}#baseControls .drone-card{width:100%}
+
+#droneDetail[hidden]{display:none!important}#droneDetail img{width:100%;max-height:190px;object-fit:contain;background:#101a16;display:block}#droneDetail h2{margin:12px 0 6px}#droneDetail p{color:#bacdbc;font-size:12px;line-height:1.65;white-space:pre-line}#droneDetailUpgrade{width:100%;padding:10px;background:#304a32;border:1px solid #839d70;color:#f2f8eb}
