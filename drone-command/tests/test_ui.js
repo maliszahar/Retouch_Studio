@@ -185,3 +185,14 @@ vm.runInContext(`points[0].owner='ally';points[0].hp=300;elapsed=10;resourceAler
 vm.runInContext('resourceAlertUntil=0;hit(points[0],5)',context);assert.equal(vm.runInContext('resourceAlertUntil',context),0,'warning is throttled');
 vm.runInContext('elapsed=19;hit(points[0],5)',context);assert.equal(vm.runInContext('resourceAlertUntil',context),24);
 console.log('Resource pricing, medic repair, defense and warning: OK');
+// Ukrainian HQ artwork, smoke, one-time destruction and reset.
+const hqImages=[];drawing.drawImage=(...a)=>hqImages.push(a[0].src);
+vm.runInContext(`net=null;battleSlots=null;playerSlot=0;activeMap='valley';baseCount=2;init();playMode='solo';animationTime=10;draw()`,context);
+assert(hqImages.some(src=>src&&src.includes('assets/bases/ukraine-headquarters.jpg')),'Ukrainian building rendered');
+assert(vm.runInContext("isUkraineBase(bases.find(b=>b.team==='ally'))&&!isUkraineBase(bases.find(b=>b.team==='enemy'))",context));
+vm.runInContext(`bases[0].hp=500;draw();bases[0].hp=0;update(.01)`,context);
+assert.equal(vm.runInContext('gameOver',context),true);assert.equal(vm.runInContext('baseDeathAt.ally',context),10);assert.equal(vm.runInContext('pendingResultAt',context),11.8);
+vm.runInContext(`animationTime=10.5;recordBaseDestruction();draw()`,context);assert.equal(vm.runInContext('baseDeathAt.ally',context),10,'destruction starts only once');
+vm.runInContext(`init()`,context);assert.equal(vm.runInContext('pendingResultAt',context),null);assert.equal(vm.runInContext('baseDeathAt.ally',context),undefined);
+vm.runInContext(`net={team:'enemy',mode:'team'};bases.find(b=>b.team==='ally').hp=0;recordBaseDestruction()`,context);assert.equal(vm.runInContext('baseDeathAt.ally',context),10.5,'LAN sees the same team headquarters');
+console.log('Ukrainian HQ artwork, destruction timing and restart: OK');
