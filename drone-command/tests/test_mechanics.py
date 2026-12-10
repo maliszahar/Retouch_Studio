@@ -150,6 +150,36 @@ class MechanicsTest(unittest.TestCase):
         self.assertEqual(h['build_remaining'],0);self.assertGreater(u['fuel'],0)
         self.assertEqual(h['angle'],123)
 
+    def test_lan_unfinished_structures_are_damageable_and_destroyed(self):
+        for kind in ('hangar','base'):
+            with self.subTest(kind=kind):
+                r=game.new_room('ffa');r['tokens'][1:]=['second','third'];r['credits'][0]=2000
+                game.launch_builder(r,'ally');builder=r['units'][-1]
+                if kind=='base':r['bases'][0]['hp']=0
+                game.place_structure(r,'ally',builder['id'],kind,300,540,0)
+                structure=r['hangars'][0] if kind=='hangar' else r['bases'][0]
+                attacker=game.unit('enemy','heavy',300,480); attacker['damage']=100
+                builder['x']=355;builder['y']=540
+                r['units']=[builder,attacker];r['last']=time.monotonic()-.1;game.tick(r)
+                self.assertEqual(structure['hp'],structure['max']-100)
+                self.assertGreater(structure['build_remaining'],0)
+                # Finishing a damaged site must not restore its health.
+                hp=structure['hp'];game.advance_construction(r,100)
+                self.assertEqual(structure['build_remaining'],0);self.assertEqual(structure['hp'],hp)
+                structure['build_remaining']=10;structure['build_active']=True;builder['build_target']=structure['construction_id']
+                structure['hp']=1;attacker['cool']=0;r['last']=time.monotonic()-.1;game.tick(r)
+                self.assertLessEqual(structure['hp'],0);self.assertFalse(structure['build_active']);self.assertIsNone(builder['build_target'])
+                if kind=='hangar':
+                    self.assertNotIn(structure,r['hangars'])
+                    self.assertEqual(len([e for e in r['events'] if e['kind']=='explosion' and e.get('subtype')=='heavy']),1)
+                else: self.assertEqual(r['bases'][0]['hp'],structure['hp'])
+
+    def test_friendly_fire_never_damages_unfinished_site(self):
+        r=game.new_room('coop');r['tokens'][1]='second';r['credits'][0]=2000;game.launch_builder(r,'ally');u=r['units'][-1]
+        game.place_structure(r,'ally',u['id'],'hangar',300,540,0);h=r['hangars'][0]
+        r['units']=[u,game.unit('enemy','heavy',300,530)];r['last']=time.monotonic()-.1;game.tick(r)
+        self.assertEqual(h['hp'],h['max'])
+
     def test_variant_stats_and_armor(self):
         for kind in game.STATS:
             one = game.unit('ally', kind, 0, 0, 1)

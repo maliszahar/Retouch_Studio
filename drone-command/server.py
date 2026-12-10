@@ -99,7 +99,8 @@ def fly_construction(u,target,dt):
 
 def advance_construction(r,dt):
     for b in r['bases']+r['hangars']:
-        if b['hp']<=0 or b.get('build_remaining',0)<=0: continue
+        if b['hp']<=0 or b.get('build_remaining',0)<=0:
+            b['build_active']=False; continue
         active=any(u.get('build_target')==b.get('construction_id') and b.get('construction_id') and u['team']==b['team'] and u['hp']>0 and u['fuel']>0 and 45<=dist(u,b)<=65 for u in r['units'])
         b['build_active']=bool(active)
         if active: b['build_remaining']=max(0,b['build_remaining']-dt)
@@ -287,7 +288,11 @@ def tick(r):
             target=min(enemies,key=lambda u:dist(t,u)); hit(target,18); t['cool']=1
             r['event_seq']+=1; r['events'].append(dict(id=r['event_seq'],time=r['elapsed'],x=t['x'],y=t['y'],tx=target['x'],ty=target['y'],kind='turret',team=t['team']))
     destroyed={b['team'] for b in r['bases'] if b['hp']<=0 and not any(u['team']==b['team'] and u['hp']>0 for u in r['units'])}
+    for h in r['hangars']:
+        if h['hp']<=0:
+            r['event_seq']+=1; r['events'].append(dict(id=r['event_seq'],time=r['elapsed'],x=h['x'],y=h['y'],tx=h['x'],ty=h['y'],kind='explosion',team=h['team'],subtype='heavy'))
     for u in r['units']:
+        if u.get('build_target') and not construction_target(r,u): u['build_target']=None
         if u['hp']<=0 or u['team'] in destroyed:
             r['event_seq']+=1; r['events'].append(dict(id=r['event_seq'],time=r['elapsed'],x=u['x'],y=u['y'],tx=u['x'],ty=u['y'],kind='explosion',team=u['team'],subtype=u['type'],variant=u['variant']))
     r['units']=[u for u in r['units'] if u['hp']>0 and u['team'] not in destroyed]
