@@ -125,6 +125,16 @@ class MechanicsTest(unittest.TestCase):
             with urllib.request.urlopen(state_req) as response: state=json.load(response)
             self.assertEqual(next(v for v in state['hangars'] if v['construction_id']==h['construction_id'])['door_open_until'],h['door_open_until']);self.assertIn('ruins',state)
             self.assertEqual(post(first,'move',ids=[scout['id']],x=100,y=200),200);self.assertEqual(scout['waypoints'],[])
+            self.assertTrue(any(e['kind']=='hangar_door' and e['team']=='ally' for e in r['events']))
+            self.assertEqual(post('second','upgrade_hangar',hangar_id=h['construction_id']),400)
+            self.assertEqual(post(first,'upgrade_hangar',hangar_id=h['construction_id']),200);self.assertEqual((h['level'],h['max']),(2,550))
+            self.assertEqual(post(first,'upgrade_hangar',hangar_id=h['construction_id']),200);self.assertEqual((h['level'],h['max']),(3,700))
+            self.assertEqual(post(first,'upgrade_hangar',hangar_id=h['construction_id']),400)
+            r['ruins'].append({'id':'test-ruin','x':300,'y':540,'team':'enemy'})
+            self.assertEqual(post('second','clean_ruin',drone_id=builder['id'],ruin_id='test-ruin'),400)
+            self.assertEqual(post(first,'clean_ruin',drone_id=builder['id'],ruin_id='test-ruin'),200);self.assertEqual(builder['clear_target'],'test-ruin')
+            self.assertEqual(post(first,'move',ids=[builder['id']],x=450,y=450),200);self.assertIsNone(builder['clear_target'])
+            r['credits'][0]=3000
             self.assertEqual(post(first,'set_rally',kind='base',building_id='ally',points=route),200)
             self.assertEqual(post('second','set_rally',kind='base',building_id='ally',points=route),400)
             self.assertEqual(post(first,'build_05'),200); self.assertEqual(r['units'][-1]['order'],route[0])
@@ -197,6 +207,7 @@ class MechanicsTest(unittest.TestCase):
                 builder['x']=355;builder['y']=540
                 r['units']=[builder,attacker];r['last']=time.monotonic()-.1;game.tick(r)
                 self.assertEqual(structure['hp'],structure['max']-100)
+                if kind=='hangar': self.assertIn('last_hit_at',structure)
                 self.assertGreater(structure['build_remaining'],0)
                 # Finishing a damaged site must not restore its health.
                 hp=structure['hp'];game.advance_construction(r,100)
@@ -223,6 +234,26 @@ class MechanicsTest(unittest.TestCase):
         self.assertEqual(len(r['ruins']),1);self.assertEqual(r['ruins'][0]['angle'],42)
         r['last']=time.monotonic()-.05;game.tick(r);self.assertEqual(len(r['ruins']),1,'ruin created once')
         game.place_structure(r,'ally',u['id'],'hangar',300,540,0);self.assertEqual(r['ruins'],[],'new construction clears debris')
+
+    def test_hangar_upgrades_cleanup_and_attack_alert(self):
+        r=game.new_room('ffa');r['tokens'][1:]=['second','third'];r['credits'][0]=2000;game.launch_builder(r,'ally');u=r['units'][-1]
+        game.place_structure(r,'ally',u['id'],'hangar',300,540,0);h=r['hangars'][0]
+        with self.assertRaises(ValueError):game.hangar_upgrade(r,'ally',h['construction_id'])
+        h['build_remaining']=0;h['hp']=250;before=r['credits'][0];game.hangar_upgrade(r,'ally',h['construction_id'])
+        self.assertEqual((h['level'],h['hp'],h['max'],r['credits'][0]),(2,400,550,before-200))
+        with self.assertRaises(ValueError):game.hangar_upgrade(r,'enemy',h['construction_id'])
+        r['elapsed']=10;game.record_hangar_hit(r,h);self.assertEqual(h['last_hit_at'],10)
+        h['hp']=0;r['last']=time.monotonic()-.05;game.tick(r);debris=r['ruins'][0];self.assertIn('id',debris)
+        with self.assertRaises(ValueError):game.assign_cleanup(r,'enemy',u['id'],debris['id'])
+        with self.assertRaises(ValueError):game.assign_cleanup(r,'ally',u['id'],'wrong')
+        game.assign_cleanup(r,'ally',u['id'],debris['id']);self.assertEqual(debris['clean_left'],4)
+        u['x']=debris['x']+28;u['y']=debris['y'];game.clean_step(r,u,1);self.assertEqual(debris['clean_left'],3)
+        u['clear_target']=None;r['last']=time.monotonic()-.05;game.tick(r);self.assertEqual(debris['clean_left'],3,'interrupted cleanup pauses')
+        game.assign_cleanup(r,'ally',u['id'],debris['id']);r['units']=[u]
+        for _ in range(65):
+            r['last']=time.monotonic()-.05;game.tick(r)
+            if not r['ruins']: break
+        self.assertEqual(r['ruins'],[]);self.assertIsNone(u['clear_target'])
 
     def test_variant_stats_and_armor(self):
         for kind in game.STATS:

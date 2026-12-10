@@ -82,6 +82,43 @@ def apply_rally(u,building):
 def advance_order(u):
     u['order']=u.get('waypoints',[]).pop(0) if u.get('waypoints') else None
 
+def hangar_upgrade(r, team, hangar_id):
+    h=next((h for h in r['hangars'] if h['team']==team and h.get('construction_id')==hangar_id and isinstance(hangar_id,str) and h['hp']>0 and h.get('build_remaining',0)<=0),None)
+    if not h: raise ValueError('Потрібен свій добудований ангар')
+    level=h.get('level',1); cost=level*200; index=TEAMS.index(team)
+    if level>=3 or r['credits'][index]<cost: raise ValueError('Максимальний рівень або недостатньо кредитів')
+    r['credits'][index]-=cost;h['level']=level+1;h['max']+=150;h['hp']+=150
+
+def assign_cleanup(r,team,drone_id,ruin_id):
+    if not isinstance(drone_id,str) or not isinstance(ruin_id,str): raise ValueError('Некоректний запит')
+    u=next((u for u in r['units'] if u['id']==drone_id and u['team']==team and u['type']=='medic' and u['variant']==5 and u['hp']>0),None)
+    target=next((v for v in r['ruins'] if v.get('id')==ruin_id),None)
+    if not u or not target: raise ValueError('Оберіть свій дрон 05 та уламки')
+    for v in r['units']:
+        if v.get('clear_target')==ruin_id: v['clear_target']=None
+    u['clear_target']=ruin_id;u['build_target']=None;u['order']=None;u['guard']=None;u['waypoints']=[]
+    target.setdefault('clean_left',4.0)
+
+def clean_step(r,u,dt):
+    target=next((v for v in r['ruins'] if u.get('clear_target') and v.get('id')==u['clear_target']),None)
+    if not target:
+        u['clear_target']=None;return False
+    d=dist(u,target)
+    if d>28:
+        step=min(d-28,u['speed']*dt);dx=target['x']-u['x'];dy=target['y']-u['y']
+        u['x']+=dx/d*step;u['y']+=dy/d*step;u['facing']=math.atan2(dy,dx);u['moving']=step>0;u['fuel']=max(0,u['fuel']-step)
+    if dist(u,target)<=28.0001 and u['fuel']>0:
+        target['clean_left']=max(0,target.get('clean_left',4.0)-dt)
+        if target['clean_left']<=0: r['ruins'].remove(target);u['clear_target']=None
+    return True
+
+def record_hangar_hit(r,target):
+    if any(target is h for h in r['hangars']):target['last_hit_at']=r['elapsed']
+
+def gate_event(r,h):
+    h['door_open_until']=r['elapsed']+1.8;r['event_seq']+=1
+    r['events'].append(dict(id=r['event_seq'],time=r['elapsed'],kind='hangar_door',team=h['team'],x=h['x'],y=h['y']))
+
 def launch_builder(r, team):
     index=TEAMS.index(team); b=r['bases'][index]; own=[u for u in r['units'] if u['team']==team and u['hp']>0]
     if b['hp']<=0 or b.get('build_remaining',0)>0: raise ValueError('Головна база недоступна')
@@ -111,7 +148,7 @@ def assign_builder(r,team,builder_id,target_id):
     u=next((u for u in r['units'] if u['id']==builder_id and u['team']==team and u['type']=='medic' and u['variant']==5 and u['hp']>0),None)
     target=next((b for b in r['bases']+r['hangars'] if b.get('construction_id')==target_id and b['team']==team and b['hp']>0 and b.get('build_remaining',0)>0),None)
     if not u or not target: raise ValueError('Оберіть свій дрон 05 та незавершену будівлю')
-    u['build_target']=target_id; u['order']=None; u['guard']=None; u['waypoints']=[]
+    u['clear_target']=None;u['build_target']=target_id; u['order']=None; u['guard']=None; u['waypoints']=[]
 
 def construction_target(r,u):
     return next((b for b in r['bases']+r['hangars'] if b.get('construction_id')==u.get('build_target') and u.get('build_target') and b['team']==u['team'] and b['hp']>0 and b.get('build_remaining',0)>0),None)
@@ -249,7 +286,7 @@ def ai_step(r):
             # Alternating economy and combat choices produces small and large pushes.
             preferred=('recon','scout','heavy','scout','bomber','medic')[int(r['elapsed']//10)%6]
             kind=preferred if preferred in affordable else affordable[0]
-            r['credits'][2]-=COSTS[kind]; h=next(h for h in r['hangars'] if h['team']=='third' and h['hp']>0 and h.get('build_remaining',0)<=0); h['door_open_until']=r['elapsed']+1.8; r['units'].append(unit('third',kind,max(20,min(1080,h['x']+20)),max(20,min(630,h['y']+35))))
+            r['credits'][2]-=COSTS[kind]; h=next(h for h in r['hangars'] if h['team']=='third' and h['hp']>0 and h.get('build_remaining',0)<=0); gate_event(r,h); r['units'].append(unit('third',kind,max(20,min(1080,h['x']+20)),max(20,min(630,h['y']+35))))
             r['ai_next_plan']=r['elapsed']
         r['ai_next_spawn']=r['elapsed']+8+secrets.randbelow(9)
 
@@ -270,7 +307,7 @@ def tick(r):
         home=next(b for b in r['bases'] if b['team']==u['team'])
         if home['hp']>0 and home.get('build_remaining',0)<=0 and dist(u,home)<90: u['fuel']=min(u['max_fuel'],u['fuel']+180*dt)
         if u['fuel']<=0:
-            u['order']=None; u['build_target']=None; u['waypoints']=[]
+            u['order']=None; u['build_target']=None; u['clear_target']=None; u['waypoints']=[]
             if home['hp']<=0 or home.get('build_remaining',0)>0: continue
             d=dist(u,home)
             if d>65:
@@ -281,6 +318,7 @@ def tick(r):
         if target:
             fly_construction(u,target,dt); continue
         elif u.get('build_target'): u['build_target']=None
+        if u.get('clear_target') and clean_step(r,u,dt): continue
         guard=u.get('guard'); guard_target=None
         if guard:
             threats=[v for v in r['units'] if v['hp']>0 and not allied(r,u['team'],v['team']) and dist(v,guard)<=guard['radius']]
@@ -297,10 +335,10 @@ def tick(r):
                     r['event_seq']+=1; r['events'].append(dict(id=r['event_seq'], time=r['elapsed'], x=u['x'], y=u['y'], tx=target['x'], ty=target['y'], kind=u['type'], variant=u['variant'], team=u['team']))
                     damage=u['damage']*(1+(r['levels'][TEAMS.index(u['team'])]-1)*.25)
                     if u['type']=='scout' and target in r['units']: damage*=1.2
-                    hit(target,damage); record_resource_hit(r,target)
+                    hit(target,damage); record_resource_hit(r,target); record_hangar_hit(r,target)
                     if u['type']=='bomber':
                         for other in opponents:
-                            if other is not target and dist(other,target)<45: hit(other,damage*.4); record_resource_hit(r,other)
+                            if other is not target and dist(other,target)<45: hit(other,damage*.4); record_resource_hit(r,other); record_hangar_hit(r,other)
                     u['cool']=1.6 if u['type']=='bomber' else (1.1 if u['type']=='heavy' else .65)
                 continue
         dest=(guard_target if guard_target and u['type']!='medic' else guard) if guard else u['order']
@@ -319,7 +357,7 @@ def tick(r):
     destroyed={b['team'] for b in r['bases'] if b['hp']<=0 and not any(u['team']==b['team'] and u['hp']>0 for u in r['units'])}
     for h in r['hangars']:
         if h['hp']<=0:
-            r.setdefault('ruins',[]).append(dict(x=h['x'],y=h['y'],angle=h.get('angle',0),team=h['team'])); r['ruins']=r['ruins'][-50:]
+            r.setdefault('ruins',[]).append(dict(id=secrets.token_hex(8),x=h['x'],y=h['y'],angle=h.get('angle',0),team=h['team'])); r['ruins']=r['ruins'][-50:]
             r['event_seq']+=1; r['events'].append(dict(id=r['event_seq'],time=r['elapsed'],x=h['x'],y=h['y'],tx=h['x'],ty=h['y'],kind='explosion',team=h['team'],subtype='heavy'))
     for u in r['units']:
         if u.get('build_target') and not construction_target(r,u): u['build_target']=None
@@ -382,15 +420,21 @@ class Handler(SimpleHTTPRequestHandler):
                     ids=data.get('ids',[]); x=float(data['x']); y=float(data['y'])
                     if not isinstance(ids,list) or len(ids)>20 or not math.isfinite(x) or not math.isfinite(y): raise ValueError()
                     for i,u in enumerate(v for v in own if v['id'] in ids):
-                        u['build_target']=None; u['waypoints']=[]; u['facing']=math.atan2(y-u['y'],x-u['x']); u['guard']=None; u['order']={'x':max(20,min(1080,x+(i%4-1.5)*28)),'y':max(20,min(630,y+(i//4)*28))}
+                        u['build_target']=None; u['clear_target']=None; u['waypoints']=[]; u['facing']=math.atan2(y-u['y'],x-u['x']); u['guard']=None; u['order']={'x':max(20,min(1080,x+(i%4-1.5)*28)),'y':max(20,min(630,y+(i//4)*28))}
                 elif action=='guard':
                     ids=data.get('ids',[]); x=float(data['x']); y=float(data['y'])
                     if not isinstance(ids,list) or len(ids)>20 or not math.isfinite(x) or not math.isfinite(y): raise ValueError()
                     x=max(20,min(1080,x)); y=max(20,min(630,y))
                     for u in own:
-                        if u['id'] in ids: u['build_target']=None; u['waypoints']=[]; u['guard']={'x':x,'y':y,'radius':u['range']+65}; u['order']=None
+                        if u['id'] in ids: u['build_target']=None; u['clear_target']=None; u['waypoints']=[]; u['guard']={'x':x,'y':y,'radius':u['range']+65}; u['order']=None
                 elif action=='set_rally':
                     try: set_rally(r,team,data.get('kind'),data.get('building_id'),data.get('points'))
+                    except ValueError as e: return self.response({'error':str(e)},400)
+                elif action=='upgrade_hangar':
+                    try: hangar_upgrade(r,team,data.get('hangar_id'))
+                    except ValueError as e: return self.response({'error':str(e)},400)
+                elif action=='clean_ruin':
+                    try: assign_cleanup(r,team,data.get('drone_id'),data.get('ruin_id'))
                     except ValueError as e: return self.response({'error':str(e)},400)
                 elif action=='build_05':
                     try: launch_builder(r,team)
@@ -408,7 +452,7 @@ class Handler(SimpleHTTPRequestHandler):
                     hangar_id=data.get('hangar_id'); hangar=next((h for h in r['hangars'] if h['team']==team and h['hp']>0 and h.get('build_remaining',0)<=0 and (hangar_id is None or h.get('construction_id')==hangar_id)),None)
                     if not hangar: return self.response({'error':'Спочатку побудуйте ангар'},400)
                     if r['credits'][index]<cost or len(own)>=20: return self.response({'error':'Недостатньо кредитів або досягнуто ліміту'},400)
-                    r['credits'][index]-=cost; base=hangar; dx,dy=(20,20); x=max(20,min(1040,base['x']+dx)); y=max(20,min(590,base['y']+dy)); new=unit(team,kind,x+secrets.randbelow(40),y+secrets.randbelow(40),variant); apply_rally(new,hangar); hangar['door_open_until']=r['elapsed']+1.8; r['units'].append(new)
+                    r['credits'][index]-=cost; base=hangar; dx,dy=(20,20); x=max(20,min(1040,base['x']+dx)); y=max(20,min(590,base['y']+dy)); new=unit(team,kind,x+secrets.randbelow(40),y+secrets.randbelow(40),variant); apply_rally(new,hangar); gate_event(r,hangar); r['units'].append(new)
                 elif action in ('point_upgrade','point_repair','point_fortify'):
                     try: manage_point(r,team,data.get('point_index'),action)
                     except ValueError as e: return self.response({'error':str(e)},400)

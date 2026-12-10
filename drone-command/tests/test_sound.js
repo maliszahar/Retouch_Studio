@@ -44,3 +44,6 @@ window.DroneAudio.update([],[],'ally',1800,false,[{kind:'gas',audible:true}]);le
 window.DroneAudio.update([],[],'ally',2000,true,[{kind:'gas',audible:true}]);assert(resource.stopped,'game end stops site sound');
 window.DroneAudio.update([],[],'ally',2200,false,[{kind:'gas',audible:true}]);resource=oscillators[oscillators.length-1];buttonEvents.click();assert(resource.stopped,'mute stops site sound');
 console.log('Resource ownership, end and mute audio: OK');
+
+buttonEvents.click();before=oscillators.length;window.DroneAudio.playEffect('hangar_door');assert.equal(oscillators.length,before+1,'hangar gate has a sound');buttonEvents.click();before=oscillators.length;window.DroneAudio.playEffect('hangar_door');assert.equal(oscillators.length,before,'gate sound respects mute');
+console.log('Hangar gate sound and mute: OK');
