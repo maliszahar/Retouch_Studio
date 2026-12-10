@@ -2,6 +2,24 @@ const canvas=document.getElementById('game'),ctx=canvas.getContext('2d');
 const $=id=>document.getElementById(id), W=1100,H=650;
 let units,bases,credits,selected,elapsed,lastIncome,lastSpawn,gameOver,drag,particles,markers,lastTime,wave,weaponLevel,points,turrets;
 let net=null, polling=false, touchMode='select', animationTime=0, playMode='menu', lastSavedAt=0, lastEvent=0, guardMode=false, guardAim=null, lastTap=null;let enemyCredits=600,aiNextSpawn=8,aiNextPlan=0,aiTactic='capture';let zoom=1,camX=0,camY=0,panDrag=null;const reducedMotion=window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)');const fog=document.createElement('canvas');fog.width=W;fog.height=H;const f=fog.getContext('2d');
+// Fit the whole battlefield without stretching, then render it at device-pixel
+// resolution (capped to keep the mobile GPU and battery use reasonable).
+function canvasFit(boxWidth,boxHeight,dpr){
+ if(!Number.isFinite(boxWidth)||!Number.isFinite(boxHeight)||boxWidth<=0||boxHeight<=0)return null;
+ const fit=Math.min(boxWidth/W,boxHeight/H),width=W*fit,height=H*fit;
+ const density=Math.max(.5,Math.min(Number.isFinite(dpr)&&dpr>0?dpr:1,2.5,Math.sqrt(4000000/(width*height))));
+ return {width,height,pixelsWide:Math.max(1,Math.round(width*density)),pixelsHigh:Math.max(1,Math.round(height*density))};
+}
+function fitCanvas(){
+ const wrap=canvas.parentElement;if(!wrap)return;const box=wrap.getBoundingClientRect();
+ const size=canvasFit(box.width,box.height,window.devicePixelRatio||1);if(!size)return;
+ canvas.style.width=size.width+'px';canvas.style.height=size.height+'px';
+ if(canvas.width!==size.pixelsWide)canvas.width=size.pixelsWide;
+ if(canvas.height!==size.pixelsHigh)canvas.height=size.pixelsHigh;
+}
+window.addEventListener('resize',fitCanvas);document.addEventListener('fullscreenchange',fitCanvas);
+if(window.ResizeObserver&&canvas.parentElement)new window.ResizeObserver(fitCanvas).observe(canvas.parentElement);
+fitCanvas();
 const myTeam=()=>net?net.team:'ally';
 const terrain=[]; let seed=7; function random(){seed=(seed*16807)%2147483647;return(seed-1)/2147483646} for(let i=0;i<230;i++)terrain.push({x:random()*W,y:random()*H,r:2+random()*10,a:random()});
 const armorBase={scout:4,heavy:24,recon:2,bomber:12,medic:6},fuelBase={scout:1300,heavy:1100,recon:2000,bomber:1500,medic:1400};
@@ -55,7 +73,7 @@ function update(dt){
  for(const b of bases)if(b.hp<=0){gameOver=true;let win=b.team==='enemy';$('resultTitle').textContent=win?'Перемога!':'Базу втрачено';$('resultText').textContent=win?'Ворожий командний центр знищено. Сектор під контролем.':'Противник знищив твій командний центр. Спробуй ще раз.';$('overlay').classList.remove('hidden')}updateUI()
 }
 function emitEffect(e){const observers=[...units,...bases,...turrets].filter(o=>isFriendly(o.team));const pointVision=points.some(p=>p.owner&&isFriendly(p.owner)&&distance(p,e)<190);if(!isFriendly(e.team)&&!pointVision&&!observers.some(o=>distance(o,e)<(o.type==='recon'?250:(o.max===1000?190:145))))return;const duration=e.kind==='explosion'?.6:(e.kind==='bomber'?.7:.25);particles.push({...e,t:duration,duration});if(window.DroneAudio)window.DroneAudio.playEffect(e.kind,e.variant,e.subtype)}
-function draw(){ctx.clearRect(0,0,W,H);ctx.save();ctx.scale(zoom,zoom);ctx.translate(-camX,-camY);ctx.fillStyle='#334333';ctx.fillRect(0,0,W,H);for(let t of terrain){ctx.fillStyle=t.a>.7?'#40523a':'#2e3e30';ctx.globalAlpha=.35;ctx.beginPath();ctx.ellipse(t.x,t.y,t.r*2,t.r,0,0,Math.PI*2);ctx.fill()}ctx.globalAlpha=1;ctx.strokeStyle='#b5c7a0';ctx.globalAlpha=.08;ctx.lineWidth=1;for(let x=0;x<W;x+=50){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,H);ctx.stroke()}for(let y=0;y<H;y+=50){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(W,y);ctx.stroke()}ctx.globalAlpha=1;
+function draw(){ctx.setTransform(canvas.width/W,0,0,canvas.height/H,0,0);ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';ctx.clearRect(0,0,W,H);ctx.save();ctx.scale(zoom,zoom);ctx.translate(-camX,-camY);ctx.fillStyle='#334333';ctx.fillRect(0,0,W,H);for(let t of terrain){ctx.fillStyle=t.a>.7?'#40523a':'#2e3e30';ctx.globalAlpha=.35;ctx.beginPath();ctx.ellipse(t.x,t.y,t.r*2,t.r,0,0,Math.PI*2);ctx.fill()}ctx.globalAlpha=1;ctx.strokeStyle='#b5c7a0';ctx.globalAlpha=.08;ctx.lineWidth=1;for(let x=0;x<W;x+=50){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,H);ctx.stroke()}for(let y=0;y<H;y+=50){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(W,y);ctx.stroke()}ctx.globalAlpha=1;
 // roads and rocky cover
 ctx.strokeStyle='#667059';ctx.globalAlpha=.35;ctx.lineWidth=65;ctx.beginPath();ctx.moveTo(-20,550);ctx.bezierCurveTo(320,530,350,300,580,320);ctx.bezierCurveTo(780,335,800,120,1120,100);ctx.stroke();ctx.strokeStyle='#a1a78b';ctx.globalAlpha=.12;ctx.lineWidth=2;ctx.setLineDash([15,15]);ctx.stroke();ctx.setLineDash([]);ctx.globalAlpha=1;
 for(let t of terrain.filter((_,i)=>i%13===0)){ctx.fillStyle='#26382e';ctx.beginPath();ctx.arc(t.x,t.y,13+t.r,0,7);ctx.fill();ctx.fillStyle='#425743';ctx.beginPath();ctx.arc(t.x-4,t.y-5,10+t.r*.7,0,7);ctx.fill()}
@@ -98,7 +116,7 @@ for(const p of points){
  ctx.restore();
 }
 
-f.globalCompositeOperation='source-over';f.clearRect(0,0,W,H);f.fillStyle='rgba(4,12,10,.88)';f.fillRect(0,0,W,H);f.globalCompositeOperation='destination-out';for(let o of [...units,...bases,...turrets].filter(o=>isFriendly(o.team))){f.beginPath();f.arc(o.x,o.y,o.type==='recon'?250:(o.max===1000?190:145),0,7);f.fill()}for(let p of points.filter(p=>p.owner&&isFriendly(p.owner))){f.beginPath();f.arc(p.x,p.y,190,0,7);f.fill()}ctx.drawImage(fog,0,0);
+f.globalCompositeOperation='source-over';f.clearRect(0,0,W,H);f.fillStyle='rgba(4,12,10,.88)';f.fillRect(0,0,W,H);f.globalCompositeOperation='destination-out';function reveal(x,y,r){const gradient=f.createRadialGradient(x,y,r*.72,x,y,r);gradient.addColorStop(0,'rgba(0,0,0,1)');gradient.addColorStop(1,'rgba(0,0,0,0)');f.fillStyle=gradient;f.beginPath();f.arc(x,y,r,0,Math.PI*2);f.fill()}for(let o of [...units,...bases,...turrets].filter(o=>isFriendly(o.team)))reveal(o.x,o.y,o.type==='recon'?250:(o.max===1000?190:145));for(let p of points.filter(p=>p.owner&&isFriendly(p.owner)))reveal(p.x,p.y,190);ctx.drawImage(fog,0,0);
 for(let p of particles){let progress=1-p.t/p.duration;ctx.save();if(p.kind==='explosion'){ctx.globalAlpha=Math.max(0,1-progress);ctx.fillStyle='#ff9f42';ctx.beginPath();ctx.arc(p.x,p.y,6+progress*23,0,7);ctx.fill();ctx.fillStyle='#ffe6a0';ctx.beginPath();ctx.arc(p.x,p.y,(1-progress)*10,0,7);ctx.fill()}else if(p.kind==='bomber'){let x=p.x+(p.tx-p.x)*progress,y=p.y+(p.ty-p.y)*progress-Math.sin(progress*Math.PI)*22;ctx.fillStyle='#ffcb72';ctx.beginPath();ctx.arc(x,y,4,0,7);ctx.fill();if(progress>.78){ctx.strokeStyle='#ffae52';ctx.globalAlpha=(1-progress)*4;ctx.lineWidth=3;ctx.beginPath();ctx.arc(p.tx,p.ty,(progress-.78)*65,0,7);ctx.stroke()}}else{ctx.strokeStyle=p.kind==='heavy'?'#ffb85d':(p.team==='ally'?'#d8ff83':'#ff9982');ctx.lineWidth=p.kind==='heavy'?4:(p.kind==='recon'?1:2);ctx.globalAlpha=Math.min(1,p.t*7);ctx.beginPath();ctx.moveTo(p.x,p.y);ctx.lineTo(p.tx,p.ty);ctx.stroke()}ctx.restore()}for(let m of markers){ctx.strokeStyle='#d6f995';ctx.globalAlpha=m.t;ctx.beginPath();ctx.arc(m.x,m.y,20*(1-m.t)+5,0,7);ctx.stroke();ctx.globalAlpha=1}if(drag){ctx.strokeStyle='#d0ff79';ctx.fillStyle='#c1f36922';let x=drag.start.x,y=drag.start.y,w=drag.end.x-x,h=drag.end.y-y;ctx.fillRect(x,y,w,h);ctx.strokeRect(x,y,w,h)}ctx.restore()}
 function loop(t){animationTime=t/1000;if(!lastTime)lastTime=t;let dt=Math.min((t-lastTime)/1000,.05);lastTime=t;if(playMode==='solo'&&!net)update(dt);else if(net&&playMode!=='menu'){particles.forEach(p=>p.t-=dt);particles=particles.filter(p=>p.t>0);markers.forEach(m=>m.t-=dt);markers=markers.filter(m=>m.t>0)}draw();if(window.DroneAudio)window.DroneAudio.update(units,selected,myTeam(),t,gameOver||playMode==='menu'||(playMode==='lobby'&&!net));if(playMode==='solo'&&!net&&!gameOver&&elapsed-lastSavedAt>=5){saveSolo();lastSavedAt=elapsed}requestAnimationFrame(loop)}init();requestAnimationFrame(loop);
 

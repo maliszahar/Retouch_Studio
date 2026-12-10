@@ -4,6 +4,7 @@ const vm = require('vm');
 const path = require('path');
 const noop = () => {};
 const drawing = new Proxy({}, {get:(target, key)=>target[key] ?? noop, set:(target,key,value)=>(target[key]=value,true)});
+drawing.createRadialGradient=()=>({addColorStop:noop});
 const elements = {};
 function el(id) {
   return elements[id] ||= {
@@ -22,6 +23,23 @@ const source=fs.readFileSync(path.join(__dirname,'../game.js'),'utf8');
 vm.createContext(context);
 vm.runInContext(source+'\nanimationTime=1; draw();',context);
 assert.equal(el('droneCatalog').children.length,30);
+let wide=vm.runInContext('canvasFit(1200,500,2)',context);
+assert(Math.abs(wide.width/wide.height-1100/650)<1e-10,'wide viewport preserves aspect ratio');
+assert.equal(wide.height,500);assert.equal(wide.pixelsHigh,1000);
+let narrow=vm.runInContext('canvasFit(400,800,3)',context);
+assert.equal(narrow.width,400);assert(Math.abs(narrow.width/narrow.height-1100/650)<1e-10);
+assert.equal(narrow.pixelsWide,1000,'device pixel ratio is capped at 2.5');
+assert.equal(vm.runInContext('canvasFit(0,0,1)',context),null,'hidden or zero-size viewport ignored');
+const gameCanvas=el('game');
+gameCanvas.parentElement={getBoundingClientRect:()=>({width:500,height:200})};context.window.devicePixelRatio=2;
+vm.runInContext('fitCanvas()',context);
+assert(Math.abs(parseFloat(gameCanvas.style.width)/parseFloat(gameCanvas.style.height)-1100/650)<1e-10,'canvas display does not stretch');
+assert.equal(gameCanvas.height,400,'high-DPI backing buffer follows displayed dimensions');
+let renderTransform=null;drawing.setTransform=(...args)=>{renderTransform=args};
+vm.runInContext('draw()',context);
+assert.deepEqual(renderTransform,[gameCanvas.width/1100,0,0,gameCanvas.height/650,0,0],'drawing uses high-DPI coordinates');
+
+
 assert(el('lanMount').children.includes(el('.lan-bar')),'LAN controls moved to menu');
 assert(el('hudResources').children.includes(el('.resources')),'resources moved into battlefield');
 assert(el('.canvas-wrap').children.includes(el('.quickbar')),'controls moved into battlefield');
