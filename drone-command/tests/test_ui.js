@@ -148,3 +148,11 @@ el('newGame').onclick();assert.equal(vm.runInContext('W',context),1100);
 console.log('Region, large field, player position, difficulty and scheme: OK');
 
 const html=fs.readFileSync(path.join(__dirname,'../index.html'),'utf8');for(const id of ['briefing','briefingRegion','briefingName','regionMarker','skipBriefing','saveScheme','loadScheme','battleDifficulty']) assert(html.includes('id="'+id+'"'),'missing UI element '+id);
+
+// Drone health bars are compact and visible only after damage.
+let rects=[];drawing.fillRect=(...args)=>rects.push(args);
+vm.runInContext(`net=null;battleSlots=null;activeMap='valley';baseCount=2;init();units=[makeUnit('ally','scout',300,300)];draw()`,context);
+assert.equal(rects.filter(r=>r[1]===-31&&r[3]===2).length,0,'healthy drone has no health bar');
+rects=[];vm.runInContext('units[0].hp=units[0].max/2;draw()',context);
+let bars=rects.filter(r=>r[1]===-31&&r[3]===2);assert.equal(bars.length,2);assert(Math.abs(bars[0][2]-44/3)<1e-8);assert(Math.abs(bars[1][2]-22/3)<1e-8);
+console.log('Damaged-only compact drone health bar: OK');

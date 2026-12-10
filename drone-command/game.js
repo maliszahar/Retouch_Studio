@@ -155,7 +155,7 @@ for(let u of units){
    }
    ctx.restore();
  }else{ctx.fillStyle='#9aab91';ctx.beginPath();ctx.arc(0,0,6,0,7);ctx.fill()}
- ctx.fillStyle='#1a2820';ctx.fillRect(-22,-31,44,5);ctx.fillStyle=c;ctx.fillRect(-22,-31,44*Math.max(0,u.hp/u.max),5);
+ if(u.hp<u.max){const barWidth=44/3;ctx.fillStyle='#1a2820';ctx.fillRect(-barWidth/2,-31,barWidth,2);ctx.fillStyle=c;ctx.fillRect(-barWidth/2,-31,barWidth*Math.max(0,u.hp/u.max),2)}
  ctx.beginPath();ctx.arc(25,17,4,0,7);ctx.fill();ctx.fillStyle='#fff';ctx.font='bold 9px Arial';ctx.textAlign='center';ctx.fillText(String(u.variant||1),0,28);ctx.restore()
 }
 // Draw progress above drones, before fog: the ring visibly closes at 60 seconds.
