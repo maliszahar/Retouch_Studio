@@ -40,6 +40,13 @@ vm.runInContext('draw()',context);
 assert.deepEqual(renderTransform,[gameCanvas.width/1100,0,0,gameCanvas.height/650,0,0],'drawing uses high-DPI coordinates');
 
 
+// Same world-unit scale on ordinary and regional maps, with bounded camera panning.
+vm.runInContext("activeMap='valley';setWorld();globalThis.valleyView=W/zoom;activeMap='donetsk';setWorld();globalThis.regionView=W/zoom",context);
+assert.equal(context.valleyView,context.regionView);assert(context.regionView<1100);
+vm.runInContext("playMode='solo';camX=0;camY=0;cameraHeld.add('ArrowRight');cameraKeys(.2);cameraHeld.clear()",context);assert(vm.runInContext('camX',context)>0);
+vm.runInContext("panCamera(1e6,1e6)",context);assert(vm.runInContext('camX<=W-W/zoom && camY<=H-H/zoom',context));
+// Legacy interaction tests use fixed 1100×650 event coordinates.
+vm.runInContext("activeMap='valley';const realSetWorld=setWorld;setWorld=function(){realSetWorld();zoom=1;camX=0;camY=0}",context);
 assert(el('lanMount').children.includes(el('.lan-bar')),'LAN controls moved to menu');
 assert(el('hudResources').children.includes(el('.resources')),'resources moved into battlefield');
 assert(el('.canvas-wrap').children.includes(el('.quickbar')),'controls moved into battlefield');
@@ -49,14 +56,14 @@ assert.equal(vm.runInContext('playMode',context), 'menu');
 el('newGame').onclick();
 assert(storage.data['drone-command-save-v1'],'new game saves to browser storage');
 vm.runInContext('credits=321; saveSolo();',context);
-el('continueGame').onclick();
+el('continueGame').onclick();vm.runInContext('zoom=1;camX=0;camY=0',context);
 assert.equal(vm.runInContext('credits',context),321,'continue restores saved credits');
 el('soloMap').value='desert';el('soloMap').onchange();
 el('newGame').onclick();
 assert.equal(vm.runInContext('activeMap',context),'desert');
 assert.equal(vm.runInContext('activeWeather',context),'clear');
 assert.equal(vm.runInContext('bases[0].x',context),135,'selected map determines base positions');
-vm.runInContext('saveSolo()',context);el('soloMap').value='winter';el('soloMap').onchange();el('continueGame').onclick();
+vm.runInContext('saveSolo()',context);el('soloMap').value='winter';el('soloMap').onchange();el('continueGame').onclick();vm.runInContext('zoom=1;camX=0;camY=0',context);
 assert.equal(vm.runInContext('activeMap',context),'desert','saved map is restored');
 assert.equal(vm.runInContext('activeWeather',context),'clear','old weather is ignored');
 el('graphicsQuality').value='low';el('graphicsQuality').onchange();
@@ -85,7 +92,7 @@ vm.runInContext(`points=[{x:10,y:10,owner:'ally',capture_team:null,capture_time:
 assert(arcs.some(a=>a[2]===39 && Math.abs((a[4]-a[3])-2*Math.PI)<0.0001),'owned point draws a full circle');
 vm.runInContext(`units=[makeUnit('ally','recon',100,100,2),makeUnit('ally','recon',200,100,2),makeUnit('ally','recon',300,100,3),makeUnit('enemy','recon',400,100,2)];selectSame(units[0]);`,context);
 assert.equal(vm.runInContext('selected.length',context),2,'same type and variant selected');
-vm.runInContext('changeZoom(1);selected=[];',context);
+vm.runInContext('zoom=1;camX=0;camY=0;selected=[];',context);
 const canvas=el('game'),event={clientX:100+100/1100*400,clientY:100+100/650*400,button:0,pointerType:'mouse',pointerId:1,preventDefault:noop};
 canvas.handlers.pointerdown(event);canvas.handlers.pointerup(event);
 assert.equal(vm.runInContext('selected.length',context),1,'single click selects one');
@@ -124,11 +131,11 @@ assert.equal(vm.runInContext('units[1].hp',context),100,'allies do not attack ea
 vm.runInContext(`init();bases.find(b=>b.team==='enemy').hp=0;units=units.filter(u=>u.team!=='enemy');update(.01)`,context);assert.equal(vm.runInContext('gameOver',context),false);
 vm.runInContext(`bases.find(b=>b.team==='eighth').hp=0;units=units.filter(u=>u.team!=='eighth');update(.01)`,context);assert.equal(vm.runInContext('gameOver',context),true);
 el('battleGame').onclick();el('battleMap').value='grand';el('battleMap').onchange();el('previewSlots').children[7].onclick();el('slotRole').value='poland';el('slotRole').onchange();el('battleStart').onclick();
-vm.runInContext('credits=450;saveSolo()',context);el('continueGame').onclick();
+vm.runInContext('credits=450;saveSolo()',context);el('continueGame').onclick();vm.runInContext('zoom=1;camX=0;camY=0',context);
 assert.equal(vm.runInContext('bases.length',context),3);assert.equal(vm.runInContext('battleSlots[7]',context),'poland');assert.equal(vm.runInContext('credits',context),450);
 el('battleGame').onclick();el('previewSlots').children[1].onclick();el('slotRole').value='empty';el('slotRole').onchange();el('battleStart').onclick();assert(el('battleNotice').textContent.includes('противника'));
 el('battleMap').value='valley';let prevented=false;el('battleMap').handlers.wheel({deltaY:1,preventDefault(){prevented=true}});assert(prevented);assert.equal(el('battleMap').value,'desert');
-el('battleMap').value='grand';el('battleMap').onchange();for(let i=2;i<8;i++){el('previewSlots').children[i].onclick();el('slotRole').value=i%2?'russia':'poland';el('slotRole').onchange()}el('battleStart').onclick();assert.equal(vm.runInContext('bases.length',context),8);vm.runInContext('update(.1);draw();credits=777;saveSolo();credits=0;bases=[]',context);el('continueGame').onclick();assert.equal(vm.runInContext('bases.length',context),8);assert.equal(vm.runInContext('credits',context),777);
+el('battleMap').value='grand';el('battleMap').onchange();for(let i=2;i<8;i++){el('previewSlots').children[i].onclick();el('slotRole').value=i%2?'russia':'poland';el('slotRole').onchange()}el('battleStart').onclick();assert.equal(vm.runInContext('bases.length',context),8);vm.runInContext('update(.1);draw();credits=777;saveSolo();credits=0;bases=[]',context);el('continueGame').onclick();vm.runInContext('zoom=1;camX=0;camY=0',context);assert.equal(vm.runInContext('bases.length',context),8);assert.equal(vm.runInContext('credits',context),777);
 console.log('Battle planner, alliances, victory and save: OK');
 // Large worlds, regional briefing, movable player and reusable schemes.
 el('battleGame').onclick();el('battleMap').value='donetsk';el('battleMap').onchange();
@@ -143,7 +150,7 @@ vm.runInContext('selected=[units[0]];setGuard({x:1800,y:1000})',context);assert.
 assert.equal(vm.runInContext('playerSlot',context),6);assert.equal(vm.runInContext("bases[0].team",context),'ally');
 assert.equal(vm.runInContext('bases[0].x',context),1470);assert(vm.runInContext("alliedTeams('ally',teamAtSlot(0)) && !alliedTeams('ally',teamAtSlot(3))",context));
 assert.equal(el('briefing').hidden,false);assert(el('briefingName').textContent.includes('Донецька'));el('skipBriefing').onclick();assert.equal(vm.runInContext('briefingActive',context),false);
-vm.runInContext('credits=543;saveSolo();bases=[];credits=0',context);el('continueGame').onclick();assert.equal(vm.runInContext('credits',context),543);vm.runInContext('selected=[units[0]];setGuard({x:1800,y:1000})',context);assert.equal(vm.runInContext('selected[0].guard.x',context),1800);assert.equal(vm.runInContext('selected[0].guard.y',context),1000);
+vm.runInContext('credits=543;saveSolo();bases=[];credits=0',context);el('continueGame').onclick();vm.runInContext('zoom=1;camX=0;camY=0',context);assert.equal(vm.runInContext('credits',context),543);vm.runInContext('selected=[units[0]];setGuard({x:1800,y:1000})',context);assert.equal(vm.runInContext('selected[0].guard.x',context),1800);assert.equal(vm.runInContext('selected[0].guard.y',context),1000);
 assert.equal(vm.runInContext('playerSlot',context),6);assert.equal(vm.runInContext('battleDifficulty',context),'hard');
 vm.runInContext("elapsed=5;lastIncome=0;for(const team of Object.keys(botStates))hangars.push({team,x:1000,y:500,hp:400,max:400});const before=botStates[teamAtSlot(3)].credits;update(0);globalThis.income=botStates[teamAtSlot(3)].credits-before",context);assert.equal(context.income,40);
 el('newGame').onclick();assert.equal(vm.runInContext('W',context),1100);
@@ -172,7 +179,7 @@ vm.runInContext('units=[];updatePoints(10)',context);assert.equal(vm.runInContex
 vm.runInContext('points[0].hp=0;updatePoints(10)',context);assert.equal(vm.runInContext('credits',context),850,'disabled point has no income');
 el('resourceRepair').onclick();assert.equal(vm.runInContext('points[0].hp',context),150);assert.equal(vm.runInContext('credits',context),750);
 vm.runInContext("points[0].owner='enemy';updateResourcePanel()",context);assert.equal(el('resourceControls').hidden,true,'enemy point cannot be managed');
-vm.runInContext("points[0].owner='ally';points[0].hp=77;points[0].level=3;saveSolo();points=[]",context);el('continueGame').onclick();assert.equal(vm.runInContext('points[0].hp',context),77);assert.equal(vm.runInContext('points[0].level',context),3);
+vm.runInContext("points[0].owner='ally';points[0].hp=77;points[0].level=3;saveSolo();points=[]",context);el('continueGame').onclick();vm.runInContext('zoom=1;camX=0;camY=0',context);assert.equal(vm.runInContext('points[0].hp',context),77);assert.equal(vm.runInContext('points[0].level',context),3);
 vm.runInContext(`units=[makeUnit('enemy','scout',points[0].x+20,points[0].y)];units[0].cool=0;botStates.enemy.nextPlan=1000;botStates.enemy.nextSpawn=1000;`,context);let hpBefore=vm.runInContext('points[0].hp',context);vm.runInContext('update(.1)',context);assert(vm.runInContext('points[0].hp',context)<hpBefore,'enemy damages owned point');
 console.log('Local resource management, combat and save: OK');
 
@@ -203,12 +210,12 @@ vm.runInContext(`net=null;battleSlots=null;playerSlot=0;activeMap='valley';baseC
 assert.equal(vm.runInContext('hangars.length',context),0);assert.equal(vm.runInContext("units.filter(u=>u.team==='ally').length",context),2);
 el('baseBuild05').onclick();assert.equal(vm.runInContext("units.filter(u=>u.team==='ally'&&u.type==='medic'&&u.variant===5).length",context),1);
 vm.runInContext(`selected=[units.find(u=>u.team==='ally'&&u.type==='medic'&&u.variant===5)];updateUI()`,context);assert.equal(el('constructionControls').hidden,false);
-el('rotateBuilding').onclick();assert.equal(vm.runInContext('buildAngle',context),90);
-el('placeHangar').onclick();vm.runInContext('placeBuilding({x:selected[0].x+80,y:selected[0].y})',context);assert.equal(vm.runInContext('hangars.length',context),1);assert.equal(vm.runInContext('hangars[0].angle',context),90);
+el('placeHangar').onclick();el('rotateBuilding').onclick();assert.equal(vm.runInContext('buildAngle',context),90);
+vm.runInContext('placeBuilding({x:selected[0].x+80,y:selected[0].y})',context);assert.equal(vm.runInContext('hangars.length',context),1);assert.equal(vm.runInContext('hangars[0].angle',context),90);
 vm.runInContext(`points=[];botStates.enemy.nextSpawn=1000;botStates.enemy.nextPlan=1000;bases[0].hp=0;update(.01)`,context);assert.equal(vm.runInContext('gameOver',context),false,'surviving drones can rebuild');
-el('placeBase').onclick();vm.runInContext('placeBuilding({x:selected[0].x-90,y:selected[0].y-70})',context);assert.equal(vm.runInContext('bases[0].hp',context),1000);assert.equal(vm.runInContext('bases[0].angle',context),90);
+el('placeBase').onclick();el('rotateBuilding').onclick();vm.runInContext('placeBuilding({x:selected[0].x-90,y:selected[0].y-70})',context);assert.equal(vm.runInContext('bases[0].hp',context),1000);assert.equal(vm.runInContext('bases[0].angle',context),90);
 let afterRebuild=vm.runInContext('credits',context);el('placeBase').onclick();vm.runInContext('placeBuilding({x:selected[0].x-90,y:selected[0].y-70})',context);assert.equal(vm.runInContext('credits',context),afterRebuild,'one HQ per side');
-vm.runInContext(`buildMode=null;saveSolo();hangars=[]`,context);el('continueGame').onclick();assert.equal(vm.runInContext("hangars.filter(h=>h.team==='ally').length",context),1,'hangar survives save');
+vm.runInContext(`buildMode=null;saveSolo();hangars=[]`,context);el('continueGame').onclick();vm.runInContext('zoom=1;camX=0;camY=0',context);assert.equal(vm.runInContext("hangars.filter(h=>h.team==='ally').length",context),1,'hangar survives save');
 vm.runInContext(`bases[0].hp=0;units=units.filter(u=>u.team!=='ally');update(.01)`,context);assert.equal(vm.runInContext('gameOver',context),true,'lose only after HQ and all drones are lost');
 console.log('Local construction, rotation, rebuild, save and defeat: OK');
 // Timed construction gates production and persists across local saves.
@@ -217,7 +224,7 @@ el('baseBuild05').onclick();vm.runInContext(`selected=[units.find(u=>u.team==='a
 el('placeHangar').onclick();vm.runInContext('placeBuilding({x:selected[0].x+80,y:selected[0].y})',context);
 assert.equal(vm.runInContext('hangars[0].build_remaining',context),15);let countBefore=vm.runInContext('units.length',context);
 vm.runInContext(`$('variantSelect').value='1';build('scout');update(5)`,context);assert.equal(vm.runInContext('units.length',context),countBefore,'unfinished hangar cannot produce');assert.equal(vm.runInContext('hangars[0].build_remaining',context),10);
-vm.runInContext('saveSolo();hangars=[]',context);el('continueGame').onclick();assert.equal(vm.runInContext('hangars[0].build_remaining',context),10);
+vm.runInContext('saveSolo();hangars=[]',context);el('continueGame').onclick();vm.runInContext('zoom=1;camX=0;camY=0',context);assert.equal(vm.runInContext('hangars[0].build_remaining',context),10);
 vm.runInContext('botStates={};update(10);build("scout")',context);assert.equal(vm.runInContext('hangars[0].build_remaining',context),0);assert.equal(vm.runInContext('units.length',context),countBefore+1);
 console.log('Timed local construction and resume: OK');
 // Network controls send the same construction requests for non-first players.
@@ -227,7 +234,7 @@ assert.equal(context.sent[0].action,'place_structure');assert.equal(context.sent
 console.log('LAN construction controls target the correct player: OK');
 // Press, drag, release to rotate; construction pauses when ordered away and resumes on click.
 vm.runInContext(`net=null;battleSlots=null;playerSlot=0;activeMap='valley';baseCount=2;init();playMode='solo';credits=2000;botStates={};units=[];let worker=makeUnit('ally','medic',210,540,5);units.push(worker);selected=[worker];updateUI()`,context);
-el('placeHangar').onclick();let sx=100+300/1100*400,sy=100+540/650*400;
+vm.runInContext('buildAngle=270',context);el('placeHangar').onclick();assert.equal(vm.runInContext('buildAngle',context),0);let sx=100+300/1100*400,sy=100+540/650*400;
 let press={clientX:sx,clientY:sy,button:0,pointerType:'mouse',pointerId:12,preventDefault:noop};canvas.handlers.pointerdown(press);
 assert.equal(vm.runInContext('hangars.length',context),0,'placement waits for release');
 canvas.handlers.pointermove({...press,clientX:sx+30});assert.equal(vm.runInContext('buildAngle',context),270);
@@ -282,16 +289,19 @@ vm.runInContext(`net=null;battleSlots=null;playerSlot=0;activeMap='valley';baseC
 assert.equal(vm.runInContext('hangars[0].door_open_until',context),101.8);vm.runInContext('elapsed=100.5',context);assert.equal(vm.runInContext('hangarDoorAmount(hangars[0])',context),1);vm.runInContext('elapsed=102',context);assert.equal(vm.runInContext('hangarDoorAmount(hangars[0])',context),0);
 vm.runInContext('elapsed=100.5;hangars[0].build_remaining=2',context);assert.equal(vm.runInContext('hangarDoorAmount(hangars[0])',context),0,'unfinished hangar has closed doors');vm.runInContext('hangars[0].build_remaining=0',context);
 let smokeArcs=0,flagMoves=[];drawing.arc=()=>smokeArcs++;drawing.lineTo=(x,y)=>flagMoves.push([x,y]);vm.runInContext('animationTime=1;drawHangarEffects(hangars[0])',context);assert.equal(smokeArcs,0,'undamaged hangar has no smoke');let firstFlag=JSON.stringify(flagMoves);flagMoves=[];vm.runInContext('animationTime=1.4;hangars[0].hp=150;drawHangarEffects(hangars[0])',context);assert(smokeArcs>=4,'damaged hangar emits smoke');assert.notEqual(JSON.stringify(flagMoves),firstFlag,'flag and effects react to time');
-vm.runInContext("net={team:'enemy',mode:'ffa',ready:true};elapsed=100;netStateAt=1;animationTime=1.2",context);assert(vm.runInContext('hangarDoorAmount(hangars[0])',context)>0,'LAN door interpolates authoritative time');vm.runInContext('net=null;ruins=[{x:300,y:500,angle:90,team:"ally"}];saveSolo();ruins=[]',context);el('continueGame').onclick();assert.equal(vm.runInContext('ruins.length',context),1);assert.equal(vm.runInContext('ruins[0].angle',context),90);
+vm.runInContext("net={team:'enemy',mode:'ffa',ready:true};elapsed=100;netStateAt=1;animationTime=1.2",context);assert(vm.runInContext('hangarDoorAmount(hangars[0])',context)>0,'LAN door interpolates authoritative time');vm.runInContext('net=null;ruins=[{x:300,y:500,angle:90,team:"ally"}];saveSolo();ruins=[]',context);el('continueGame').onclick();vm.runInContext('zoom=1;camX=0;camY=0',context);assert.equal(vm.runInContext('ruins.length',context),1);assert.equal(vm.runInContext('ruins[0].angle',context),90);
 let debrisCount=0;drawing.fillRect=()=>debrisCount++;vm.runInContext('drawHangarRuin(ruins[0])',context);assert(debrisCount>=5,'rubble is drawn');
 console.log('Hangar gate timing, flag, damage smoke, LAN state and persistent debris: OK');
 // Upgrades cost credits, change durability/appearance, and cleanup can be interrupted.
 vm.runInContext(`net=null;battleSlots=null;playerSlot=0;activeMap='valley';baseCount=2;init();playMode='solo';credits=2000;botStates={};hangars=[{team:'ally',x:300,y:500,hp:250,max:400,construction_id:'upgrade-me'}];productionHangarId='upgrade-me';refreshHangarUpgrade()`,context);
 assert.equal(el('hangarLevelInfo').textContent,'АНГАР · РІВЕНЬ 1');el('upgradeHangar').onclick();assert.equal(vm.runInContext('hangars[0].level',context),2);assert.equal(vm.runInContext('hangars[0].max',context),550);assert.equal(vm.runInContext('hangars[0].hp',context),400);assert.equal(vm.runInContext('credits',context),1800);el('upgradeHangar').onclick();assert.equal(vm.runInContext('hangars[0].level',context),3);assert.equal(vm.runInContext('credits',context),1400);assert(el('upgradeHangar').disabled);
-vm.runInContext(`units=[makeUnit('ally','medic',272,500,5)];selected=[units[0]];ruins=[{id:'clean-me',x:300,y:500,team:'ally'}];`,context);assert(vm.runInContext('cleanAt({x:300,y:500})',context));assert.equal(vm.runInContext('units[0].clear_target',context),'clean-me');vm.runInContext('cleanStep(units[0],1)',context);assert.equal(vm.runInContext('ruins[0].clean_left',context),3);vm.runInContext('units[0].clear_target=null;update(.1)',context);assert.equal(vm.runInContext('ruins[0].clean_left',context),3,'cleanup pauses on interruption');vm.runInContext('saveSolo();ruins=[]',context);el('continueGame').onclick();assert.equal(vm.runInContext('ruins[0].id',context),'clean-me');assert.equal(vm.runInContext('ruins[0].clean_left',context),3);vm.runInContext('assignCleanup(units[0],ruins[0]);cleanStep(units[0],3)',context);assert.equal(vm.runInContext('ruins.length',context),0);
+vm.runInContext(`units=[makeUnit('ally','medic',272,500,5)];selected=[units[0]];ruins=[{id:'clean-me',x:300,y:500,team:'ally'}];`,context);assert(vm.runInContext('cleanAt({x:300,y:500})',context));assert.equal(vm.runInContext('units[0].clear_target',context),'clean-me');vm.runInContext('cleanStep(units[0],1)',context);assert.equal(vm.runInContext('ruins[0].clean_left',context),3);vm.runInContext('units[0].clear_target=null;update(.1)',context);assert.equal(vm.runInContext('ruins[0].clean_left',context),3,'cleanup pauses on interruption');vm.runInContext('saveSolo();ruins=[]',context);el('continueGame').onclick();vm.runInContext('zoom=1;camX=0;camY=0',context);assert.equal(vm.runInContext('ruins[0].id',context),'clean-me');assert.equal(vm.runInContext('ruins[0].clean_left',context),3);vm.runInContext('assignCleanup(units[0],ruins[0]);cleanStep(units[0],3)',context);assert.equal(vm.runInContext('ruins.length',context),0);
 // Fire only appears at critical health; emergency red lamps only flash shortly after a hit.
 let effectWrites=[],effectFills=[];drawing.fillRect=(...a)=>effectWrites.push({style:drawing.fillStyle,args:a});drawing.fill=()=>effectFills.push(drawing.fillStyle);vm.runInContext(`net=null;elapsed=10;animationTime=1;hangars[0].hp=100;hangars[0].last_hit_at=10;drawHangarEffects(hangars[0])`,context);assert(effectFills.includes('#e35c22'),'critical damage produces fire');vm.runInContext(`animationTime=1.2;drawHangarEffects(hangars[0])`,context);assert(effectWrites.some(v=>v.style==='#ff3434'),'attack activates warning lamps');effectFills=[];vm.runInContext('hangars[0].hp=hangars[0].max;drawHangarEffects(hangars[0])',context);assert(!effectFills.includes('#e35c22'),'healthy hangar has no fire');
+vm.runInContext("hangars[0].angle=270;productionHangarId=hangars[0].construction_id",context);el('straightenHangar').onclick();assert.equal(vm.runInContext('hangars[0].angle',context),0);
 let heard=[];context.window.DroneAudio={playEffect:k=>heard.push(k)};vm.runInContext("playHangarDoor({team:'ally',x:300,y:500})",context);assert(heard.includes('hangar_door'));delete context.window.DroneAudio;
+vm.runInContext(`net=null;activeMap='valley';battleSlots=null;init();playMode='solo';botStates={};units=[makeUnit('ally','medic',300,200,1)];units[0].speed=1000;units[0].fuel=2;applyRally(units[0],{rally:[{x:500,y:200},{x:700,y:200}]});for(let i=0;i<20;i++)update(.2);globalThis.endX=units[0].x;for(let i=0;i<10;i++)update(.2)`,context);
+assert(Math.abs(context.endX-700)<=6);assert.equal(vm.runInContext('units[0].x',context),context.endX);assert.equal(vm.runInContext('units[0].rally_active',context),false);assert.equal(vm.runInContext('units[0].fuel',context),1);
 console.log('Hangar upgrade, fire, alarm, cleanup and sound: OK');
 (async()=>{
 vm.runInContext(`net=null;battleSlots=null;playerSlot=0;activeMap='valley';baseCount=2;init();playMode='solo';credits=3000;botStates={};units=[];points=[];hangars=[{team:'ally',x:300,y:500,hp:400,max:400,construction_id:'h-one'},{team:'ally',x:500,y:500,hp:400,max:400,construction_id:'h-two'}];`,context);
@@ -302,7 +312,7 @@ canvas.handlers.pointerdown(evt(500,350));assert.equal(el('rallyControls').hidde
 vm.runInContext("productionHangarId='h-one';build('scout')",context);assert(Math.abs(vm.runInContext('units[0].order.x',context)-400)<1e-7);assert(Math.abs(vm.runInContext('units[0].waypoints[0].x',context)-500)<1e-7);
 vm.runInContext('units[0].x=units[0].order.x;units[0].y=units[0].order.y;moveUnit(units[0],units[0].order,.05)',context);assert(Math.abs(vm.runInContext('units[0].order.x',context)-500)<1e-7);
 vm.runInContext("productionHangarId='h-two';build('scout')",context);assert.equal(vm.runInContext('units[1].order',context),null,'second hangar has separate route');
-vm.runInContext('saveSolo();hangars=[]',context);el('continueGame').onclick();assert.equal(vm.runInContext('hangars[0].rally.length',context),2,'routes are saved locally');
+vm.runInContext('saveSolo();hangars=[]',context);el('continueGame').onclick();vm.runInContext('zoom=1;camX=0;camY=0',context);assert.equal(vm.runInContext('hangars[0].rally.length',context),2,'routes are saved locally');
 canvas.handlers.pointerdown(evt(300,500,2));for(let i=0;i<10;i++)canvas.handlers.pointerdown(evt(100+i*50,300));assert.equal(vm.runInContext('rallyEdit.points.length',context),10);el('touchRally').onclick();assert.equal(vm.runInContext('hangars[0].rally.length',context),2,'cancel does not replace route');
 canvas.handlers.pointerdown(evt(300,500,2));canvas.handlers.pointerdown(evt(300,500));assert.equal(vm.runInContext('hangars[0].rally.length',context),0,'tap building to clear route');
 el('touchRally').onclick();canvas.handlers.pointerdown(evt(500,500,0,'touch'));assert.equal(vm.runInContext('rallyEdit.ref.id',context),'h-two');canvas.handlers.pointerdown(evt(550,350,0,'touch'));assert.equal(vm.runInContext('rallyEdit.points.length',context),1);canvas.handlers.pointerdown(evt(550,350,0,'touch'));assert.equal(vm.runInContext('hangars[1].rally.length',context),1);

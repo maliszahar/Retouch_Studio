@@ -83,10 +83,12 @@ def set_rally(r, team, kind, building_id, route):
 
 def apply_rally(u,building):
     u['waypoints']=[{'x':p['x'],'y':p['y']} for p in building.get('rally',[])]
+    u['rally_active']=bool(u['waypoints'])
     if u['waypoints']: u['order']=u['waypoints'].pop(0)
 
 def advance_order(u):
     u['order']=u.get('waypoints',[]).pop(0) if u.get('waypoints') else None
+    if u['order'] is None: u['rally_active']=False
 
 def hangar_upgrade(r, team, hangar_id):
     h=next((h for h in r['hangars'] if h['team']==team and h.get('construction_id')==hangar_id and isinstance(hangar_id,str) and h['hp']>0 and h.get('build_remaining',0)<=0),None)
@@ -102,7 +104,7 @@ def assign_cleanup(r,team,drone_id,ruin_id):
     if not u or not target: raise ValueError('Оберіть свій дрон 05 та уламки')
     for v in r['units']:
         if v.get('clear_target')==ruin_id: v['clear_target']=None
-    u['clear_target']=ruin_id;u['build_target']=None;u['order']=None;u['guard']=None;u['waypoints']=[]
+    u['clear_target']=ruin_id;u['build_target']=None;u['order']=None;u['guard']=None;u['waypoints']=[];u['rally_active']=False
     target.setdefault('clean_left',4.0)
 
 def clean_step(r,u,dt):
@@ -154,7 +156,7 @@ def assign_builder(r,team,builder_id,target_id):
     u=next((u for u in r['units'] if u['id']==builder_id and u['team']==team and u['type']=='medic' and u['variant']==5 and u['hp']>0),None)
     target=next((b for b in r['bases']+r['hangars'] if b.get('construction_id')==target_id and b['team']==team and b['hp']>0 and b.get('build_remaining',0)>0),None)
     if not u or not target: raise ValueError('Оберіть свій дрон 05 та незавершену будівлю')
-    u['clear_target']=None;u['build_target']=target_id; u['order']=None; u['guard']=None; u['waypoints']=[]
+    u['clear_target']=None;u['build_target']=target_id; u['order']=None; u['guard']=None; u['waypoints']=[]; u['rally_active']=False
 
 def construction_target(r,u):
     return next((b for b in r['bases']+r['hangars'] if b.get('construction_id')==u.get('build_target') and u.get('build_target') and b['team']==u['team'] and b['hp']>0 and b.get('build_remaining',0)>0),None)
@@ -351,7 +353,7 @@ def tick(r):
         if dest:
             dx=dest['x']-u['x']; dy=dest['y']-u['y']; length=math.hypot(dx,dy)
             if length>6:
-                step=min(length,u['speed']*dt); u['moving']=step>0; u['facing']=math.atan2(dy,dx); u['x']+=dx/length*step; u['y']+=dy/length*step; u['fuel']=max(0,u['fuel']-step)
+                step=min(length,u['speed']*dt); u['moving']=step>0; u['facing']=math.atan2(dy,dx); u['x']+=dx/length*step; u['y']+=dy/length*step; u['fuel']=max(1 if u.get('rally_active') else 0,u['fuel']-step)
             elif u['order']: advance_order(u)
     advance_construction(r,dt)
     for t in r['turrets']:
@@ -426,16 +428,21 @@ class Handler(SimpleHTTPRequestHandler):
                     ids=data.get('ids',[]); x=float(data['x']); y=float(data['y'])
                     if not isinstance(ids,list) or len(ids)>20 or not math.isfinite(x) or not math.isfinite(y): raise ValueError()
                     for i,u in enumerate(v for v in own if v['id'] in ids):
-                        u['build_target']=None; u['clear_target']=None; u['waypoints']=[]; u['facing']=math.atan2(y-u['y'],x-u['x']); u['guard']=None; u['order']={'x':max(20,min(world_size(r)[0]-20,x+(i%4-1.5)*28)),'y':max(20,min(world_size(r)[1]-20,y+(i//4)*28))}
+                        u['build_target']=None; u['clear_target']=None; u['waypoints']=[]; u['rally_active']=False; u['facing']=math.atan2(y-u['y'],x-u['x']); u['guard']=None; u['order']={'x':max(20,min(world_size(r)[0]-20,x+(i%4-1.5)*28)),'y':max(20,min(world_size(r)[1]-20,y+(i//4)*28))}
                 elif action=='guard':
                     ids=data.get('ids',[]); x=float(data['x']); y=float(data['y'])
                     if not isinstance(ids,list) or len(ids)>20 or not math.isfinite(x) or not math.isfinite(y): raise ValueError()
                     x=max(20,min(world_size(r)[0]-20,x)); y=max(20,min(world_size(r)[1]-20,y))
                     for u in own:
-                        if u['id'] in ids: u['build_target']=None; u['clear_target']=None; u['waypoints']=[]; u['guard']={'x':x,'y':y,'radius':u['range']+65}; u['order']=None
+                        if u['id'] in ids: u['build_target']=None; u['clear_target']=None; u['waypoints']=[]; u['rally_active']=False; u['guard']={'x':x,'y':y,'radius':u['range']+65}; u['order']=None
                 elif action=='set_rally':
                     try: set_rally(r,team,data.get('kind'),data.get('building_id'),data.get('points'))
                     except ValueError as e: return self.response({'error':str(e)},400)
+                elif action=='straighten_hangar':
+                    if not isinstance(data.get('hangar_id'),str): raise ValueError('Некоректний ангар')
+                    hangar=next((h for h in r['hangars'] if h.get('construction_id')==data.get('hangar_id') and h['team']==team and h['hp']>0 and h.get('build_remaining',0)<=0),None)
+                    if not hangar: raise ValueError('Потрібен власний добудований ангар')
+                    hangar['angle']=0
                 elif action=='upgrade_hangar':
                     try: hangar_upgrade(r,team,data.get('hangar_id'))
                     except ValueError as e: return self.response({'error':str(e)},400)

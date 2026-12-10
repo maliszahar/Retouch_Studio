@@ -126,6 +126,10 @@ class MechanicsTest(unittest.TestCase):
             self.assertEqual(post('second','resume_build',builder_id=builder['id'],target_id=h['construction_id']),400)
             self.assertEqual(post(first,'resume_build',builder_id=builder['id'],target_id=h['construction_id']),200)
             game.advance_construction(r,1);self.assertEqual(h['build_remaining'],0)
+            self.assertEqual(post('second','straighten_hangar',hangar_id=h['construction_id']),400)
+            self.assertEqual(h['angle'],90)
+            self.assertEqual(post(first,'straighten_hangar',hangar_id=h['construction_id']),200)
+            self.assertEqual(h['angle'],0)
             route=[{'x':320,'y':540},{'x':390,'y':500}]
             self.assertEqual(post('second','set_rally',kind='hangar',building_id=h['construction_id'],points=route),400)
             self.assertEqual(post(first,'set_rally',kind='hangar',building_id=h['construction_id'],points=route*6),400)
@@ -183,6 +187,20 @@ class MechanicsTest(unittest.TestCase):
         r['credits'][0]=2000;game.manage_point(r,'ally',0,'point_fortify');t=r['turrets'][0]
         game.set_rally(r,'ally','turret',t['route_id'],[{'x':1,'y':2}]);self.assertEqual(len(t['rally']),1)
         with self.assertRaises(ValueError):game.set_rally(r,'enemy','turret',t['route_id'],[])
+
+    def test_rally_reaches_last_point_with_low_fuel_and_stays(self):
+        r=game.new_room('ffa');r['tokens'][1:]=['second','third']
+        u=game.unit('ally','medic',300,200,1);u['speed']=1000;u['fuel']=2
+        r['units']=[u]
+        game.apply_rally(u,{'rally':[{'x':500,'y':200},{'x':700,'y':200}]})
+        for _ in range(15):
+            r['last']=time.monotonic()-.2;game.tick(r)
+        self.assertAlmostEqual(u['x'],700,delta=6)
+        self.assertIsNone(u['order']);self.assertFalse(u['rally_active']);self.assertEqual(u['fuel'],1)
+        x,y=u['x'],u['y']
+        for _ in range(10):
+            r['last']=time.monotonic()-.2;game.tick(r)
+        self.assertEqual((u['x'],u['y']),(x,y))
 
     def test_worker_orbit_pause_resume_and_authorization(self):
         r=game.new_room('ffa'); r['tokens'][1:]=['second','third']; r['credits'][0]=2000
