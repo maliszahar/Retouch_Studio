@@ -85,7 +85,8 @@
       heavy: {freq:190, end:48, time:.30, type:'sawtooth', volume:.24},
       bomber: {freq:115, end:38, time:.35, type:'triangle', volume:.26},
       turret: {freq:280, end:75, time:.20, type:'square', volume:.20},
-      explosion: {freq:105, end:30, time:.55, type:'sawtooth', volume:.42}
+      explosion: {freq:105, end:30, time:.55, type:'sawtooth', volume:.42},
+      resource_alert: {freq:660, end:880, time:.22, type:'sine', volume:.22}
     };
     const p = sounds[kind]; if (!p) return;
     const now = context.currentTime;

@@ -47,6 +47,13 @@ def dist(a,b): return math.hypot(a['x']-b['x'],a['y']-b['y'])
 def hit(target, damage):
     target['hp']-=damage*(1-target.get('armor',0)/100)
 
+def record_resource_hit(r, target):
+    for i,p in enumerate(r['points']):
+        if target is p:
+            r['event_seq']+=1
+            r['events'].append(dict(id=r['event_seq'], time=r['elapsed'], kind='resource_hit', point_index=i, owner=p['owner']))
+            break
+
 def update_points(r, dt):
     """Capture requires 60 seconds with an uncontested drone in range.
 
@@ -91,13 +98,19 @@ def manage_point(r, team, point_index, action):
     if p['owner'] != team: raise ValueError('Можна керувати лише власним об’єктом')
     p.setdefault('hp',300); p.setdefault('max',300); p.setdefault('level',1)
     if action=='point_upgrade':
-        cost=200*p['level']
+        cost=(200,250,300)[point_index%3]*p['level']
         if p['hp']<=0: raise ValueError('Спочатку відремонтуйте об’єкт')
         if p['level']>=3 or r['credits'][index]<cost: raise ValueError('Максимальний рівень або недостатньо кредитів')
         r['credits'][index]-=cost; p['level']+=1
     elif action=='point_repair':
         if p['hp']>=p['max'] or r['credits'][index]<100: raise ValueError('Об’єкт цілий або недостатньо кредитів')
         r['credits'][index]-=100; p['hp']=min(p['max'],max(0,p['hp'])+150)
+    elif action=='point_fortify':
+        count=sum(t.get('point_index')==point_index and t['team']==team for t in r['turrets'])
+        if p['hp']<=0: raise ValueError('Спочатку відремонтуйте об’єкт')
+        if count>=2 or r['credits'][index]<200: raise ValueError('Ліміт захисту або недостатньо кредитів')
+        r['credits'][index]-=200
+        r['turrets'].append(dict(team=team,x=max(30,min(1070,p['x']+(-60 if count==0 else 60))),y=max(30,min(620,p['y']+52)),hp=220,max=220,cool=0,point_index=point_index))
     else: raise ValueError('Некоректна дія')
 
 def plan_ai(r):
@@ -173,9 +186,9 @@ def tick(r):
             threats=[v for v in r['units'] if v['hp']>0 and not allied(r,u['team'],v['team']) and dist(v,guard)<=guard['radius']]
             if threats: guard_target=min(threats,key=lambda v:dist(u,v))
         if u['type']=='medic':
-            damaged=[v for v in r['units']+r['bases']+r['turrets'] if v is not u and allied(r,u['team'],v['team']) and 0<v['hp']<v['max'] and dist(u,v)<u['range']]
+            damaged=[v for v in r['units']+r['bases']+r['turrets'] if v is not u and allied(r,u['team'],v['team']) and 0<v['hp']<v['max'] and dist(u,v)<u['range']] + [p for p in r['points'] if p['owner'] and allied(r,u['team'],p['owner']) and p['hp']<p['max'] and dist(u,p)<u['range']]
             if damaged and u['cool']<=0:
-                target=min(damaged,key=lambda v:v['hp']/v['max']); target['hp']=min(target['max'],target['hp']+u['heal']); u['cool']=1
+                target=min(damaged,key=lambda v:v['hp']/v['max']); target['hp']=min(target['max'],max(0,target['hp'])+u['heal']); u['cool']=1
         else:
             opponents=[v for v in r['units']+r['bases']+r['turrets'] if not allied(r,u['team'],v['team']) and v['hp']>0] + [p for p in r['points'] if p['owner'] and not allied(r,u['team'],p['owner']) and p['hp']>0]
             target=guard_target if guard else (min(opponents,key=lambda v:dist(u,v)) if opponents else None)
@@ -184,10 +197,10 @@ def tick(r):
                     r['event_seq']+=1; r['events'].append(dict(id=r['event_seq'], time=r['elapsed'], x=u['x'], y=u['y'], tx=target['x'], ty=target['y'], kind=u['type'], variant=u['variant'], team=u['team']))
                     damage=u['damage']*(1+(r['levels'][TEAMS.index(u['team'])]-1)*.25)
                     if u['type']=='scout' and target in r['units']: damage*=1.2
-                    hit(target,damage)
+                    hit(target,damage); record_resource_hit(r,target)
                     if u['type']=='bomber':
                         for other in opponents:
-                            if other is not target and dist(other,target)<45: hit(other,damage*.4)
+                            if other is not target and dist(other,target)<45: hit(other,damage*.4); record_resource_hit(r,other)
                     u['cool']=1.6 if u['type']=='bomber' else (1.1 if u['type']=='heavy' else .65)
                 continue
         dest=(guard_target if guard_target and u['type']!='medic' else guard) if guard else u['order']
@@ -207,7 +220,7 @@ def tick(r):
         if u['hp']<=0 or u['team'] in destroyed:
             r['event_seq']+=1; r['events'].append(dict(id=r['event_seq'],time=r['elapsed'],x=u['x'],y=u['y'],tx=u['x'],ty=u['y'],kind='explosion',team=u['team'],subtype=u['type'],variant=u['variant']))
     r['units']=[u for u in r['units'] if u['hp']>0 and u['team'] not in destroyed]
-    r['turrets']=[t for t in r['turrets'] if t['hp']>0 and t['team'] not in destroyed]
+    r['turrets']=[t for t in r['turrets'] if t['hp']>0 and t['team'] not in destroyed and ('point_index' not in t or r['points'][t['point_index']]['owner']==t['team'])]
     for p in r['points']:
         if p['owner'] in destroyed: p['owner']=None; p['payout_time']=0.0
     alive=[b['team'] for b in r['bases'] if b['hp']>0]
@@ -275,7 +288,7 @@ class Handler(SimpleHTTPRequestHandler):
                     cost=COSTS[kind]+15*(variant-1)
                     if r['credits'][index]<cost or len(own)>=20: return self.response({'error':'Недостатньо кредитів або досягнуто ліміту'},400)
                     r['credits'][index]-=cost; base=r['bases'][index]; dx,dy=[(70,20),(-80,30),(-20,75)][index]; x=max(20,min(1040,base['x']+dx)); y=max(20,min(590,base['y']+dy)); r['units'].append(unit(team,kind,x+secrets.randbelow(40),y+secrets.randbelow(40),variant))
-                elif action in ('point_upgrade','point_repair'):
+                elif action in ('point_upgrade','point_repair','point_fortify'):
                     try: manage_point(r,team,data.get('point_index'),action)
                     except ValueError as e: return self.response({'error':str(e)},400)
                 elif action=='unit_upgrade':
@@ -288,8 +301,8 @@ class Handler(SimpleHTTPRequestHandler):
                     else: target['damage']+=4
                 elif action=='turret':
                     b=r['bases'][index]
-                    if r['credits'][index]<200 or sum(t['team']==team for t in r['turrets'])>=3: return self.response({'error':'Недостатньо кредитів або ліміт турелей'},400)
-                    n=sum(t['team']==team for t in r['turrets']); r['credits'][index]-=200
+                    if r['credits'][index]<200 or sum(t['team']==team and 'point_index' not in t for t in r['turrets'])>=3: return self.response({'error':'Недостатньо кредитів або ліміт турелей'},400)
+                    n=sum(t['team']==team and 'point_index' not in t for t in r['turrets']); r['credits'][index]-=200
                     r['turrets'].append(dict(team=team,x=max(30,min(1070,b['x']+70+n*25)),y=max(30,min(620,b['y']-65+n*55)),hp=220,max=220,cool=0))
                 elif action=='upgrade':
                     cost=250*r['levels'][index]

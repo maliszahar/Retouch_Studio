@@ -173,3 +173,15 @@ vm.runInContext("points[0].owner='enemy';updateResourcePanel()",context);assert.
 vm.runInContext("points[0].owner='ally';points[0].hp=77;points[0].level=3;saveSolo();points=[]",context);el('continueGame').onclick();assert.equal(vm.runInContext('points[0].hp',context),77);assert.equal(vm.runInContext('points[0].level',context),3);
 vm.runInContext(`units=[makeUnit('enemy','scout',points[0].x+20,points[0].y)];units[0].cool=0;botStates.enemy.nextPlan=1000;botStates.enemy.nextSpawn=1000;`,context);let hpBefore=vm.runInContext('points[0].hp',context);vm.runInContext('update(.1)',context);assert(vm.runInContext('points[0].hp',context)<hpBefore,'enemy damages owned point');
 console.log('Local resource management, combat and save: OK');
+
+// Type-specific prices, medic repair, attack warning and site defenses.
+vm.runInContext(`battleSlots=null;playerSlot=0;activeMap='valley';baseCount=2;init();playMode='solo';points.forEach(p=>p.owner='ally');credits=2000;selectedPoint=1;updateResourcePanel()`,context);
+assert(el('resourceUpgrade').textContent.includes('250'));el('resourceUpgrade').onclick();assert.equal(vm.runInContext('credits',context),1750);
+vm.runInContext('selectedPoint=2;updateResourcePanel()',context);assert(el('resourceUpgrade').textContent.includes('300'));el('resourceUpgrade').onclick();assert.equal(vm.runInContext('credits',context),1450);
+vm.runInContext('selectedPoint=0;updateResourcePanel()',context);el('resourceFortify').onclick();el('resourceFortify').onclick();assert.equal(vm.runInContext('turrets.length',context),2);assert.equal(vm.runInContext('credits',context),1050);el('resourceFortify').onclick();assert.equal(vm.runInContext('turrets.length',context),2);
+vm.runInContext(`points[0].hp=0;units=[makeUnit('ally','medic',points[0].x+40,points[0].y)];units[0].cool=0;botStates.enemy.nextPlan=1000;botStates.enemy.nextSpawn=1000;update(.01)`,context);assert(vm.runInContext('points[0].hp',context)>0,'medic restarts disabled friendly resource');
+vm.runInContext(`points[0].owner='enemy';units=[];update(.01)`,context);assert.equal(vm.runInContext('turrets.length',context),0,'defenses are removed after losing the point');
+vm.runInContext(`points[0].owner='ally';points[0].hp=300;elapsed=10;resourceAlerts={};hit(points[0],20)`,context);assert.equal(el('resourceAlert').hidden,false);assert(el('resourceAlert').textContent.includes('ГАЗ'));
+vm.runInContext('resourceAlertUntil=0;hit(points[0],5)',context);assert.equal(vm.runInContext('resourceAlertUntil',context),0,'warning is throttled');
+vm.runInContext('elapsed=19;hit(points[0],5)',context);assert.equal(vm.runInContext('resourceAlertUntil',context),24);
+console.log('Resource pricing, medic repair, defense and warning: OK');

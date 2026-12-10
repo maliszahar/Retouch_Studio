@@ -43,6 +43,7 @@ class MechanicsTest(unittest.TestCase):
         friendly['cool']=0; enemy['cool']=0; r['units']=[friendly]; r['last']=time.monotonic()-.05; game.tick(r)
         self.assertEqual(p['hp'],300)
         r['units']=[enemy]; r['last']=time.monotonic()-.05; game.tick(r); self.assertLess(p['hp'],300)
+        self.assertTrue(any(e['kind']=='resource_hit' and e['point_index']==0 and e['owner']=='ally' for e in r['events']))
 
     def test_resource_commands_over_http(self):
         r=game.new_room('coop'); r['tokens'][1]='human'; r['points'][0]['owner']='ally'; r['credits'][0]=1000
@@ -63,8 +64,24 @@ class MechanicsTest(unittest.TestCase):
             r['points'][0]['hp']=10
             self.assertEqual(post('point_repair',0,r['tokens'][0]),200)
             self.assertEqual(r['points'][0]['hp'],160)
+            self.assertEqual(post('point_fortify',0,'human'),400)
+            self.assertEqual(post('point_fortify',0,r['tokens'][0]),200)
+            self.assertEqual(len(r['turrets']),1)
         finally:
             server.shutdown(); server.server_close(); thread.join(); del game.rooms['TEST00']
+
+    def test_resource_costs_defenses_and_medic(self):
+        r=game.new_room('coop'); r['tokens'][1]='human'; r['credits'][0]=2000
+        for p in r['points']: p['owner']='ally'
+        game.manage_point(r,'ally',1,'point_upgrade'); self.assertEqual(r['credits'][0],1750)
+        game.manage_point(r,'ally',2,'point_upgrade'); self.assertEqual(r['credits'][0],1450)
+        game.manage_point(r,'ally',0,'point_fortify'); game.manage_point(r,'ally',0,'point_fortify')
+        self.assertEqual(len(r['turrets']),2); self.assertEqual(r['credits'][0],1050)
+        with self.assertRaises(ValueError): game.manage_point(r,'ally',0,'point_fortify')
+        with self.assertRaises(ValueError): game.manage_point(r,'enemy',0,'point_fortify')
+        p=r['points'][0]; p['hp']=0; medic=game.unit('enemy','medic',p['x']+40,p['y']); medic['cool']=0
+        r['units']=[medic]; r['last']=time.monotonic()-.05; game.tick(r); self.assertGreater(p['hp'],0)
+        p['owner']='third'; r['units']=[]; r['last']=time.monotonic()-.05; game.tick(r); self.assertEqual(len(r['turrets']),0)
 
     def test_variant_stats_and_armor(self):
         for kind in game.STATS:
