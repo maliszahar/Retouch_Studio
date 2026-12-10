@@ -175,8 +175,10 @@ console.log('Damaged-only compact drone health bar: OK');
 // Three distinct resource images repeat deterministically for local and LAN points.
 const imagesDrawn=[];drawing.drawImage=(...args)=>imagesDrawn.push(args[0].src);
 vm.runInContext(`net=null;battleSlots=null;activeMap='valley';baseCount=2;playerSlot=0;init();points=[{x:100,y:100,owner:null},{x:200,y:100,owner:'ally'},{x:300,y:100,owner:'enemy'},{x:400,y:100,owner:null}];draw()`,context);
-for(const name of ['gas-extraction','oil-pump','coal-mine'])assert(imagesDrawn.some(src=>src&&src.includes('resources/'+name)),name+' is rendered');
-assert.equal(imagesDrawn.filter(src=>src&&src.includes('resources/gas-extraction')).length,2,'resource types repeat by point index');
+for(const name of ['gas-topdown','oil-topdown','coal-topdown'])assert(imagesDrawn.some(src=>src&&src.includes('resources/'+name)),name+' is rendered');
+assert.equal(imagesDrawn.filter(src=>src&&src.includes('resources/gas-topdown')).length,2,'resource types repeat by point index');
+assert.equal(vm.runInContext("terrainPath('valley')",context),'assets/terrain-topdown.jpg');assert.equal(vm.runInContext("terrainPath('desert')",context),'assets/terrain-desert-topdown.jpg');assert.equal(vm.runInContext("terrainPath('winter')",context),'assets/terrain-winter-topdown.jpg');assert.equal(vm.runInContext("terrainPath('donetsk')",context),'assets/terrain-donetsk.svg');assert.equal(vm.runInContext("terrainImages.grand===terrainImages.valley",context),true,'shared art is loaded once');
+let roofArgs;drawing.drawImage=(...args)=>{roofArgs=args};vm.runInContext('drawRoof({naturalWidth:400,naturalHeight:200},120,70)',context);assert.equal(roofArgs[3],120);assert.equal(roofArgs[4],60,'roof art preserves original proportions');
 console.log('Gas, oil and coal point art: OK');
 // Local resource upgrade, damage shutdown, repair, ownership and persistence.
 vm.runInContext(`battleSlots=null;playerSlot=0;activeMap='valley';baseCount=2;init();playMode='solo';points[0].owner='ally';credits=1000;selectedPoint=0;updateResourcePanel();`,context);
@@ -205,7 +207,7 @@ console.log('Resource pricing, medic repair, defense and warning: OK');
 // Ukrainian HQ artwork, smoke, one-time destruction and reset.
 const hqImages=[];drawing.drawImage=(...a)=>hqImages.push(a[0].src);
 vm.runInContext(`net=null;battleSlots=null;playerSlot=0;activeMap='valley';baseCount=2;init();playMode='solo';animationTime=10;draw()`,context);
-assert(hqImages.some(src=>src&&src.includes('assets/bases/ukraine-parliament.png')),'Ukrainian building rendered');
+assert(hqImages.some(src=>src&&src.includes('assets/bases/ukraine-topdown.png')),'Ukrainian building rendered');
 assert(vm.runInContext("isUkraineBase(bases.find(b=>b.team==='ally'))&&!isUkraineBase(bases.find(b=>b.team==='enemy'))",context));
 vm.runInContext(`bases[0].hp=500;draw();bases[0].hp=0;units=units.filter(u=>u.team!=='ally');update(.01)`,context);
 assert.equal(vm.runInContext('gameOver',context),true);assert.equal(vm.runInContext('baseDeathAt.ally',context),10);assert.equal(vm.runInContext('pendingResultAt',context),11.8);
