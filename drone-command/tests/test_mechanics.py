@@ -120,7 +120,10 @@ class MechanicsTest(unittest.TestCase):
             self.assertEqual(post(first,'set_rally',kind='hangar',building_id=h['construction_id'],points=[{'x':True,'y':2}]),400)
             self.assertEqual(post(first,'set_rally',kind='hangar',building_id=h['construction_id'],points=route),200)
             self.assertEqual(post(first,'build',kind='scout',variant=1,hangar_id=h['construction_id']),200)
-            scout=r['units'][-1];self.assertEqual(scout['order'],route[0]);self.assertEqual(scout['waypoints'],route[1:])
+            scout=r['units'][-1];self.assertAlmostEqual(h['door_open_until'],r['elapsed']+1.8);self.assertEqual(scout['order'],route[0]);self.assertEqual(scout['waypoints'],route[1:])
+            state_req=urllib.request.Request('http://127.0.0.1:%d/api/state'%server.server_port,json.dumps({'code':'BUILD1','token':'second'}).encode(),{'Content-Type':'application/json'})
+            with urllib.request.urlopen(state_req) as response: state=json.load(response)
+            self.assertEqual(next(v for v in state['hangars'] if v['construction_id']==h['construction_id'])['door_open_until'],h['door_open_until']);self.assertIn('ruins',state)
             self.assertEqual(post(first,'move',ids=[scout['id']],x=100,y=200),200);self.assertEqual(scout['waypoints'],[])
             self.assertEqual(post(first,'set_rally',kind='base',building_id='ally',points=route),200)
             self.assertEqual(post('second','set_rally',kind='base',building_id='ally',points=route),400)
@@ -203,6 +206,7 @@ class MechanicsTest(unittest.TestCase):
                 self.assertLessEqual(structure['hp'],0);self.assertFalse(structure['build_active']);self.assertIsNone(builder['build_target'])
                 if kind=='hangar':
                     self.assertNotIn(structure,r['hangars'])
+                    self.assertEqual(len(r['ruins']),1);self.assertEqual((r['ruins'][0]['x'],r['ruins'][0]['y'],r['ruins'][0]['team']),(structure['x'],structure['y'],'ally'))
                     self.assertEqual(len([e for e in r['events'] if e['kind']=='explosion' and e.get('subtype')=='heavy']),1)
                 else: self.assertEqual(r['bases'][0]['hp'],structure['hp'])
 
@@ -211,6 +215,14 @@ class MechanicsTest(unittest.TestCase):
         game.place_structure(r,'ally',u['id'],'hangar',300,540,0);h=r['hangars'][0]
         r['units']=[u,game.unit('enemy','heavy',300,530)];r['last']=time.monotonic()-.1;game.tick(r)
         self.assertEqual(h['hp'],h['max'])
+
+    def test_ruin_survives_ticks_and_is_cleared_by_new_construction(self):
+        r=game.new_room('ffa');r['tokens'][1:]=['second','third'];r['credits'][0]=3000
+        game.launch_builder(r,'ally');u=r['units'][-1];game.place_structure(r,'ally',u['id'],'hangar',300,540,42)
+        r['hangars'][0]['hp']=0;r['last']=time.monotonic()-.05;game.tick(r)
+        self.assertEqual(len(r['ruins']),1);self.assertEqual(r['ruins'][0]['angle'],42)
+        r['last']=time.monotonic()-.05;game.tick(r);self.assertEqual(len(r['ruins']),1,'ruin created once')
+        game.place_structure(r,'ally',u['id'],'hangar',300,540,0);self.assertEqual(r['ruins'],[],'new construction clears debris')
 
     def test_variant_stats_and_armor(self):
         for kind in game.STATS:

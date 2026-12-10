@@ -39,7 +39,7 @@ def new_room(mode='ffa', map_id='valley', weather='clear'):
         unit('enemy','scout',bx-100,by+60),unit('enemy','scout',bx-55,by+120),
         unit('third','scout',cx-10,cy+45),unit('third','scout',cx+50,cy+55)],
         bases=[dict(team=team,x=x,y=y,hp=1000,max=1000) for team,(x,y) in zip(TEAMS,positions)],
-        points=[dict(x=x,y=y,owner=None,hp=300,max=300,level=1) for x,y in MAPS[map_id]['points']], turrets=[], hangars=[],
+        points=[dict(x=x,y=y,owner=None,hp=300,max=300,level=1) for x,y in MAPS[map_id]['points']], turrets=[], hangars=[], ruins=[],
         events=[], event_seq=0, credits=[600,600,600], levels=[1,1,1], elapsed=0, income=0, last=time.monotonic(), touched=time.monotonic(), winner=None, ai_spawn=0, ai_next_spawn=8, ai_next_plan=0, ai_tactic='capture')
 
 def dist(a,b): return math.hypot(a['x']-b['x'],a['y']-b['y'])
@@ -99,6 +99,7 @@ def place_structure(r,team,builder_id,kind,x,y,angle):
     if r['credits'][TEAMS.index(team)]<cost: raise ValueError('Недостатньо кредитів')
     if any(dist(o,{'x':x,'y':y})<100 for o in r['bases']+r['hangars'] if o['hp']>0) or any(dist(o,{'x':x,'y':y})<100 for o in r['points']): raise ValueError('Місце зайнято')
     r['credits'][TEAMS.index(team)]-=cost
+    r['ruins']=[v for v in r.get('ruins',[]) if dist(v,{'x':x,'y':y})>=60]
     if kind=='base':
         b.update(x=x,y=y,hp=b['max'],angle=angle,build_remaining=25.0,build_total=25.0,construction_id='base:'+team,build_active=False,rally=[]); target=b
     else:
@@ -248,7 +249,7 @@ def ai_step(r):
             # Alternating economy and combat choices produces small and large pushes.
             preferred=('recon','scout','heavy','scout','bomber','medic')[int(r['elapsed']//10)%6]
             kind=preferred if preferred in affordable else affordable[0]
-            r['credits'][2]-=COSTS[kind]; b=r['bases'][2]; r['units'].append(unit('third',kind,b['x']+20,b['y']+85))
+            r['credits'][2]-=COSTS[kind]; h=next(h for h in r['hangars'] if h['team']=='third' and h['hp']>0 and h.get('build_remaining',0)<=0); h['door_open_until']=r['elapsed']+1.8; r['units'].append(unit('third',kind,max(20,min(1080,h['x']+20)),max(20,min(630,h['y']+35))))
             r['ai_next_plan']=r['elapsed']
         r['ai_next_spawn']=r['elapsed']+8+secrets.randbelow(9)
 
@@ -318,6 +319,7 @@ def tick(r):
     destroyed={b['team'] for b in r['bases'] if b['hp']<=0 and not any(u['team']==b['team'] and u['hp']>0 for u in r['units'])}
     for h in r['hangars']:
         if h['hp']<=0:
+            r.setdefault('ruins',[]).append(dict(x=h['x'],y=h['y'],angle=h.get('angle',0),team=h['team'])); r['ruins']=r['ruins'][-50:]
             r['event_seq']+=1; r['events'].append(dict(id=r['event_seq'],time=r['elapsed'],x=h['x'],y=h['y'],tx=h['x'],ty=h['y'],kind='explosion',team=h['team'],subtype='heavy'))
     for u in r['units']:
         if u.get('build_target') and not construction_target(r,u): u['build_target']=None
@@ -372,7 +374,7 @@ class Handler(SimpleHTTPRequestHandler):
                 if not isinstance(token,str) or token=='AI' or token not in r['tokens']: return self.response({'error':'Немає доступу до кімнати'},403)
                 index=r['tokens'].index(token); team=['ally','enemy','third'][index]; r['touched']=time.monotonic()
                 if self.path=='/api/state':
-                    return self.response({'units':r['units'],'bases':r['bases'],'points':r['points'],'turrets':r['turrets'],'hangars':r['hangars'],'mode':r['mode'],'map':r['map_id'],'weather':r['weather'],'events':r['events'],'credits':r['credits'][index],'level':r['levels'][index], 'elapsed':r['elapsed'],'ready':all(r['tokens']),'players':sum(bool(t) and t!='AI' for t in r['tokens']),'winner':r['winner']})
+                    return self.response({'units':r['units'],'bases':r['bases'],'points':r['points'],'turrets':r['turrets'],'hangars':r['hangars'],'ruins':r.get('ruins',[]),'mode':r['mode'],'map':r['map_id'],'weather':r['weather'],'events':r['events'],'credits':r['credits'][index],'level':r['levels'][index], 'elapsed':r['elapsed'],'ready':all(r['tokens']),'players':sum(bool(t) and t!='AI' for t in r['tokens']),'winner':r['winner']})
                 if self.path!='/api/command': return self.response({'error':'Невідомий запит'},404)
                 if not all(r['tokens']) or r['winner'] or (r['bases'][index]['hp']<=0 and not any(u['team']==team and u['hp']>0 for u in r['units'])): return self.response({'error':'Бій не активний або базу знищено'},409)
                 action=data.get('action'); own=[u for u in r['units'] if u['team']==team]
@@ -406,7 +408,7 @@ class Handler(SimpleHTTPRequestHandler):
                     hangar_id=data.get('hangar_id'); hangar=next((h for h in r['hangars'] if h['team']==team and h['hp']>0 and h.get('build_remaining',0)<=0 and (hangar_id is None or h.get('construction_id')==hangar_id)),None)
                     if not hangar: return self.response({'error':'Спочатку побудуйте ангар'},400)
                     if r['credits'][index]<cost or len(own)>=20: return self.response({'error':'Недостатньо кредитів або досягнуто ліміту'},400)
-                    r['credits'][index]-=cost; base=hangar; dx,dy=(20,20); x=max(20,min(1040,base['x']+dx)); y=max(20,min(590,base['y']+dy)); new=unit(team,kind,x+secrets.randbelow(40),y+secrets.randbelow(40),variant); apply_rally(new,hangar); r['units'].append(new)
+                    r['credits'][index]-=cost; base=hangar; dx,dy=(20,20); x=max(20,min(1040,base['x']+dx)); y=max(20,min(590,base['y']+dy)); new=unit(team,kind,x+secrets.randbelow(40),y+secrets.randbelow(40),variant); apply_rally(new,hangar); hangar['door_open_until']=r['elapsed']+1.8; r['units'].append(new)
                 elif action in ('point_upgrade','point_repair','point_fortify'):
                     try: manage_point(r,team,data.get('point_index'),action)
                     except ValueError as e: return self.response({'error':str(e)},400)
