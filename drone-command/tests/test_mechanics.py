@@ -8,6 +8,18 @@ game = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(game)
 
 class MechanicsTest(unittest.TestCase):
+    def test_maps_and_weather_use_consistent_start_positions(self):
+        for name, definition in game.MAPS.items():
+            room = game.new_room('coop',name,'rain')
+            self.assertEqual(room['map_id'],name)
+            self.assertEqual(room['weather'],'rain')
+            self.assertEqual([(b['x'],b['y']) for b in room['bases']],definition['bases'])
+            self.assertEqual([(p['x'],p['y']) for p in room['points']],definition['points'])
+            for u in room['units']:
+                self.assertTrue(0 < u['x'] < 1100 and 0 < u['y'] < 650)
+        with self.assertRaises(ValueError): game.new_room('ffa','unknown','clear')
+        with self.assertRaises(ValueError): game.new_room('ffa','valley','unknown')
+
     def test_variant_stats_and_armor(self):
         for kind in game.STATS:
             one = game.unit('ally', kind, 0, 0, 1)

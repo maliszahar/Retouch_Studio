@@ -9,6 +9,12 @@ rooms = {}
 lock = threading.RLock()
 
 TEAMS = ['ally', 'enemy', 'third']
+MAPS = {
+    'valley': {'bases': [(150,490),(950,150),(500,75)], 'points': [(330,275),(750,420),(570,320)]},
+    'desert': {'bases': [(135,500),(965,135),(560,75)], 'points': [(275,300),(805,365),(550,330)]},
+    'winter': {'bases': [(165,500),(935,150),(530,75)], 'points': [(340,345),(790,305),(550,470)]},
+}
+WEATHER = {'clear','rain','snow','mist'}
 AVAILABLE = {'recon': 10, 'bomber': 10, 'medic': 8, 'scout': 1, 'heavy': 1}
 ARMOR = {'scout': 4, 'heavy': 24, 'recon': 2, 'bomber': 12, 'medic': 6}
 FUEL = {'scout': 1300, 'heavy': 1100, 'recon': 2000, 'bomber': 1500, 'medic': 1400}
@@ -25,13 +31,15 @@ def unit(team, kind, x, y, variant=1):
 def allied(r, a, b):
     return a==b or (r['mode'] != 'ffa' and a in TEAMS[:2] and b in TEAMS[:2])
 
-def new_room(mode='ffa'):
-    return dict(mode=mode, tokens=[secrets.token_urlsafe(24), None, 'AI' if mode=='coop' else None], units=[
-        unit('ally','scout',210,390),unit('ally','scout',250,435),unit('ally','heavy',180,450),
-        unit('enemy','scout',850,210),unit('enemy','scout',895,270),unit('enemy','heavy',920,215),
-        unit('third','scout',490,120),unit('third','scout',550,130),unit('third','heavy',520,180)],
-        bases=[dict(team='ally',x=150,y=490,hp=1000,max=1000),dict(team='enemy',x=950,y=150,hp=1000,max=1000),dict(team='third',x=500,y=75,hp=1000,max=1000)],
-        points=[dict(x=330,y=275,owner=None),dict(x=750,y=420,owner=None),dict(x=570,y=320,owner=None)], turrets=[],
+def new_room(mode='ffa', map_id='valley', weather='clear'):
+    if map_id not in MAPS or weather not in WEATHER: raise ValueError('Invalid map or weather')
+    positions=MAPS[map_id]['bases']; (ax,ay),(bx,by),(cx,cy)=positions
+    return dict(mode=mode, map_id=map_id, weather=weather, tokens=[secrets.token_urlsafe(24), None, 'AI' if mode=='coop' else None], units=[
+        unit('ally','scout',ax+60,ay-100),unit('ally','scout',ax+100,ay-55),unit('ally','heavy',ax+30,ay-40),
+        unit('enemy','scout',bx-100,by+60),unit('enemy','scout',bx-55,by+120),unit('enemy','heavy',bx-30,by+65),
+        unit('third','scout',cx-10,cy+45),unit('third','scout',cx+50,cy+55),unit('third','heavy',cx+20,cy+105)],
+        bases=[dict(team=team,x=x,y=y,hp=1000,max=1000) for team,(x,y) in zip(TEAMS,positions)],
+        points=[dict(x=x,y=y,owner=None) for x,y in MAPS[map_id]['points']], turrets=[],
         events=[], event_seq=0, credits=[600,600,600], levels=[1,1,1], elapsed=0, income=0, last=time.monotonic(), touched=time.monotonic(), winner=None, ai_spawn=0, ai_next_spawn=8, ai_next_plan=0, ai_tactic='capture')
 
 def dist(a,b): return math.hypot(a['x']-b['x'],a['y']-b['y'])
@@ -115,7 +123,7 @@ def ai_step(r):
             # Alternating economy and combat choices produces small and large pushes.
             preferred=('recon','scout','heavy','scout','bomber','medic')[int(r['elapsed']//10)%6]
             kind=preferred if preferred in affordable else affordable[0]
-            r['credits'][2]-=COSTS[kind];r['units'].append(unit('third',kind,520,160))
+            r['credits'][2]-=COSTS[kind]; b=r['bases'][2]; r['units'].append(unit('third',kind,b['x']+20,b['y']+85))
             r['ai_next_plan']=r['elapsed']
         r['ai_next_spawn']=r['elapsed']+8+secrets.randbelow(9)
 
@@ -214,18 +222,20 @@ class Handler(SimpleHTTPRequestHandler):
                     while code in rooms: code=secrets.token_hex(3).upper()
                     mode=data.get('mode','ffa')
                     if mode not in ('ffa','team','coop'): raise ValueError()
-                    r=rooms[code]=new_room(mode); return self.response({'code':code,'token':r['tokens'][0],'team':'ally','mode':mode})
+                    map_id=data.get('map','valley'); weather=data.get('weather','clear')
+                    if not isinstance(map_id,str) or map_id not in MAPS or not isinstance(weather,str) or weather not in WEATHER: raise ValueError()
+                    r=rooms[code]=new_room(mode,map_id,weather); return self.response({'code':code,'token':r['tokens'][0],'team':'ally','mode':mode,'map':map_id,'weather':weather})
                 code=str(data.get('code','')).upper(); r=rooms.get(code)
                 if not r: return self.response({'error':'Кімнату не знайдено'},404)
                 if self.path=='/api/join':
                     if all(r['tokens']): return self.response({'error':'У кімнаті вже три гравці'},409)
                     index=r['tokens'].index(None); r['tokens'][index]=secrets.token_urlsafe(24); r['last']=time.monotonic(); r['touched']=r['last']
-                    return self.response({'code':code,'token':r['tokens'][index],'team':['ally','enemy','third'][index],'mode':r['mode']})
+                    return self.response({'code':code,'token':r['tokens'][index],'team':['ally','enemy','third'][index],'mode':r['mode'],'map':r['map_id'],'weather':r['weather']})
                 token=data.get('token')
                 if not isinstance(token,str) or token=='AI' or token not in r['tokens']: return self.response({'error':'Немає доступу до кімнати'},403)
                 index=r['tokens'].index(token); team=['ally','enemy','third'][index]; r['touched']=time.monotonic()
                 if self.path=='/api/state':
-                    return self.response({'units':r['units'],'bases':r['bases'],'points':r['points'],'turrets':r['turrets'],'mode':r['mode'],'events':r['events'],'credits':r['credits'][index],'level':r['levels'][index], 'elapsed':r['elapsed'],'ready':all(r['tokens']),'players':sum(bool(t) and t!='AI' for t in r['tokens']),'winner':r['winner']})
+                    return self.response({'units':r['units'],'bases':r['bases'],'points':r['points'],'turrets':r['turrets'],'mode':r['mode'],'map':r['map_id'],'weather':r['weather'],'events':r['events'],'credits':r['credits'][index],'level':r['levels'][index], 'elapsed':r['elapsed'],'ready':all(r['tokens']),'players':sum(bool(t) and t!='AI' for t in r['tokens']),'winner':r['winner']})
                 if self.path!='/api/command': return self.response({'error':'Невідомий запит'},404)
                 if not all(r['tokens']) or r['winner'] or r['bases'][index]['hp']<=0: return self.response({'error':'Бій не активний або базу знищено'},409)
                 action=data.get('action'); own=[u for u in r['units'] if u['team']==team]
@@ -245,7 +255,7 @@ class Handler(SimpleHTTPRequestHandler):
                     if kind not in COSTS or type(variant) is not int or not 1<=variant<=AVAILABLE[kind]: raise ValueError()
                     cost=COSTS[kind]+15*(variant-1)
                     if r['credits'][index]<cost or len(own)>=20: return self.response({'error':'Недостатньо кредитів або досягнуто ліміту'},400)
-                    r['credits'][index]-=cost; x,y=[(230,520),(870,180),(480,150)][index]; r['units'].append(unit(team,kind,x+secrets.randbelow(40),y+secrets.randbelow(40),variant))
+                    r['credits'][index]-=cost; base=r['bases'][index]; dx,dy=[(70,20),(-80,30),(-20,75)][index]; x=max(20,min(1040,base['x']+dx)); y=max(20,min(590,base['y']+dy)); r['units'].append(unit(team,kind,x+secrets.randbelow(40),y+secrets.randbelow(40),variant))
                 elif action=='unit_upgrade':
                     uid=data.get('id'); target=next((u for u in own if u['id']==uid),None)
                     if target is None: return self.response({'error':'Оберіть власний дрон'},400)

@@ -51,6 +51,18 @@ assert(storage.data['drone-command-save-v1'],'new game saves to browser storage'
 vm.runInContext('credits=321; saveSolo();',context);
 el('continueGame').onclick();
 assert.equal(vm.runInContext('credits',context),321,'continue restores saved credits');
+el('soloMap').value='desert';el('soloMap').onchange();el('soloWeather').value='rain';el('soloWeather').onchange();
+el('newGame').onclick();
+assert.equal(vm.runInContext('activeMap',context),'desert');
+assert.equal(vm.runInContext('activeWeather',context),'rain');
+assert.equal(vm.runInContext('bases[0].x',context),135,'selected map determines base positions');
+vm.runInContext('saveSolo()',context);el('soloMap').value='winter';el('soloMap').onchange();el('continueGame').onclick();
+assert.equal(vm.runInContext('activeMap',context),'desert','saved map is restored');
+assert.equal(vm.runInContext('activeWeather',context),'rain','saved weather is restored');
+el('graphicsQuality').value='low';el('graphicsQuality').onchange();
+assert.equal(vm.runInContext('canvasFit(400,800,3).pixelsWide',context),400,'low-quality pixel cap');
+vm.runInContext('animationTime=2;draw()',context);el('graphicsQuality').value='high';el('graphicsQuality').onchange();
+
 vm.runInContext('changeZoom(2);',context);
 assert.equal(el('zoomLevel').textContent,'200%');
 const mapped=vm.runInContext('pos({clientX:300,clientY:300})',context);
