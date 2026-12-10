@@ -113,7 +113,17 @@ class MechanicsTest(unittest.TestCase):
             self.assertEqual(post('second','resume_build',builder_id=builder['id'],target_id=h['construction_id']),400)
             self.assertEqual(post(first,'resume_build',builder_id=builder['id'],target_id=h['construction_id']),200)
             game.advance_construction(r,1);self.assertEqual(h['build_remaining'],0)
-            self.assertEqual(post(first,'build',kind='scout',variant=1),200)
+            route=[{'x':320,'y':540},{'x':390,'y':500}]
+            self.assertEqual(post('second','set_rally',kind='hangar',building_id=h['construction_id'],points=route),400)
+            self.assertEqual(post(first,'set_rally',kind='hangar',building_id=h['construction_id'],points=route*6),400)
+            self.assertEqual(post(first,'set_rally',kind='hangar',building_id=h['construction_id'],points=[{'x':True,'y':2}]),400)
+            self.assertEqual(post(first,'set_rally',kind='hangar',building_id=h['construction_id'],points=route),200)
+            self.assertEqual(post(first,'build',kind='scout',variant=1,hangar_id=h['construction_id']),200)
+            scout=r['units'][-1];self.assertEqual(scout['order'],route[0]);self.assertEqual(scout['waypoints'],route[1:])
+            self.assertEqual(post(first,'move',ids=[scout['id']],x=100,y=200),200);self.assertEqual(scout['waypoints'],[])
+            self.assertEqual(post(first,'set_rally',kind='base',building_id='ally',points=route),200)
+            self.assertEqual(post('second','set_rally',kind='base',building_id='ally',points=route),400)
+            self.assertEqual(post(first,'build_05'),200); self.assertEqual(r['units'][-1]['order'],route[0])
             r['bases'][0]['hp']=0; r['last']=time.monotonic()-.05;game.tick(r)
             self.assertFalse(r['winner']);self.assertTrue(any(u['id']==builder['id'] for u in r['units']))
             self.assertEqual(post(first,'place_structure',builder_id=builder['id'],kind='base',x=builder['x']-90,y=builder['y']-70,angle=180),200)
@@ -126,6 +136,25 @@ class MechanicsTest(unittest.TestCase):
             self.assertEqual(post(first,'build_05'),409,'eliminated player cannot command')
         finally:
             server.shutdown();server.server_close();thread.join();del game.rooms['BUILD1']
+
+    def test_rally_routes_validate_copy_and_follow_in_order(self):
+        r=game.new_room('ffa');r['tokens'][1:]=['second','third'];r['credits'][0]=2000
+        path=[{'x':220,'y':540},{'x':250,'y':540},{'x':280,'y':540}]
+        game.set_rally(r,'ally','base','ally',path);game.launch_builder(r,'ally');u=r['units'][-1]
+        self.assertEqual(u['order'],path[0]);self.assertEqual(u['waypoints'],path[1:])
+        path[1]['x']=999;self.assertEqual(u['waypoints'][0]['x'],250)
+        for expected in [250,280,None]:
+            u['x']=u['order']['x'];u['y']=u['order']['y'];r['last']=time.monotonic()-.05;game.tick(r)
+            self.assertEqual(u['order']['x'] if u['order'] else None,expected)
+        with self.assertRaises(ValueError):game.set_rally(r,'enemy','base','ally',[])
+        for bad in ([{'x':float('nan'),'y':1}],[{'x':-1,'y':0}],[{'x':0,'y':651}],[{'x':True,'y':0}],['bad'],[{'x':1,'y':1}]*11):
+            with self.assertRaises(ValueError):game.set_rally(r,'ally','base','ally',bad)
+        game.set_rally(r,'ally','base','ally',[]);self.assertEqual(r['bases'][0]['rally'],[])
+        p=r['points'][0];p['owner']='ally';game.set_rally(r,'ally','point',0,[{'x':1,'y':2}]);self.assertEqual(p['rally'][0]['x'],1)
+        with self.assertRaises(ValueError):game.set_rally(r,'enemy','point',0,[])
+        r['credits'][0]=2000;game.manage_point(r,'ally',0,'point_fortify');t=r['turrets'][0]
+        game.set_rally(r,'ally','turret',t['route_id'],[{'x':1,'y':2}]);self.assertEqual(len(t['rally']),1)
+        with self.assertRaises(ValueError):game.set_rally(r,'enemy','turret',t['route_id'],[])
 
     def test_worker_orbit_pause_resume_and_authorization(self):
         r=game.new_room('ffa'); r['tokens'][1:]=['second','third']; r['credits'][0]=2000
