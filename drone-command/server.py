@@ -62,7 +62,7 @@ def launch_builder(r, team):
     r['units'].append(unit(team,'medic',max(20,min(1080,b['x']+60)),max(20,min(630,b['y']+50)),5))
 
 def place_structure(r,team,builder_id,kind,x,y,angle):
-    if kind not in ('base','hangar') or type(angle) is not int or angle not in (0,90,180,270): raise ValueError('Некоректна будівля')
+    if kind not in ('base','hangar') or type(angle) is not int or not 0<=angle<360: raise ValueError('Некоректна будівля')
     if isinstance(x,bool) or isinstance(y,bool) or not isinstance(x,(int,float)) or not isinstance(y,(int,float)) or not math.isfinite(x) or not math.isfinite(y): raise ValueError('Некоректне місце')
     builder=next((u for u in r['units'] if u['id']==builder_id and u['team']==team and u['type']=='medic' and u['variant']==5 and u['hp']>0),None)
     if not builder or not(60<=x<=1040 and 60<=y<=590) or dist(builder,{'x':x,'y':y})>180: raise ValueError('Потрібен власний дрон 05 поблизу')
@@ -71,12 +71,38 @@ def place_structure(r,team,builder_id,kind,x,y,angle):
     if r['credits'][TEAMS.index(team)]<cost: raise ValueError('Недостатньо кредитів')
     if any(dist(o,{'x':x,'y':y})<100 for o in r['bases']+r['hangars'] if o['hp']>0) or any(dist(o,{'x':x,'y':y})<100 for o in r['points']): raise ValueError('Місце зайнято')
     r['credits'][TEAMS.index(team)]-=cost
-    if kind=='base': b.update(x=x,y=y,hp=b['max'],angle=angle,build_remaining=25.0,build_total=25.0)
-    else: r['hangars'].append(dict(team=team,x=x,y=y,hp=400,max=400,angle=angle,build_remaining=15.0,build_total=15.0))
+    if kind=='base':
+        b.update(x=x,y=y,hp=b['max'],angle=angle,build_remaining=25.0,build_total=25.0,construction_id='base:'+team,build_active=False); target=b
+    else:
+        target=dict(team=team,x=x,y=y,hp=400,max=400,angle=angle,build_remaining=15.0,build_total=15.0,construction_id='hangar:'+secrets.token_hex(8),build_active=False); r['hangars'].append(target)
+    assign_builder(r,team,builder_id,target['construction_id'])
+
+def assign_builder(r,team,builder_id,target_id):
+    if not isinstance(builder_id,str) or not isinstance(target_id,str): raise ValueError('Некоректний запит')
+    u=next((u for u in r['units'] if u['id']==builder_id and u['team']==team and u['type']=='medic' and u['variant']==5 and u['hp']>0),None)
+    target=next((b for b in r['bases']+r['hangars'] if b.get('construction_id')==target_id and b['team']==team and b['hp']>0 and b.get('build_remaining',0)>0),None)
+    if not u or not target: raise ValueError('Оберіть свій дрон 05 та незавершену будівлю')
+    u['build_target']=target_id; u['order']=None; u['guard']=None
+
+def construction_target(r,u):
+    return next((b for b in r['bases']+r['hangars'] if b.get('construction_id')==u.get('build_target') and u.get('build_target') and b['team']==u['team'] and b['hp']>0 and b.get('build_remaining',0)>0),None)
+
+def fly_construction(u,target,dt):
+    dx=u['x']-target['x']; dy=u['y']-target['y']; d=math.hypot(dx,dy); a=math.atan2(dy,dx) if d>0.001 else 0.0
+    if abs(d-55)>5:
+        x=target['x']+math.cos(a)*55; y=target['y']+math.sin(a)*55
+    else:
+        a+=min(1.0,u['speed']/55)*dt; x=target['x']+math.cos(a)*55; y=target['y']+math.sin(a)*55
+    dx=x-u['x'];dy=y-u['y'];length=math.hypot(dx,dy)
+    if length>0:
+        step=min(length,u['speed']*dt);u['x']+=dx/length*step;u['y']+=dy/length*step;u['fuel']=max(0,u['fuel']-step*.25);u['moving']=step>0;u['facing']=math.atan2(dy,dx)
 
 def advance_construction(r,dt):
     for b in r['bases']+r['hangars']:
-        if b['hp']>0 and b.get('build_remaining',0)>0: b['build_remaining']=max(0,b['build_remaining']-dt)
+        if b['hp']<=0 or b.get('build_remaining',0)<=0: continue
+        active=any(u.get('build_target')==b.get('construction_id') and b.get('construction_id') and u['team']==b['team'] and u['hp']>0 and u['fuel']>0 and 45<=dist(u,b)<=65 for u in r['units'])
+        b['build_active']=bool(active)
+        if active: b['build_remaining']=max(0,b['build_remaining']-dt)
 
 def update_points(r, dt):
     """Capture requires 60 seconds with an uncontested drone in range.
@@ -139,7 +165,7 @@ def manage_point(r, team, point_index, action):
 
 def plan_ai(r):
     """Third faction in co-op uses normal credits and prioritizes capture."""
-    team = 'third'; own = [u for u in r['units'] if u['team'] == team and u['hp'] > 0]
+    team = 'third'; own = [u for u in r['units'] if u['team'] == team and u['hp'] > 0 and not construction_target(r,u)]
     for i,p in enumerate(r['points']):
         if p['owner']==team and p.get('hp',300)<150 and r['credits'][2]>=100:
             manage_point(r,team,i,'point_repair'); break
@@ -200,7 +226,7 @@ def ai_step(r):
 def tick(r):
     now=time.monotonic(); dt=min(now-r['last'], .2); r['last']=now
     if not all(r['tokens']) or r['winner']: return
-    r['elapsed']+=dt; r['income']+=dt; advance_construction(r,dt)
+    r['elapsed']+=dt; r['income']+=dt
     r['events']=[e for e in r['events'] if r['elapsed']-e['time']<2]
     update_points(r, dt)
     while r['income']>=5:
@@ -214,13 +240,17 @@ def tick(r):
         home=next(b for b in r['bases'] if b['team']==u['team'])
         if home['hp']>0 and home.get('build_remaining',0)<=0 and dist(u,home)<90: u['fuel']=min(u['max_fuel'],u['fuel']+180*dt)
         if u['fuel']<=0:
-            u['order']=None
+            u['order']=None; u['build_target']=None
             if home['hp']<=0 or home.get('build_remaining',0)>0: continue
             d=dist(u,home)
             if d>65:
                 step=min(d-65,u['speed']*dt); u['moving']=step>0; u['facing']=math.atan2(home['y']-u['y'],home['x']-u['x']); u['x']+=(home['x']-u['x'])/d*step; u['y']+=(home['y']-u['y'])/d*step
             else: u['fuel']=min(u['max_fuel'],u['fuel']+180*dt)
             continue
+        target=construction_target(r,u)
+        if target:
+            fly_construction(u,target,dt); continue
+        elif u.get('build_target'): u['build_target']=None
         guard=u.get('guard'); guard_target=None
         if guard:
             threats=[v for v in r['units'] if v['hp']>0 and not allied(r,u['team'],v['team']) and dist(v,guard)<=guard['radius']]
@@ -249,6 +279,7 @@ def tick(r):
             if length>6:
                 step=min(length,u['speed']*dt); u['moving']=step>0; u['facing']=math.atan2(dy,dx); u['x']+=dx/length*step; u['y']+=dy/length*step; u['fuel']=max(0,u['fuel']-step)
             elif u['order']: u['order']=None
+    advance_construction(r,dt)
     for t in r['turrets']:
         t['cool']-=dt
         enemies=[u for u in r['units'] if not allied(r,t['team'],u['team']) and u['hp']>0 and dist(t,u)<155]
@@ -316,18 +347,21 @@ class Handler(SimpleHTTPRequestHandler):
                     ids=data.get('ids',[]); x=float(data['x']); y=float(data['y'])
                     if not isinstance(ids,list) or len(ids)>20 or not math.isfinite(x) or not math.isfinite(y): raise ValueError()
                     for i,u in enumerate(v for v in own if v['id'] in ids):
-                        u['guard']=None; u['order']={'x':max(20,min(1080,x+(i%4-1.5)*28)),'y':max(20,min(630,y+(i//4)*28))}
+                        u['build_target']=None; u['facing']=math.atan2(y-u['y'],x-u['x']); u['guard']=None; u['order']={'x':max(20,min(1080,x+(i%4-1.5)*28)),'y':max(20,min(630,y+(i//4)*28))}
                 elif action=='guard':
                     ids=data.get('ids',[]); x=float(data['x']); y=float(data['y'])
                     if not isinstance(ids,list) or len(ids)>20 or not math.isfinite(x) or not math.isfinite(y): raise ValueError()
                     x=max(20,min(1080,x)); y=max(20,min(630,y))
                     for u in own:
-                        if u['id'] in ids: u['guard']={'x':x,'y':y,'radius':u['range']+65}; u['order']=None
+                        if u['id'] in ids: u['build_target']=None; u['guard']={'x':x,'y':y,'radius':u['range']+65}; u['order']=None
                 elif action=='build_05':
                     try: launch_builder(r,team)
                     except ValueError as e: return self.response({'error':str(e)},400)
                 elif action=='place_structure':
                     try: place_structure(r,team,data.get('builder_id'),data.get('kind'),data.get('x'),data.get('y'),data.get('angle'))
+                    except ValueError as e: return self.response({'error':str(e)},400)
+                elif action=='resume_build':
+                    try: assign_builder(r,team,data.get('builder_id'),data.get('target_id'))
                     except ValueError as e: return self.response({'error':str(e)},400)
                 elif action=='build':
                     kind=data.get('kind'); variant=data.get('variant',1)

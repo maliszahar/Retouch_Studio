@@ -108,6 +108,10 @@ class MechanicsTest(unittest.TestCase):
             self.assertEqual((h['angle'],h['build_remaining']),(90,15))
             self.assertEqual(post(first,'build',kind='scout',variant=1),400,'must finish construction')
             game.advance_construction(r,14);self.assertGreater(h['build_remaining'],0)
+            self.assertEqual(post(first,'move',ids=[builder['id']],x=450,y=450),200); self.assertIsNone(builder.get('build_target'))
+            paused=h['build_remaining'];game.advance_construction(r,2);self.assertEqual(h['build_remaining'],paused)
+            self.assertEqual(post('second','resume_build',builder_id=builder['id'],target_id=h['construction_id']),400)
+            self.assertEqual(post(first,'resume_build',builder_id=builder['id'],target_id=h['construction_id']),200)
             game.advance_construction(r,1);self.assertEqual(h['build_remaining'],0)
             self.assertEqual(post(first,'build',kind='scout',variant=1),200)
             r['bases'][0]['hp']=0; r['last']=time.monotonic()-.05;game.tick(r)
@@ -116,12 +120,35 @@ class MechanicsTest(unittest.TestCase):
             self.assertEqual(r['bases'][0]['build_remaining'],25);self.assertEqual(r['bases'][0]['angle'],180)
             self.assertEqual(post(first,'build_05'),400,'HQ cannot produce while unfinished')
             self.assertEqual(post(first,'place_structure',builder_id=builder['id'],kind='base',x=builder['x'],y=builder['y'],angle=0),400)
-            game.advance_construction(r,25); self.assertEqual(r['bases'][0]['build_remaining'],0)
+            builder['x']=r['bases'][0]['x']+55; builder['y']=r['bases'][0]['y'];game.advance_construction(r,25); self.assertEqual(r['bases'][0]['build_remaining'],0)
             self.assertEqual(post(first,'build_05'),200)
             r['bases'][0]['hp']=0;r['units']=[u for u in r['units'] if u['team']!='ally'];r['last']=time.monotonic()-.05;game.tick(r)
             self.assertEqual(post(first,'build_05'),409,'eliminated player cannot command')
         finally:
             server.shutdown();server.server_close();thread.join();del game.rooms['BUILD1']
+
+    def test_worker_orbit_pause_resume_and_authorization(self):
+        r=game.new_room('ffa'); r['tokens'][1:]=['second','third']; r['credits'][0]=2000
+        game.launch_builder(r,'ally'); u=r['units'][-1]; game.place_structure(r,'ally',u['id'],'hangar',300,540,37); h=r['hangars'][0]
+        self.assertEqual(h['angle'],37); self.assertEqual(u['build_target'],h['construction_id'])
+        game.advance_construction(r,1); self.assertEqual(h['build_remaining'],15,'approaching worker does not build remotely')
+        for _ in range(60): game.fly_construction(u,h,.05); game.advance_construction(r,.05)
+        self.assertLess(h['build_remaining'],15); before=h['build_remaining']
+        oldx,oldy=u['x'],u['y'];game.fly_construction(u,h,.05);self.assertAlmostEqual(u['facing'],game.math.atan2(u['y']-oldy,u['x']-oldx))
+        u['build_target']=None;game.advance_construction(r,5);self.assertEqual(h['build_remaining'],before)
+        with self.assertRaises(ValueError): game.assign_builder(r,'enemy',u['id'],h['construction_id'])
+        with self.assertRaises(ValueError): game.assign_builder(r,'ally',u['id'],'invalid')
+        game.assign_builder(r,'ally',u['id'],h['construction_id']);game.advance_construction(r,1);self.assertLess(h['build_remaining'],before)
+        u['hp']=0;before=h['build_remaining'];game.advance_construction(r,3);self.assertEqual(h['build_remaining'],before)
+
+    def test_full_hq_build_does_not_exhaust_fuel(self):
+        r=game.new_room('ffa');r['credits'][0]=2000;game.launch_builder(r,'ally');u=r['units'][-1]
+        r['bases'][0]['hp']=0;game.place_structure(r,'ally',u['id'],'base',u['x']+120,u['y']-30,123);h=r['bases'][0]
+        for _ in range(600):
+            game.fly_construction(u,h,.05);game.advance_construction(r,.05)
+            if h['build_remaining']<=0: break
+        self.assertEqual(h['build_remaining'],0);self.assertGreater(u['fuel'],0)
+        self.assertEqual(h['angle'],123)
 
     def test_variant_stats_and_armor(self):
         for kind in game.STATS:

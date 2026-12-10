@@ -223,3 +223,20 @@ vm.runInContext(`net=null;battleSlots=null;playerSlot=0;activeMap='valley';baseC
 assert.equal(el('constructionControls').hidden,false,'LAN player can select their own builder');el('placeHangar').onclick();vm.runInContext('placeBuilding({x:500,y:400})',context);
 assert.equal(context.sent[0].action,'place_structure');assert.equal(context.sent[0].builder_id,'builder-id');assert.equal(context.sent[0].kind,'hangar');el('baseBuild05').onclick();assert.equal(context.sent[1].action,'build_05');
 console.log('LAN construction controls target the correct player: OK');
+// Press, drag, release to rotate; construction pauses when ordered away and resumes on click.
+vm.runInContext(`net=null;battleSlots=null;playerSlot=0;activeMap='valley';baseCount=2;init();playMode='solo';credits=2000;botStates={};units=[];let worker=makeUnit('ally','medic',210,540,5);units.push(worker);selected=[worker];updateUI()`,context);
+el('placeHangar').onclick();let sx=100+300/1100*400,sy=100+540/650*400;
+let press={clientX:sx,clientY:sy,button:0,pointerType:'mouse',pointerId:12,preventDefault:noop};canvas.handlers.pointerdown(press);
+assert.equal(vm.runInContext('hangars.length',context),0,'placement waits for release');
+canvas.handlers.pointermove({...press,clientX:sx+30});assert.equal(vm.runInContext('buildAngle',context),90);
+canvas.handlers.pointerup({...press,clientX:sx+30});assert.equal(vm.runInContext('hangars.length',context),1);assert.equal(vm.runInContext('hangars[0].angle',context),90);
+vm.runInContext(`for(let i=0;i<60;i++)update(.05)`,context);let remaining=vm.runInContext('hangars[0].build_remaining',context);assert(remaining<15,'builder arrives and works');
+let oldX=vm.runInContext('units[0].x',context),oldY=vm.runInContext('units[0].y',context);vm.runInContext('update(.05)',context);let dx=vm.runInContext('units[0].x',context)-oldX,dy=vm.runInContext('units[0].y',context)-oldY;assert(Math.abs(vm.runInContext('units[0].facing',context)-Math.atan2(dy,dx))<1e-8,'builder faces its orbital movement');
+let away={...press,clientX:100+100/1100*400,clientY:100+300/650*400,button:2};canvas.handlers.pointerdown(away);
+assert.equal(vm.runInContext('units[0].build_target',context),null);remaining=vm.runInContext('hangars[0].build_remaining',context);vm.runInContext('for(let i=0;i<30;i++)update(.05)',context);assert.equal(vm.runInContext('hangars[0].build_remaining',context),remaining,'site pauses when worker leaves');
+canvas.handlers.pointerdown(press);assert(vm.runInContext('!!units[0].build_target',context),'click unfinished site assigns worker');vm.runInContext('for(let i=0;i<160;i++)update(.05)',context);assert(vm.runInContext('hangars[0].build_remaining',context)<remaining,'construction resumes after worker returns');
+assert(Math.abs(vm.runInContext("spriteFrontAngle({type:'scout',variant:1})",context)-Math.PI/2)<1e-8);assert(Math.abs(vm.runInContext("spriteFrontAngle({type:'medic',variant:5})",context)-Math.PI/2)<1e-8);
+console.log('Drag rotation, worker orbit, pause/resume and forward facing: OK');
+vm.runInContext(`net={team:'enemy',mode:'ffa'};globalThis.sent=[];command=(action,data={})=>{sent.push({action,...data})};gameOver=false;selected=[makeUnit('enemy','medic',300,300,5)];selected[0].id='own-builder';hangars=[{team:'enemy',x:350,y:350,hp:400,max:400,build_remaining:7,build_total:15,construction_id:'hangar:site'}]`,context);
+assert(vm.runInContext('resumeAt({x:350,y:350})',context));assert.equal(context.sent[0].action,'resume_build');assert.equal(context.sent[0].builder_id,'own-builder');assert.equal(context.sent[0].target_id,'hangar:site');
+console.log('LAN unfinished-site resume command: OK');
