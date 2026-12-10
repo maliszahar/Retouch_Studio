@@ -139,10 +139,12 @@ el('battleDifficulty').value='hard';el('saveScheme').onclick();el('battleMap').v
 assert.equal(el('battleMap').value,'donetsk');assert.equal(el('battleDifficulty').value,'hard');
 assert.equal(vm.runInContext('setupSlots[6]',context),'ukraine');el('battleStart').onclick();
 assert.equal(vm.runInContext('W',context),2200);assert.equal(vm.runInContext('H',context),1300);
+vm.runInContext('selected=[units[0]];setGuard({x:1800,y:1000})',context);assert.equal(vm.runInContext('selected[0].guard.x',context),1800);assert.equal(vm.runInContext('selected[0].guard.y',context),1000);
 assert.equal(vm.runInContext('playerSlot',context),6);assert.equal(vm.runInContext("bases[0].team",context),'ally');
 assert.equal(vm.runInContext('bases[0].x',context),1470);assert(vm.runInContext("alliedTeams('ally',teamAtSlot(0)) && !alliedTeams('ally',teamAtSlot(3))",context));
 assert.equal(el('briefing').hidden,false);assert(el('briefingName').textContent.includes('Донецька'));el('skipBriefing').onclick();assert.equal(vm.runInContext('briefingActive',context),false);
-vm.runInContext('credits=543;saveSolo();bases=[];credits=0',context);el('continueGame').onclick();assert.equal(vm.runInContext('credits',context),543);assert.equal(vm.runInContext('playerSlot',context),6);assert.equal(vm.runInContext('battleDifficulty',context),'hard');
+vm.runInContext('credits=543;saveSolo();bases=[];credits=0',context);el('continueGame').onclick();assert.equal(vm.runInContext('credits',context),543);vm.runInContext('selected=[units[0]];setGuard({x:1800,y:1000})',context);assert.equal(vm.runInContext('selected[0].guard.x',context),1800);assert.equal(vm.runInContext('selected[0].guard.y',context),1000);
+assert.equal(vm.runInContext('playerSlot',context),6);assert.equal(vm.runInContext('battleDifficulty',context),'hard');
 vm.runInContext("elapsed=5;lastIncome=0;for(const team of Object.keys(botStates))hangars.push({team,x:1000,y:500,hp:400,max:400});const before=botStates[teamAtSlot(3)].credits;update(0);globalThis.income=botStates[teamAtSlot(3)].credits-before",context);assert.equal(context.income,40);
 el('newGame').onclick();assert.equal(vm.runInContext('W',context),1100);
 console.log('Region, large field, player position, difficulty and scheme: OK');
