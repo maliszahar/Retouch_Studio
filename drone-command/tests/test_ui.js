@@ -255,7 +255,7 @@ vm.runInContext(`net=null;battleSlots=null;playerSlot=0;activeMap='valley';baseC
 let ghostImages=[],ghostRotations=[],ghostText=[];drawing.drawImage=(...args)=>ghostImages.push({image:args[0],alpha:drawing.globalAlpha,args});drawing.rotate=a=>ghostRotations.push(a);drawing.fillText=(...args)=>ghostText.push(args);
 vm.runInContext("drawBuildingPreview({x:300,y:540},'base',270)",context);
 assert(ghostImages.some(x=>x.image===vm.runInContext('ukraineHQ',context)&&x.alpha===.58),'ghost shows translucent HQ artwork');assert(ghostRotations.some(x=>Math.abs(x-1.5*Math.PI)<1e-8),'art and entrance rotate together');assert(ghostText.some(x=>x[0]==='ПЕРЕД'&&x[2]>41),'front marker at entrance below building');
-ghostText=[];vm.runInContext("drawBuildingPreview({x:300,y:540},'hangar',0)",context);assert(ghostText.some(x=>x[0]==='АНГАР'),'hangar preview uses its normal artwork');assert(ghostText.some(x=>x[0]==='ПЕРЕД'&&x[2]>28));
+ghostText=[];ghostImages=[];vm.runInContext("drawBuildingPreview({x:300,y:540},'hangar',0)",context);assert(ghostImages.some(x=>x.image===vm.runInContext('ukraineHangar',context)&&x.alpha===.58),'hangar preview uses transparent Ukrainian artwork');assert(ghostText.some(x=>x[0]==='ПЕРЕД'&&x[2]>28));
 assert.equal(vm.runInContext("constructionError({x:300,y:540},'hangar')",context),null);vm.runInContext('points.push({x:300,y:540})',context);assert(vm.runInContext("!!constructionError({x:300,y:540},'hangar')",context),'blocked locations shown invalid');vm.runInContext('points.pop()',context);
 // A different pointer cannot rotate or release the anchored placement; cancellation never builds.
 el('placeHangar').onclick();let finger={clientX:100+300/1100*400,clientY:100+540/650*400,button:0,pointerType:'touch',pointerId:71,preventDefault:noop};canvas.handlers.pointerdown(finger);assert.equal(vm.runInContext('hangars.length',context),0);let anchor=vm.runInContext('JSON.stringify(buildAim)',context);
@@ -264,6 +264,17 @@ canvas.handlers.pointermove({...finger,clientY:finger.clientY+30});assert.equal(
 // LAN sends one placement on release with the angle shown in the preview, not on press.
 vm.runInContext(`net={team:'enemy',mode:'ffa'};playMode='solo';gameOver=false;credits=2000;points=[];hangars=[];sent=[];selected=[makeUnit('enemy','medic',400,400,5)];selected[0].id='lan-worker';updateUI()`,context);el('placeHangar').onclick();let lanPress={clientX:100+500/1100*400,clientY:100+400/650*400,button:0,pointerType:'mouse',pointerId:80,preventDefault:noop};canvas.handlers.pointerdown(lanPress);assert.equal(context.sent.length,0);canvas.handlers.pointermove({...lanPress,clientX:lanPress.clientX+30});assert.equal(vm.runInContext('buildAngle',context),270);canvas.handlers.pointerup({...lanPress,clientX:lanPress.clientX+30});assert.equal(context.sent.length,1);assert.equal(context.sent[0].action,'place_structure');assert.equal(context.sent[0].angle,270);assert(Math.abs(context.sent[0].x-500)<1e-8);assert(Math.abs(context.sent[0].y-400)<1e-8);
 console.log('Transparent accurate building ghost, entrance direction, release and pointer cancellation: OK');
+// Ukrainian artwork is faction-based, not merely “my team”, and is reused by the placement ghost.
+vm.runInContext(`net=null;battleSlots=null;playerSlot=0`,context);
+assert(vm.runInContext("isUkraineHangar('ally')",context));assert(!vm.runInContext("isUkraineHangar('enemy')",context));
+vm.runInContext(`battleSlots=['russia','ukraine','poland'];playerSlot=1`,context);
+assert(vm.runInContext("isUkraineHangar('ally')",context));assert(!vm.runInContext("isUkraineHangar('enemy')",context));
+vm.runInContext(`net={team:'enemy',mode:'ffa'};battleSlots=null`,context);
+assert(vm.runInContext("isUkraineHangar('ally')",context),'other LAN players see Ukraine faction art');assert(!vm.runInContext("isUkraineHangar('enemy')",context),'non-Ukrainian LAN player keeps generic hangar');
+ghostImages=[];vm.runInContext("drawHangarArt({team:'ally'})",context);assert(ghostImages.some(x=>x.image===vm.runInContext('ukraineHangar',context)),'built Ukrainian hangar uses asset');
+ghostImages=[];ghostText=[];vm.runInContext("drawHangarArt({team:'enemy'})",context);assert.equal(ghostImages.length,0);assert(ghostText.some(x=>x[0]==='АНГАР'));
+vm.runInContext("ukraineHangar.complete=false",context);ghostImages=[];ghostText=[];vm.runInContext("drawHangarArt({team:'ally'})",context);assert.equal(ghostImages.length,0);assert(ghostText.some(x=>x[0]==='АНГАР'),'fallback while art loads');vm.runInContext('ukraineHangar.complete=true',context);
+console.log('Ukrainian flagged hangar by faction, LAN and fallback: OK');
 (async()=>{
 vm.runInContext(`net=null;battleSlots=null;playerSlot=0;activeMap='valley';baseCount=2;init();playMode='solo';credits=3000;botStates={};units=[];points=[];hangars=[{team:'ally',x:300,y:500,hp:400,max:400,construction_id:'h-one'},{team:'ally',x:500,y:500,hp:400,max:400,construction_id:'h-two'}];`,context);
 const evt=(x,y,button=0,pointerType='mouse')=>({clientX:100+x/1100*400,clientY:100+y/650*400,button,pointerType,pointerId:90,preventDefault:noop});

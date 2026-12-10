@@ -19,6 +19,7 @@ function loadPreferences(){try{let p=JSON.parse(localStorage.getItem('drone-sett
 let preferences=loadPreferences(),activeMap=preferences.map,activeWeather=preferences.weather,renderQuality=preferences.quality;
 const russiaHQ=new Image();russiaHQ.src='assets/bases/russia-isolated.png';
 const ukraineHQ=new Image();ukraineHQ.src='assets/bases/ukraine-parliament.png';
+const ukraineHangar=new Image();ukraineHangar.src='assets/buildings/ukraine-hangar.png';
 const resourceImages=['gas-extraction','oil-pump','coal-mine'].map(id=>{let img=new Image();img.src='assets/resources/'+id+'.png';return img});
 const terrainImages={};for(const id of Object.keys(mapDefs)){let image=new Image();image.src='assets/terrain-'+(mapDefs[id].image||id)+'.jpg';terrainImages[id]=image}
 function savePreferences(){try{localStorage.setItem('drone-settings-v1',JSON.stringify(preferences))}catch(_){}}
@@ -212,11 +213,13 @@ function drawWelding(b){
  }
 }
 // The ghost uses the same artwork and scale as the finished structure.
-function drawHangarArt(h){ctx.fillStyle='#394c40';ctx.fillRect(-35,-28,70,56);ctx.strokeStyle=teamColor(h.team);ctx.lineWidth=3;ctx.strokeRect(-35,-28,70,56);ctx.fillStyle='#82958a';ctx.fillRect(-25,-18,50,30);ctx.fillStyle='#e4eee0';ctx.font='bold 9px Arial';ctx.textAlign='center';ctx.fillText('АНГАР',0,24)}
+// In LAN, 'ally' is the Ukrainian faction for every client, regardless of the local player.
+function isUkraineHangar(team){return net?team==='ally':(battleSlots?country(team)==='ukraine':team==='ally')}
+function drawHangarArt(h){if(isUkraineHangar(h.team)&&ukraineHangar.complete&&ukraineHangar.naturalWidth){ctx.drawImage(ukraineHangar,-39,-28,78,56);return}ctx.fillStyle='#394c40';ctx.fillRect(-35,-28,70,56);ctx.strokeStyle=teamColor(h.team);ctx.lineWidth=3;ctx.strokeRect(-35,-28,70,56);ctx.fillStyle='#82958a';ctx.fillRect(-25,-18,50,30);ctx.fillStyle='#e4eee0';ctx.font='bold 9px Arial';ctx.textAlign='center';ctx.fillText('АНГАР',0,24)}
 function drawBaseArt(b){let ally=isFriendly(b.team),c=teamColor(b.team);if(isUkraineBase(b))drawUkraineHQ(b);else if(((net&&net.mode==='coop'&&b.team==='third')||(!net&&((battleSlots&&country(b.team)==='russia')||(!battleSlots&&b.team==='enemy'))))&&russiaHQ.complete&&russiaHQ.naturalWidth)ctx.drawImage(russiaHQ,-60,-40,120,80);else{ctx.fillStyle=ally?'#63775a':'#765349';ctx.strokeStyle=c;ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(-48,-25);ctx.lineTo(0,-48);ctx.lineTo(48,-25);ctx.lineTo(48,25);ctx.lineTo(0,48);ctx.lineTo(-48,25);ctx.closePath();ctx.fill();ctx.stroke();ctx.fillStyle='#25342d';ctx.fillRect(-25,-25,50,50);ctx.strokeStyle=c;ctx.strokeRect(-25,-25,50,50);ctx.fillStyle=c;ctx.font='bold 28px Arial';ctx.textAlign='center';ctx.fillText(ally?'✥':'⌖',0,10)}}
 function constructionError(p,kind){const drone=selected.find(u=>u.team===myTeam()&&u.type==='medic'&&u.variant===5&&u.hp>0),b=bases.find(b=>b.team===myTeam()),cost=kind==='base'?500:300;if(!drone||distance(drone,p)>180||p.x<60||p.x>W-60||p.y<60||p.y>H-60)return 'ОБЕРІТЬ МІСЦЕ НА КАРТІ БІЛЯ ДРОНА 05';if(kind==='base'&&b.hp>0)return 'МОЖЛИВА ЛИШЕ ОДНА ВЛАСНА БАЗА';if(credits<cost)return 'НЕДОСТАТНЬО КРЕДИТІВ';if([...bases.filter(b=>b.hp>0),...hangars.filter(h=>h.hp>0),...points].some(o=>distance(o,p)<100))return 'МІСЦЕ ЗАЙНЯТО';return null}
 function drawBuildingPreview(p,kind,angle){
- const bad=!!constructionError(p,kind),team=myTeam(),size=kind==='base'?{w:120,h:82}:{w:70,h:56};ctx.save();ctx.translate(p.x,p.y);ctx.rotate(angle*Math.PI/180);
+ const bad=!!constructionError(p,kind),team=myTeam(),size=kind==='base'?{w:120,h:82}:{w:isUkraineHangar(team)?78:70,h:56};ctx.save();ctx.translate(p.x,p.y);ctx.rotate(angle*Math.PI/180);
  ctx.save();ctx.globalAlpha=.58;if(kind==='base')drawBaseArt({team,hp:1000,max:1000});else drawHangarArt({team});ctx.restore();
  ctx.strokeStyle=bad?'#ff756c':'#d8ffad';ctx.lineWidth=2;ctx.setLineDash([6,4]);ctx.strokeRect(-size.w/2,-size.h/2,size.w,size.h);ctx.setLineDash([]);
  // Buildings face their entrance at positive Y; this arrow rotates with the artwork.
