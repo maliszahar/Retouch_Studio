@@ -130,3 +130,21 @@ el('battleGame').onclick();el('previewSlots').children[1].onclick();el('slotRole
 el('battleMap').value='valley';let prevented=false;el('battleMap').handlers.wheel({deltaY:1,preventDefault(){prevented=true}});assert(prevented);assert.equal(el('battleMap').value,'desert');
 el('battleMap').value='grand';el('battleMap').onchange();for(let i=2;i<8;i++){el('previewSlots').children[i].onclick();el('slotRole').value=i%2?'russia':'poland';el('slotRole').onchange()}el('battleStart').onclick();assert.equal(vm.runInContext('bases.length',context),8);vm.runInContext('update(.1);draw();credits=777;saveSolo();credits=0;bases=[]',context);el('continueGame').onclick();assert.equal(vm.runInContext('bases.length',context),8);assert.equal(vm.runInContext('credits',context),777);
 console.log('Battle planner, alliances, victory and save: OK');
+// Large worlds, regional briefing, movable player and reusable schemes.
+el('battleGame').onclick();el('battleMap').value='donetsk';el('battleMap').onchange();
+el('previewSlots').children[6].onclick();el('slotRole').value='ukraine';el('slotRole').onchange();
+el('previewSlots').children[0].onclick();el('slotRole').value='usa';el('slotRole').onchange();
+el('previewSlots').children[3].onclick();el('slotRole').value='belarus';el('slotRole').onchange();
+el('battleDifficulty').value='hard';el('saveScheme').onclick();el('battleMap').value='valley';el('battleMap').onchange();el('loadScheme').onclick();
+assert.equal(el('battleMap').value,'donetsk');assert.equal(el('battleDifficulty').value,'hard');
+assert.equal(vm.runInContext('setupSlots[6]',context),'ukraine');el('battleStart').onclick();
+assert.equal(vm.runInContext('W',context),2200);assert.equal(vm.runInContext('H',context),1300);
+assert.equal(vm.runInContext('playerSlot',context),6);assert.equal(vm.runInContext("bases[0].team",context),'ally');
+assert.equal(vm.runInContext('bases[0].x',context),1470);assert(vm.runInContext("alliedTeams('ally',teamAtSlot(0)) && !alliedTeams('ally',teamAtSlot(3))",context));
+assert.equal(el('briefing').hidden,false);assert(el('briefingName').textContent.includes('Донецька'));el('skipBriefing').onclick();assert.equal(vm.runInContext('briefingActive',context),false);
+vm.runInContext('credits=543;saveSolo();bases=[];credits=0',context);el('continueGame').onclick();assert.equal(vm.runInContext('credits',context),543);assert.equal(vm.runInContext('playerSlot',context),6);assert.equal(vm.runInContext('battleDifficulty',context),'hard');
+vm.runInContext("elapsed=5;lastIncome=0;const before=botStates[teamAtSlot(3)].credits;update(0);globalThis.income=botStates[teamAtSlot(3)].credits-before",context);assert.equal(context.income,40);
+el('newGame').onclick();assert.equal(vm.runInContext('W',context),1100);
+console.log('Region, large field, player position, difficulty and scheme: OK');
+
+const html=fs.readFileSync(path.join(__dirname,'../index.html'),'utf8');for(const id of ['briefing','briefingRegion','briefingName','regionMarker','skipBriefing','saveScheme','loadScheme','battleDifficulty']) assert(html.includes('id="'+id+'"'),'missing UI element '+id);
