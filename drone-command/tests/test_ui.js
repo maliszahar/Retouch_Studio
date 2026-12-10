@@ -323,6 +323,17 @@ for(const id of ['battleMap','lanMap','soloMap']){const options=html.match(new R
 assert(html.includes('id="minimap"'));assert(html.includes('title="Охороняти:'));
 console.log('Donetsk-only map selection and live drone minimap visibility: OK');
 
+// Mouse camera controls also work during route editing without adding points.
+vm.runInContext(`net=null;activeMap='donetsk';battleSlots=null;baseCount=2;init();playMode='solo';zoom=3;camX=400;camY=200;units=[];hangars=[{team:'ally',x:500,y:350,hp:400,max:400,construction_id:'pan-route'}];beginRallyAt({x:500,y:350});`,context);
+let gameRect=el('game').getBoundingClientRect();
+let wheelAt={clientX:gameRect.left+gameRect.width*.6,clientY:gameRect.top+gameRect.height*.5,deltaY:-1,preventDefault:noop};
+let anchorBefore=vm.runInContext('pos',context)(wheelAt);canvas.handlers.wheel(wheelAt);let anchorAfter=vm.runInContext('pos',context)(wheelAt);assert(Math.abs(anchorBefore.x-anchorAfter.x)<1e-6&&Math.abs(anchorBefore.y-anchorAfter.y)<1e-6,'wheel zoom anchors world position under pointer');
+let beforePan=vm.runInContext('camX',context);let mousePan=(x,button)=>({clientX:x,clientY:250,button,pointerType:'mouse',pointerId:33,preventDefault:noop});canvas.handlers.pointerdown(mousePan(300,1));canvas.handlers.pointermove(mousePan(270,1));canvas.handlers.pointerup(mousePan(270,1));assert(vm.runInContext('camX',context)>beforePan,'middle button pans even when plotting');assert.equal(vm.runInContext('rallyEdit.points.length',context),0);
+let mini=el('minimap'),miniEvent=(x,y)=>({clientX:x,clientY:y,button:0,pointerType:'mouse',pointerId:34,preventDefault:noop,stopPropagation:noop});mini.handlers.pointerdown(miniEvent(300,300));assert(Math.abs(vm.runInContext('camX+W/(2*zoom)',context)-1100)<1e-6);assert(Math.abs(vm.runInContext('camY+H/(2*zoom)',context)-650)<1e-6);mini.handlers.pointermove(miniEvent(400,300));assert(vm.runInContext('camX+W/(2*zoom)',context)>1100);mini.handlers.pointerup(miniEvent(400,300));assert.equal(vm.runInContext('rallyEdit.points.length',context),0,'minimap never adds a route point');
+vm.runInContext('net={team:"ally",mode:"ffa"};camX=400;camY=200',context);mini.handlers.pointerdown(miniEvent(300,300));mini.handlers.pointerup(miniEvent(300,300));assert.equal(vm.runInContext('rallyEdit.points.length',context),0,'LAN route stays intact during camera navigation');vm.runInContext('net=null;cancelRally()',context);
+vm.runInContext('openBasePanel()',context);documentHandlers.pointerdown[0]({target:mini,button:0,pointerType:'mouse'});assert.equal(el('hangarDialog').hidden,false,'minimap navigation keeps panel open');documentHandlers.pointerdown[0]({target:canvas,button:1,pointerType:'mouse'});assert.equal(el('hangarDialog').hidden,false,'middle mouse camera navigation keeps panel open');documentHandlers.pointerdown[0]({target:canvas,button:0,pointerType:'mouse'});assert.equal(el('hangarDialog').hidden,true,'ordinary outside click still closes panel');
+console.log('Mouse zoom, pan and minimap navigation during solo and LAN routes: OK');
+
 (async()=>{
 vm.runInContext(`net=null;battleSlots=null;playerSlot=0;activeMap='valley';baseCount=2;init();playMode='solo';credits=3000;botStates={};units=[];points=[];hangars=[{team:'ally',x:300,y:500,hp:400,max:400,construction_id:'h-one'},{team:'ally',x:500,y:500,hp:400,max:400,construction_id:'h-two'}];`,context);
 const evt=(x,y,button=0,pointerType='mouse')=>({clientX:100+x/1100*400,clientY:100+y/650*400,button,pointerType,pointerId:90,preventDefault:noop});
