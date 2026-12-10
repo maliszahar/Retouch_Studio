@@ -39,7 +39,7 @@ def new_room(mode='ffa', map_id='valley', weather='clear'):
         unit('enemy','scout',bx-100,by+60),unit('enemy','scout',bx-55,by+120),unit('enemy','heavy',bx-30,by+65),
         unit('third','scout',cx-10,cy+45),unit('third','scout',cx+50,cy+55),unit('third','heavy',cx+20,cy+105)],
         bases=[dict(team=team,x=x,y=y,hp=1000,max=1000) for team,(x,y) in zip(TEAMS,positions)],
-        points=[dict(x=x,y=y,owner=None) for x,y in MAPS[map_id]['points']], turrets=[],
+        points=[dict(x=x,y=y,owner=None,hp=300,max=300,level=1) for x,y in MAPS[map_id]['points']], turrets=[],
         events=[], event_seq=0, credits=[600,600,600], levels=[1,1,1], elapsed=0, income=0, last=time.monotonic(), touched=time.monotonic(), winner=None, ai_spawn=0, ai_next_spawn=8, ai_next_plan=0, ai_tactic='capture')
 
 def dist(a,b): return math.hypot(a['x']-b['x'],a['y']-b['y'])
@@ -54,6 +54,7 @@ def update_points(r, dt):
     area resets progress. The existing owner keeps income/vision until lost.
     """
     for p in r['points']:
+        p.setdefault('hp', 300); p.setdefault('max', 300); p.setdefault('level', 1)
         p.setdefault('capture_team', None)
         p.setdefault('capture_time', 0.0)
         p.setdefault('payout_time', 0.0)
@@ -76,17 +77,35 @@ def update_points(r, dt):
             if p['capture_time'] >= 60 - 1e-8:
                 p['owner'] = team; p['capture_team'] = None; p['capture_time'] = 0.0
                 p['payout_time'] = 0.0; captured = True
-        if p['owner'] and not captured:
+        if p['owner'] and p['hp'] > 0 and not captured:
             p['payout_time'] += dt
             while p['payout_time'] >= 10 - 1e-8:
                 p['payout_time'] = max(0, p['payout_time'] - 10)
-                r['credits'][TEAMS.index(p['owner'])] += 25
-        elif not p['owner']:
+                r['credits'][TEAMS.index(p['owner'])] += 25 * p['level']
+        elif not p['owner'] or p['hp'] <= 0:
             p['payout_time'] = 0.0
+
+def manage_point(r, team, point_index, action):
+    if type(point_index) is not int or not 0 <= point_index < len(r['points']): raise ValueError('Некоректний об’єкт')
+    p=r['points'][point_index]; index=TEAMS.index(team)
+    if p['owner'] != team: raise ValueError('Можна керувати лише власним об’єктом')
+    p.setdefault('hp',300); p.setdefault('max',300); p.setdefault('level',1)
+    if action=='point_upgrade':
+        cost=200*p['level']
+        if p['hp']<=0: raise ValueError('Спочатку відремонтуйте об’єкт')
+        if p['level']>=3 or r['credits'][index]<cost: raise ValueError('Максимальний рівень або недостатньо кредитів')
+        r['credits'][index]-=cost; p['level']+=1
+    elif action=='point_repair':
+        if p['hp']>=p['max'] or r['credits'][index]<100: raise ValueError('Об’єкт цілий або недостатньо кредитів')
+        r['credits'][index]-=100; p['hp']=min(p['max'],max(0,p['hp'])+150)
+    else: raise ValueError('Некоректна дія')
 
 def plan_ai(r):
     """Third faction in co-op uses normal credits and prioritizes capture."""
     team = 'third'; own = [u for u in r['units'] if u['team'] == team and u['hp'] > 0]
+    for i,p in enumerate(r['points']):
+        if p['owner']==team and p.get('hp',300)<150 and r['credits'][2]>=100:
+            manage_point(r,team,i,'point_repair'); break
     targets = [p for p in r['points'] if p['owner'] != team]
     assigned = set(); used = set()
     # Keep whoever is already capturing in place.
@@ -158,7 +177,7 @@ def tick(r):
             if damaged and u['cool']<=0:
                 target=min(damaged,key=lambda v:v['hp']/v['max']); target['hp']=min(target['max'],target['hp']+u['heal']); u['cool']=1
         else:
-            opponents=[v for v in r['units']+r['bases']+r['turrets'] if not allied(r,u['team'],v['team']) and v['hp']>0]
+            opponents=[v for v in r['units']+r['bases']+r['turrets'] if not allied(r,u['team'],v['team']) and v['hp']>0] + [p for p in r['points'] if p['owner'] and not allied(r,u['team'],p['owner']) and p['hp']>0]
             target=guard_target if guard else (min(opponents,key=lambda v:dist(u,v)) if opponents else None)
             if target and dist(u,target)<u['range']+(35 if target['max']==1000 else 0):
                 if u['cool']<=0:
@@ -256,6 +275,9 @@ class Handler(SimpleHTTPRequestHandler):
                     cost=COSTS[kind]+15*(variant-1)
                     if r['credits'][index]<cost or len(own)>=20: return self.response({'error':'Недостатньо кредитів або досягнуто ліміту'},400)
                     r['credits'][index]-=cost; base=r['bases'][index]; dx,dy=[(70,20),(-80,30),(-20,75)][index]; x=max(20,min(1040,base['x']+dx)); y=max(20,min(590,base['y']+dy)); r['units'].append(unit(team,kind,x+secrets.randbelow(40),y+secrets.randbelow(40),variant))
+                elif action in ('point_upgrade','point_repair'):
+                    try: manage_point(r,team,data.get('point_index'),action)
+                    except ValueError as e: return self.response({'error':str(e)},400)
                 elif action=='unit_upgrade':
                     uid=data.get('id'); target=next((u for u in own if u['id']==uid),None)
                     if target is None: return self.response({'error':'Оберіть власний дрон'},400)

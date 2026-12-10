@@ -2,6 +2,10 @@ import importlib.util
 import pathlib
 import time
 import unittest
+import json
+import threading
+import urllib.request
+import urllib.error
 
 spec = importlib.util.spec_from_file_location('server', pathlib.Path(__file__).parents[1] / 'server.py')
 game = importlib.util.module_from_spec(spec)
@@ -19,6 +23,48 @@ class MechanicsTest(unittest.TestCase):
                 self.assertTrue(0 < u['x'] < 1100 and 0 < u['y'] < 650)
         with self.assertRaises(ValueError): game.new_room('ffa','unknown','clear')
         with self.assertRaises(ValueError): game.new_room('ffa','valley','unknown')
+
+    def test_resource_upgrade_repair_and_ownership(self):
+        r=game.new_room('ffa'); p=r['points'][0]; p['owner']='ally'; r['units']=[]; r['credits'][0]=1000
+        game.manage_point(r,'ally',0,'point_upgrade'); self.assertEqual(p['level'],2); self.assertEqual(r['credits'][0],800)
+        game.update_points(r,10); self.assertEqual(r['credits'][0],850)
+        p['hp']=0; game.update_points(r,10); self.assertEqual(r['credits'][0],850)
+        with self.assertRaises(ValueError): game.manage_point(r,'ally',0,'point_upgrade')
+        with self.assertRaises(ValueError): game.manage_point(r,'enemy',0,'point_repair')
+        with self.assertRaises(ValueError): game.manage_point(r,'ally',True,'point_repair')
+        game.manage_point(r,'ally',0,'point_repair'); self.assertEqual(p['hp'],150); self.assertEqual(r['credits'][0],750)
+        game.manage_point(r,'ally',0,'point_upgrade'); self.assertEqual(p['level'],3)
+        with self.assertRaises(ValueError): game.manage_point(r,'ally',0,'point_upgrade')
+        p['owner']='enemy'; self.assertEqual(p['level'],3)
+
+    def test_resource_combat_and_friendly_safety(self):
+        r=game.new_room('coop'); r['tokens'][1]='human'; p=r['points'][0]; p['owner']='ally'
+        friendly=game.unit('enemy','scout',p['x']+20,p['y']); enemy=game.unit('third','scout',p['x']+20,p['y'])
+        friendly['cool']=0; enemy['cool']=0; r['units']=[friendly]; r['last']=time.monotonic()-.05; game.tick(r)
+        self.assertEqual(p['hp'],300)
+        r['units']=[enemy]; r['last']=time.monotonic()-.05; game.tick(r); self.assertLess(p['hp'],300)
+
+    def test_resource_commands_over_http(self):
+        r=game.new_room('coop'); r['tokens'][1]='human'; r['points'][0]['owner']='ally'; r['credits'][0]=1000
+        game.rooms['TEST00']=r
+        server=game.ThreadingHTTPServer(('127.0.0.1',0),game.Handler)
+        thread=threading.Thread(target=server.serve_forever,daemon=True); thread.start()
+        def post(action,index,token):
+            payload=json.dumps({'code':'TEST00','token':token,'action':action,'point_index':index}).encode()
+            req=urllib.request.Request('http://127.0.0.1:%d/api/command'%server.server_port,payload,{'Content-Type':'application/json'})
+            try:
+                with urllib.request.urlopen(req) as response: return response.status
+            except urllib.error.HTTPError as e: return e.code
+        try:
+            self.assertEqual(post('point_upgrade',0,'human'),400)
+            self.assertEqual(post('point_upgrade',True,r['tokens'][0]),400)
+            self.assertEqual(post('point_upgrade',0,r['tokens'][0]),200)
+            self.assertEqual(r['points'][0]['level'],2)
+            r['points'][0]['hp']=10
+            self.assertEqual(post('point_repair',0,r['tokens'][0]),200)
+            self.assertEqual(r['points'][0]['hp'],160)
+        finally:
+            server.shutdown(); server.server_close(); thread.join(); del game.rooms['TEST00']
 
     def test_variant_stats_and_armor(self):
         for kind in game.STATS:

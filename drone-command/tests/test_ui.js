@@ -162,3 +162,14 @@ vm.runInContext(`net=null;battleSlots=null;activeMap='valley';baseCount=2;player
 for(const name of ['gas-extraction','oil-pump','coal-mine'])assert(imagesDrawn.some(src=>src&&src.includes('resources/'+name)),name+' is rendered');
 assert.equal(imagesDrawn.filter(src=>src&&src.includes('resources/gas-extraction')).length,2,'resource types repeat by point index');
 console.log('Gas, oil and coal point art: OK');
+// Local resource upgrade, damage shutdown, repair, ownership and persistence.
+vm.runInContext(`battleSlots=null;playerSlot=0;activeMap='valley';baseCount=2;init();playMode='solo';points[0].owner='ally';credits=1000;selectedPoint=0;updateResourcePanel();`,context);
+assert.equal(el('resourceControls').hidden,false);el('resourceUpgrade').onclick();
+assert.equal(vm.runInContext('points[0].level',context),2);assert.equal(vm.runInContext('credits',context),800);
+vm.runInContext('units=[];updatePoints(10)',context);assert.equal(vm.runInContext('credits',context),850);
+vm.runInContext('points[0].hp=0;updatePoints(10)',context);assert.equal(vm.runInContext('credits',context),850,'disabled point has no income');
+el('resourceRepair').onclick();assert.equal(vm.runInContext('points[0].hp',context),150);assert.equal(vm.runInContext('credits',context),750);
+vm.runInContext("points[0].owner='enemy';updateResourcePanel()",context);assert.equal(el('resourceControls').hidden,true,'enemy point cannot be managed');
+vm.runInContext("points[0].owner='ally';points[0].hp=77;points[0].level=3;saveSolo();points=[]",context);el('continueGame').onclick();assert.equal(vm.runInContext('points[0].hp',context),77);assert.equal(vm.runInContext('points[0].level',context),3);
+vm.runInContext(`units=[makeUnit('enemy','scout',points[0].x+20,points[0].y)];units[0].cool=0;botStates.enemy.nextPlan=1000;botStates.enemy.nextSpawn=1000;`,context);let hpBefore=vm.runInContext('points[0].hp',context);vm.runInContext('update(.1)',context);assert(vm.runInContext('points[0].hp',context)<hpBefore,'enemy damages owned point');
+console.log('Local resource management, combat and save: OK');
