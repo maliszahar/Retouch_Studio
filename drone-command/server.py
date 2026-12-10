@@ -20,7 +20,7 @@ def unit(team, kind, x, y, variant=1):
     hp += (variant-1)*10; speed -= (variant-1)*2; attack_range += (variant-1)*4
     if kind != 'medic': damage += (variant-1)*2
     return dict(variant=variant, armor=min(45, ARMOR[kind]+variant-1), fuel=FUEL[kind]+(variant-1)*30, max_fuel=FUEL[kind]+(variant-1)*30, upgrading=0, heal=12+(variant-1)*2 if kind=='medic' else 0, id=secrets.token_hex(6), team=team, type=kind, x=x, y=y,
-                hp=hp, max=hp, speed=speed, damage=damage, range=attack_range, cool=0, order=None, moving=False, facing=0)
+                hp=hp, max=hp, speed=speed, damage=damage, range=attack_range, cool=0, order=None, guard=None, moving=False, facing=0)
 
 def allied(r, a, b):
     return a==b or (r['mode'] != 'ffa' and a in TEAMS[:2] and b in TEAMS[:2])
@@ -32,7 +32,7 @@ def new_room(mode='ffa'):
         unit('third','scout',490,120),unit('third','scout',550,130),unit('third','heavy',520,180)],
         bases=[dict(team='ally',x=150,y=490,hp=1000,max=1000),dict(team='enemy',x=950,y=150,hp=1000,max=1000),dict(team='third',x=500,y=75,hp=1000,max=1000)],
         points=[dict(x=330,y=275,owner=None),dict(x=750,y=420,owner=None),dict(x=570,y=320,owner=None)], turrets=[],
-        events=[], event_seq=0, credits=[600,600,600], levels=[1,1,1], elapsed=0, income=0, last=time.monotonic(), touched=time.monotonic(), winner=None, ai_spawn=0)
+        events=[], event_seq=0, credits=[600,600,600], levels=[1,1,1], elapsed=0, income=0, last=time.monotonic(), touched=time.monotonic(), winner=None, ai_spawn=0, ai_next_spawn=8, ai_next_plan=0, ai_tactic='capture')
 
 def dist(a,b): return math.hypot(a['x']-b['x'],a['y']-b['y'])
 
@@ -76,6 +76,49 @@ def update_points(r, dt):
         elif not p['owner']:
             p['payout_time'] = 0.0
 
+def plan_ai(r):
+    """Third faction in co-op uses normal credits and prioritizes capture."""
+    team = 'third'; own = [u for u in r['units'] if u['team'] == team and u['hp'] > 0]
+    targets = [p for p in r['points'] if p['owner'] != team]
+    assigned = set(); used = set()
+    # Keep whoever is already capturing in place.
+    for i,p in enumerate(targets):
+        present = next((u for u in own if u['id'] not in used and dist(u,p)<50), None)
+        if present:
+            present['order']={'x':p['x'],'y':p['y']}; present['guard']=None
+            assigned.add(i); used.add(present['id'])
+    for i,p in enumerate(targets):
+        candidates=[u for u in own if u['id'] not in used]
+        if i not in assigned and candidates:
+            u=min(candidates,key=lambda v:dist(v,p));u['order']={'x':p['x'],'y':p['y']};u['guard']=None;used.add(u['id'])
+    attack = r['elapsed'] > 90 and len(own) >= 4 and int(r['elapsed']//35)%2 == 1
+    r['ai_tactic'] = 'attack' if attack else ('capture' if targets else 'defend')
+    enemies=[b for b in r['bases'][:2] if b['hp']>0]
+    for u in own:
+        if u['id'] in used: continue
+        if attack and enemies:
+            b=min(enemies,key=lambda v:dist(u,v));u['order']={'x':b['x'],'y':b['y']};u['guard']=None
+        else:
+            controlled=[p for p in r['points'] if p['owner']==team]
+            p=min(controlled,key=lambda v:dist(u,v)) if controlled else r['bases'][2]
+            u['guard']={'x':p['x'],'y':p['y'],'radius':u['range']+65};u['order']=None
+
+
+def ai_step(r):
+    if r['mode']!='coop' or r['bases'][2]['hp']<=0: return
+    if r['elapsed']>=r['ai_next_plan']:
+        plan_ai(r); r['ai_next_plan']=r['elapsed']+6
+    if r['elapsed']>=r['ai_next_spawn']:
+        own=[u for u in r['units'] if u['team']=='third']
+        affordable=[kind for kind in ('scout','recon','heavy','bomber','medic') if COSTS[kind]<=r['credits'][2]]
+        if len(own)<20 and affordable:
+            # Alternating economy and combat choices produces small and large pushes.
+            preferred=('recon','scout','heavy','scout','bomber','medic')[int(r['elapsed']//10)%6]
+            kind=preferred if preferred in affordable else affordable[0]
+            r['credits'][2]-=COSTS[kind];r['units'].append(unit('third',kind,520,160))
+            r['ai_next_plan']=r['elapsed']
+        r['ai_next_spawn']=r['elapsed']+8+secrets.randbelow(9)
+
 def tick(r):
     now=time.monotonic(); dt=min(now-r['last'], .2); r['last']=now
     if not all(r['tokens']) or r['winner']: return
@@ -85,9 +128,7 @@ def tick(r):
     while r['income']>=5:
         r['income']-=5
         for i in range(len(TEAMS)): r['credits'][i]+=25
-    if r['mode']=='coop' and r['elapsed']-r['ai_spawn']>=20 and r['bases'][2]['hp']>0:
-        r['ai_spawn']=r['elapsed']
-        if sum(u['team']=='third' for u in r['units'])<15: r['units'].append(unit('third','heavy',520,160))
+    ai_step(r)
     for u in r['units']:
         if u['hp']<=0: continue
         u['cool']-=dt; u['moving']=False
@@ -100,13 +141,17 @@ def tick(r):
                 step=min(d-65,u['speed']*dt); u['moving']=step>0; u['facing']=math.atan2(home['y']-u['y'],home['x']-u['x']); u['x']+=(home['x']-u['x'])/d*step; u['y']+=(home['y']-u['y'])/d*step
             else: u['fuel']=min(u['max_fuel'],u['fuel']+180*dt)
             continue
+        guard=u.get('guard'); guard_target=None
+        if guard:
+            threats=[v for v in r['units'] if v['hp']>0 and not allied(r,u['team'],v['team']) and dist(v,guard)<=guard['radius']]
+            if threats: guard_target=min(threats,key=lambda v:dist(u,v))
         if u['type']=='medic':
             damaged=[v for v in r['units']+r['bases']+r['turrets'] if v is not u and allied(r,u['team'],v['team']) and 0<v['hp']<v['max'] and dist(u,v)<u['range']]
             if damaged and u['cool']<=0:
                 target=min(damaged,key=lambda v:v['hp']/v['max']); target['hp']=min(target['max'],target['hp']+u['heal']); u['cool']=1
         else:
             opponents=[v for v in r['units']+r['bases']+r['turrets'] if not allied(r,u['team'],v['team']) and v['hp']>0]
-            target=min(opponents,key=lambda v:dist(u,v)) if opponents else None
+            target=guard_target if guard else (min(opponents,key=lambda v:dist(u,v)) if opponents else None)
             if target and dist(u,target)<u['range']+(35 if target['max']==1000 else 0):
                 if u['cool']<=0:
                     r['event_seq']+=1; r['events'].append(dict(id=r['event_seq'], time=r['elapsed'], x=u['x'], y=u['y'], tx=target['x'], ty=target['y'], kind=u['type'], variant=u['variant'], team=u['team']))
@@ -118,9 +163,7 @@ def tick(r):
                             if other is not target and dist(other,target)<45: hit(other,damage*.4)
                     u['cool']=1.6 if u['type']=='bomber' else (1.1 if u['type']=='heavy' else .65)
                 continue
-        dest=u['order']
-        if r['mode']=='coop' and u['team']=='third' and not dest:
-            targets=[b for b in r['bases'][:2] if b['hp']>0]; dest=min(targets,key=lambda b:dist(u,b)) if targets else None
+        dest=(guard_target if guard_target and u['type']!='medic' else guard) if guard else u['order']
         if dest:
             dx=dest['x']-u['x']; dy=dest['y']-u['y']; length=math.hypot(dx,dy)
             if length>6:
@@ -189,7 +232,14 @@ class Handler(SimpleHTTPRequestHandler):
                 if action=='move':
                     ids=data.get('ids',[]); x=float(data['x']); y=float(data['y'])
                     if not isinstance(ids,list) or len(ids)>20 or not math.isfinite(x) or not math.isfinite(y): raise ValueError()
-                    for i,u in enumerate(v for v in own if v['id'] in ids): u['order']={'x':max(20,min(1080,x+(i%4-1.5)*28)),'y':max(20,min(630,y+(i//4)*28))}
+                    for i,u in enumerate(v for v in own if v['id'] in ids):
+                        u['guard']=None; u['order']={'x':max(20,min(1080,x+(i%4-1.5)*28)),'y':max(20,min(630,y+(i//4)*28))}
+                elif action=='guard':
+                    ids=data.get('ids',[]); x=float(data['x']); y=float(data['y'])
+                    if not isinstance(ids,list) or len(ids)>20 or not math.isfinite(x) or not math.isfinite(y): raise ValueError()
+                    x=max(20,min(1080,x)); y=max(20,min(630,y))
+                    for u in own:
+                        if u['id'] in ids: u['guard']={'x':x,'y':y,'radius':u['range']+65}; u['order']=None
                 elif action=='build':
                     kind=data.get('kind'); variant=data.get('variant',1)
                     if kind not in COSTS or type(variant) is not int or not 1<=variant<=AVAILABLE[kind]: raise ValueError()

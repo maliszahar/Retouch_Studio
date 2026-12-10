@@ -12,7 +12,7 @@ function el(id) {
     getContext:()=>drawing, addEventListener(type, fn){this.handlers[type]=fn},
     getBoundingClientRect:()=>({left:100,right:500,top:100,bottom:500,width:400,height:400}),
     querySelector:()=>el(id+'child'), appendChild(x){this.children.push(x)}, replaceChildren(){this.children=[]},
-    showModal:noop, setAttribute:noop, close(){this.closed=true}
+    showModal:noop, setAttribute:noop, setPointerCapture:noop, close(){this.closed=true}
   };
 }
 let counter=0;
@@ -53,6 +53,24 @@ assert(half,'half capture draws a half-circle');
 arcs.length=0;
 vm.runInContext(`points=[{x:10,y:10,owner:'ally',capture_team:null,capture_time:0}];draw();`,context);
 assert(arcs.some(a=>a[2]===39 && Math.abs((a[4]-a[3])-2*Math.PI)<0.0001),'owned point draws a full circle');
+vm.runInContext(`units=[makeUnit('ally','recon',100,100,2),makeUnit('ally','recon',200,100,2),makeUnit('ally','recon',300,100,3),makeUnit('enemy','recon',400,100,2)];selectSame(units[0]);`,context);
+assert.equal(vm.runInContext('selected.length',context),2,'same type and variant selected');
+vm.runInContext('changeZoom(1);selected=[];',context);
+const canvas=el('game'),event={clientX:100+100/1100*400,clientY:100+100/650*400,button:0,pointerType:'mouse',pointerId:1,preventDefault:noop};
+canvas.handlers.pointerdown(event);canvas.handlers.pointerup(event);
+assert.equal(vm.runInContext('selected.length',context),1,'single click selects one');
+canvas.handlers.dblclick(event);
+assert.equal(vm.runInContext('selected.length',context),2,'double click selects matching models');
+
+vm.runInContext(`setGuard({x:250,y:250});`,context);
+assert.equal(vm.runInContext('units[0].guard.x',context),250);
+assert.equal(vm.runInContext('units[1].guard.y',context),250);
+assert.equal(vm.runInContext('units[2].guard',context),null);
+vm.runInContext(`init();enemyCredits=5;elapsed=10;aiNextSpawn=0;aiNextPlan=100;aiStep();`,context);
+assert.equal(vm.runInContext("units.filter(u=>u.team==='enemy').length",context),3,'AI cannot build without credits');
+vm.runInContext(`enemyCredits=200;aiNextSpawn=0;aiStep();`,context);
+assert.equal(vm.runInContext("units.filter(u=>u.team==='enemy').length",context),4);
+assert(vm.runInContext('enemyCredits>=0&&enemyCredits<200',context),'AI pays for the drone');
 let modal=el('hangarDialog');
 modal.handlers.click({currentTarget:modal,target:modal,clientX:200,clientY:200});
 assert(!modal.closed, 'inside click must not close the hangar');

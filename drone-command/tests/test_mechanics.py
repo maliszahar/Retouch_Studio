@@ -88,6 +88,36 @@ class MechanicsTest(unittest.TestCase):
         game.update_points(r, 60)
         self.assertEqual(p['owner'], 'ally', 'enemy cannot capture while ally defends')
 
+    def test_ai_prioritizes_points_and_pays_for_production(self):
+        r = game.new_room('coop'); r['tokens'][1] = 'human'
+        r['elapsed'] = 1
+        game.plan_ai(r)
+        ai = [u for u in r['units'] if u['team'] == 'third']
+        self.assertEqual(len(ai), 3)
+        destinations = {(u['order']['x'], u['order']['y']) for u in ai}
+        self.assertEqual(destinations, {(p['x'], p['y']) for p in r['points']})
+        r['credits'][2] = 10; r['elapsed'] = 20; r['ai_next_spawn'] = 0; r['ai_next_plan'] = 100
+        before = len(r['units']); game.ai_step(r)
+        self.assertEqual(len(r['units']), before)
+        self.assertEqual(r['credits'][2], 10)
+        r['credits'][2] = 200; r['ai_next_spawn'] = 0
+        game.ai_step(r)
+        self.assertEqual(len(r['units']), before + 1)
+        self.assertEqual(r['credits'][2], 200 - game.COSTS[r['units'][-1]['type']])
+        self.assertGreaterEqual(r['credits'][2], 0)
+
+    def test_guard_engages_only_inside_zone_and_returns(self):
+        r = game.new_room('ffa'); r['tokens'][1:] = ['a','b']
+        guard = game.unit('ally','scout',400,300); guard['guard']={'x':400,'y':300,'radius':180}
+        enemy = game.unit('enemy','medic',550,300); enemy['cool']=100
+        r['units'] = [guard,enemy]; r['last']=time.monotonic()-.1
+        game.tick(r)
+        self.assertGreater(guard['x'],400, 'guard pursues intruder in its zone')
+        enemy['x']=800; enemy['y']=300; enemy['hp']=enemy['max']
+        before=guard['x']; r['last']=time.monotonic()-.1; game.tick(r)
+        self.assertLess(guard['x'],before, 'guard returns to its center')
+        self.assertEqual(enemy['hp'],enemy['max'], 'enemy outside zone is not attacked')
+
     def test_fuel_return(self):
         r = game.new_room('ffa'); r['tokens'][1:] = ['a', 'b']
         u = game.unit('ally', 'recon', 400, 400); u['fuel'] = 0
