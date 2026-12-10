@@ -65,6 +65,7 @@ def set_rally(r, team, kind, building_id, route):
         target=next((t for t in r['turrets'] if t['team']==team and isinstance(building_id,str) and t.get('route_id')==building_id and t['hp']>0),None)
     else: target=None
     if target is None: raise ValueError('Оберіть власну будівлю')
+    if target.get('build_remaining',0)>0: raise ValueError('Дочекайтесь завершення будівництва')
     if not isinstance(route,list) or len(route)>10: raise ValueError('Максимум 10 точок')
     points=[]
     for p in route:
@@ -419,6 +420,7 @@ class Handler(SimpleHTTPRequestHandler):
                     else: target['damage']+=4
                 elif action=='turret':
                     b=r['bases'][index]
+                    if b['hp']<=0 or b.get('build_remaining',0)>0: return self.response({'error':'Дочекайтесь завершення будівництва бази'},400)
                     if r['credits'][index]<200 or sum(t['team']==team and 'point_index' not in t for t in r['turrets'])>=3: return self.response({'error':'Недостатньо кредитів або ліміт турелей'},400)
                     n=sum(t['team']==team and 'point_index' not in t for t in r['turrets']); r['credits'][index]-=200
                     r['turrets'].append(dict(team=team,x=max(30,min(1070,b['x']+70+n*25)),y=max(30,min(620,b['y']-65+n*55)),hp=220,max=220,cool=0,route_id=secrets.token_hex(8)))

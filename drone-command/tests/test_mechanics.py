@@ -107,6 +107,7 @@ class MechanicsTest(unittest.TestCase):
             self.assertEqual(post(first,'place_structure',**place),200); h=r['hangars'][-1]
             self.assertEqual((h['angle'],h['build_remaining']),(90,15))
             self.assertEqual(post(first,'build',kind='scout',variant=1),400,'must finish construction')
+            self.assertEqual(post(first,'set_rally',kind='hangar',building_id=h['construction_id'],points=[{'x':300,'y':500}]),400,'unfinished hangar has no rally')
             game.advance_construction(r,14);self.assertGreater(h['build_remaining'],0)
             self.assertEqual(post(first,'move',ids=[builder['id']],x=450,y=450),200); self.assertIsNone(builder.get('build_target'))
             paused=h['build_remaining'];game.advance_construction(r,2);self.assertEqual(h['build_remaining'],paused)
@@ -129,6 +130,8 @@ class MechanicsTest(unittest.TestCase):
             self.assertEqual(post(first,'place_structure',builder_id=builder['id'],kind='base',x=builder['x']-90,y=builder['y']-70,angle=180),200)
             self.assertEqual(r['bases'][0]['build_remaining'],25);self.assertEqual(r['bases'][0]['angle'],180)
             self.assertEqual(post(first,'build_05'),400,'HQ cannot produce while unfinished')
+            self.assertEqual(post(first,'turret'),400,'unfinished HQ cannot produce defenses')
+            self.assertEqual(post(first,'set_rally',kind='base',building_id='ally',points=[]),400,'unfinished HQ has no rally')
             self.assertEqual(post(first,'place_structure',builder_id=builder['id'],kind='base',x=builder['x'],y=builder['y'],angle=0),400)
             builder['x']=r['bases'][0]['x']+55; builder['y']=r['bases'][0]['y'];game.advance_construction(r,25); self.assertEqual(r['bases'][0]['build_remaining'],0)
             self.assertEqual(post(first,'build_05'),200)
