@@ -24,6 +24,8 @@ const source=fs.readFileSync(path.join(__dirname,'../game.js'),'utf8');
 vm.createContext(context);
 vm.runInContext(source+'\nanimationTime=1; draw();',context);
 assert.equal(el('droneCatalog').children.length,30);
+assert.equal(vm.runInContext('activeMap',context),'donetsk');
+vm.runInContext("activeMap='valley';setWorld()",context);
 let wide=vm.runInContext('canvasFit(1200,500,2)',context);
 assert(Math.abs(wide.width/wide.height-1100/650)<1e-10,'wide viewport preserves aspect ratio');
 assert.equal(wide.height,500);assert.equal(wide.pixelsHigh,1000);
@@ -59,14 +61,12 @@ assert(storage.data['drone-command-save-v1'],'new game saves to browser storage'
 vm.runInContext('credits=321; saveSolo();',context);
 el('continueGame').onclick();vm.runInContext('zoom=1;camX=0;camY=0',context);
 assert.equal(vm.runInContext('credits',context),321,'continue restores saved credits');
-el('soloMap').value='desert';el('soloMap').onchange();
-el('newGame').onclick();
-assert.equal(vm.runInContext('activeMap',context),'desert');
-assert.equal(vm.runInContext('activeWeather',context),'clear');
-assert.equal(vm.runInContext('bases[0].x',context),135,'selected map determines base positions');
-vm.runInContext('saveSolo()',context);el('soloMap').value='winter';el('soloMap').onchange();el('continueGame').onclick();vm.runInContext('zoom=1;camX=0;camY=0',context);
-assert.equal(vm.runInContext('activeMap',context),'desert','saved map is restored');
-assert.equal(vm.runInContext('activeWeather',context),'clear','old weather is ignored');
+el('soloMap').value='donetsk';el('soloMap').onchange();el('newGame').onclick();
+assert.equal(vm.runInContext('activeMap',context),'donetsk');
+assert.equal(vm.runInContext('bases[0].x',context),240,'new game uses Donetsk');
+vm.runInContext('saveSolo()',context);el('continueGame').onclick();vm.runInContext('zoom=1;camX=0;camY=0',context);
+assert.equal(vm.runInContext('activeMap',context),'donetsk');
+vm.runInContext("activeMap='valley';init();zoom=1;camX=0;camY=0",context);
 el('graphicsQuality').value='low';el('graphicsQuality').onchange();
 assert.equal(vm.runInContext('canvasFit(400,800,3).pixelsWide',context),400,'low-quality pixel cap');
 vm.runInContext('animationTime=2;draw()',context);el('graphicsQuality').value='high';el('graphicsQuality').onchange();
@@ -123,8 +123,8 @@ canvas.handlers.pointerdown(clickWorld(350,300));assert.equal(panel.hidden,false
 console.log('UI catalog, animated drawing and hangar dismiss: OK');
 // Battle planner and country alliances.
 el('battleGame').onclick();assert.equal(el('battlePanel').hidden,false);
-assert.equal(el('previewSlots').children.length,4);
-el('battleMap').value='grand';el('battleMap').onchange();assert.equal(el('previewSlots').children.length,8);
+assert.equal(el('previewSlots').children.length,8);
+el('battleMap').value='donetsk';el('battleMap').onchange();assert.equal(el('previewSlots').children.length,8);
 el('previewSlots').children[2].onclick();el('slotRole').value='poland';el('slotRole').onchange();
 el('previewSlots').children[7].onclick();el('slotRole').value='russia';el('slotRole').onchange();
 
@@ -132,17 +132,16 @@ el('battleStart').onclick();
 assert.equal(vm.runInContext('bases.length',context),4);
 assert(vm.runInContext("alliedTeams('ally','third')&&!alliedTeams('ally','enemy')&&alliedTeams('enemy','eighth')",context));
 assert.equal(vm.runInContext('Object.keys(botStates).length',context),3);
-assert.equal(vm.runInContext('activeMap',context),'grand');
+assert.equal(vm.runInContext('activeMap',context),'donetsk');
 vm.runInContext(`units=[makeUnit('ally','scout',300,300),makeUnit('third','scout',310,300)];Object.values(botStates).forEach(b=>{b.nextPlan=1000;b.nextSpawn=1000});update(.05);`,context);
 assert.equal(vm.runInContext('units[1].hp',context),100,'allies do not attack each other');
 vm.runInContext(`init();bases.find(b=>b.team==='enemy').hp=0;units=units.filter(u=>u.team!=='enemy');update(.01)`,context);assert.equal(vm.runInContext('gameOver',context),false);
 vm.runInContext(`bases.find(b=>b.team==='eighth').hp=0;units=units.filter(u=>u.team!=='eighth');update(.01)`,context);assert.equal(vm.runInContext('gameOver',context),true);
-el('battleGame').onclick();el('battleMap').value='grand';el('battleMap').onchange();el('previewSlots').children[7].onclick();el('slotRole').value='poland';el('slotRole').onchange();el('battleStart').onclick();
+el('battleGame').onclick();el('battleMap').value='donetsk';el('battleMap').onchange();el('previewSlots').children[7].onclick();el('slotRole').value='poland';el('slotRole').onchange();el('battleStart').onclick();
 vm.runInContext('credits=450;saveSolo()',context);el('continueGame').onclick();vm.runInContext('zoom=1;camX=0;camY=0',context);
 assert.equal(vm.runInContext('bases.length',context),3);assert.equal(vm.runInContext('battleSlots[7]',context),'poland');assert.equal(vm.runInContext('credits',context),450);
 el('battleGame').onclick();el('previewSlots').children[1].onclick();el('slotRole').value='empty';el('slotRole').onchange();el('battleStart').onclick();assert(el('battleNotice').textContent.includes('противника'));
-el('battleMap').value='valley';let prevented=false;el('battleMap').handlers.wheel({deltaY:1,preventDefault(){prevented=true}});assert(prevented);assert.equal(el('battleMap').value,'desert');
-el('battleMap').value='grand';el('battleMap').onchange();for(let i=2;i<8;i++){el('previewSlots').children[i].onclick();el('slotRole').value=i%2?'russia':'poland';el('slotRole').onchange()}el('battleStart').onclick();assert.equal(vm.runInContext('bases.length',context),8);vm.runInContext('update(.1);draw();credits=777;saveSolo();credits=0;bases=[]',context);el('continueGame').onclick();vm.runInContext('zoom=1;camX=0;camY=0',context);assert.equal(vm.runInContext('bases.length',context),8);assert.equal(vm.runInContext('credits',context),777);
+el('battleMap').value='donetsk';el('battleMap').onchange();for(let i=2;i<8;i++){el('previewSlots').children[i].onclick();el('slotRole').value=i%2?'russia':'poland';el('slotRole').onchange()}el('battleStart').onclick();assert.equal(vm.runInContext('bases.length',context),8);vm.runInContext('update(.1);draw();credits=777;saveSolo();credits=0;bases=[]',context);el('continueGame').onclick();vm.runInContext('zoom=1;camX=0;camY=0',context);assert.equal(vm.runInContext('bases.length',context),8);assert.equal(vm.runInContext('credits',context),777);
 console.log('Battle planner, alliances, victory and save: OK');
 // Large worlds, regional briefing, movable player and reusable schemes.
 el('battleGame').onclick();el('battleMap').value='donetsk';el('battleMap').onchange();
@@ -160,7 +159,7 @@ assert.equal(el('briefing').hidden,false);assert(el('briefingName').textContent.
 vm.runInContext('credits=543;saveSolo();bases=[];credits=0',context);el('continueGame').onclick();vm.runInContext('zoom=1;camX=0;camY=0',context);assert.equal(vm.runInContext('credits',context),543);vm.runInContext('selected=[units[0]];setGuard({x:1800,y:1000})',context);assert.equal(vm.runInContext('selected[0].guard.x',context),1800);assert.equal(vm.runInContext('selected[0].guard.y',context),1000);
 assert.equal(vm.runInContext('playerSlot',context),6);assert.equal(vm.runInContext('battleDifficulty',context),'hard');
 vm.runInContext("elapsed=5;lastIncome=0;for(const team of Object.keys(botStates))hangars.push({team,x:1000,y:500,hp:400,max:400});const before=botStates[teamAtSlot(3)].credits;update(0);globalThis.income=botStates[teamAtSlot(3)].credits-before",context);assert.equal(context.income,40);
-el('newGame').onclick();assert.equal(vm.runInContext('W',context),1100);
+el('newGame').onclick();assert.equal(vm.runInContext('W',context),2200);
 console.log('Region, large field, player position, difficulty and scheme: OK');
 
 const html=fs.readFileSync(path.join(__dirname,'../index.html'),'utf8');for(const id of ['briefing','briefingRegion','briefingName','regionMarker','skipBriefing','saveScheme','loadScheme','battleDifficulty']) assert(html.includes('id="'+id+'"'),'missing UI element '+id);
@@ -313,6 +312,17 @@ let heard=[];context.window.DroneAudio={playEffect:k=>heard.push(k)};vm.runInCon
 vm.runInContext(`net=null;activeMap='valley';battleSlots=null;init();playMode='solo';botStates={};units=[makeUnit('ally','medic',300,200,1)];units[0].speed=1000;units[0].fuel=2;applyRally(units[0],{rally:[{x:500,y:200},{x:700,y:200}]});for(let i=0;i<20;i++)update(.2);globalThis.endX=units[0].x;for(let i=0;i<10;i++)update(.2)`,context);
 assert(Math.abs(context.endX-700)<=6);assert.equal(vm.runInContext('units[0].x',context),context.endX);assert.equal(vm.runInContext('units[0].rally_active',context),false);assert.equal(vm.runInContext('units[0].fuel',context),1);
 console.log('Hangar upgrade, fire, alarm, cleanup and sound: OK');
+// Minimap visibility is live, drone-only, and never persists a last-known enemy dot.
+vm.runInContext(`net=null;battleSlots=null;activeMap='donetsk';init();units=[makeUnit('ally','scout',100,100),makeUnit('enemy','scout',200,100)];`,context);
+assert.equal(vm.runInContext('minimapVisible(units[1])',context),true);
+vm.runInContext('units[1].x=1000;units[1].y=1000;bases[0].x=1000;bases[0].y=1000',context);
+assert.equal(vm.runInContext('minimapVisible(units[1])',context),false,'base vision does not show enemy on minimap');
+vm.runInContext('units[0].x=1000;units[0].y=1000',context);assert.equal(vm.runInContext('minimapVisible(units[1])',context),true);
+vm.runInContext('units[0].hp=0',context);assert.equal(vm.runInContext('minimapVisible(units[1])',context),false,'lost drone vision immediately hides enemy');
+for(const id of ['battleMap','lanMap','soloMap']){const options=html.match(new RegExp('<select id="'+id+'">([\\s\\S]*?)</select>'))[1];assert.equal((options.match(/<option/g)||[]).length,1);assert(options.includes('value="donetsk"'))}
+assert(html.includes('id="minimap"'));assert(html.includes('title="Охороняти:'));
+console.log('Donetsk-only map selection and live drone minimap visibility: OK');
+
 (async()=>{
 vm.runInContext(`net=null;battleSlots=null;playerSlot=0;activeMap='valley';baseCount=2;init();playMode='solo';credits=3000;botStates={};units=[];points=[];hangars=[{team:'ally',x:300,y:500,hp:400,max:400,construction_id:'h-one'},{team:'ally',x:500,y:500,hp:400,max:400,construction_id:'h-two'}];`,context);
 const evt=(x,y,button=0,pointerType='mouse')=>({clientX:100+x/1100*400,clientY:100+y/650*400,button,pointerType,pointerId:90,preventDefault:noop});

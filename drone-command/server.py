@@ -428,8 +428,8 @@ class Handler(SimpleHTTPRequestHandler):
                     while code in rooms: code=secrets.token_hex(3).upper()
                     mode=data.get('mode','ffa')
                     if mode not in ('ffa','team','coop'): raise ValueError()
-                    map_id=data.get('map','valley'); weather='clear'
-                    if not isinstance(map_id,str) or map_id not in MAPS or not isinstance(weather,str) or weather not in WEATHER: raise ValueError()
+                    map_id=data.get('map','donetsk'); weather='clear'
+                    if map_id != 'donetsk' or not isinstance(weather,str) or weather not in WEATHER: raise ValueError()
                     r=rooms[code]=new_room(mode,map_id,weather); return self.response({'code':code,'token':r['tokens'][0],'team':'ally','mode':mode,'map':map_id,'weather':weather})
                 code=str(data.get('code','')).upper(); r=rooms.get(code)
                 if not r: return self.response({'error':'Кімнату не знайдено'},404)
