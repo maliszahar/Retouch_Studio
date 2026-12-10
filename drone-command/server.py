@@ -35,11 +35,11 @@ def new_room(mode='ffa', map_id='valley', weather='clear'):
     if map_id not in MAPS or weather not in WEATHER: raise ValueError('Invalid map or weather')
     positions=MAPS[map_id]['bases']; (ax,ay),(bx,by),(cx,cy)=positions
     return dict(mode=mode, map_id=map_id, weather=weather, tokens=[secrets.token_urlsafe(24), None, 'AI' if mode=='coop' else None], units=[
-        unit('ally','scout',ax+60,ay-100),unit('ally','scout',ax+100,ay-55),unit('ally','heavy',ax+30,ay-40),
-        unit('enemy','scout',bx-100,by+60),unit('enemy','scout',bx-55,by+120),unit('enemy','heavy',bx-30,by+65),
-        unit('third','scout',cx-10,cy+45),unit('third','scout',cx+50,cy+55),unit('third','heavy',cx+20,cy+105)],
+        unit('ally','scout',ax+60,ay-100),unit('ally','scout',ax+100,ay-55),
+        unit('enemy','scout',bx-100,by+60),unit('enemy','scout',bx-55,by+120),
+        unit('third','scout',cx-10,cy+45),unit('third','scout',cx+50,cy+55)],
         bases=[dict(team=team,x=x,y=y,hp=1000,max=1000) for team,(x,y) in zip(TEAMS,positions)],
-        points=[dict(x=x,y=y,owner=None,hp=300,max=300,level=1) for x,y in MAPS[map_id]['points']], turrets=[],
+        points=[dict(x=x,y=y,owner=None,hp=300,max=300,level=1) for x,y in MAPS[map_id]['points']], turrets=[], hangars=[],
         events=[], event_seq=0, credits=[600,600,600], levels=[1,1,1], elapsed=0, income=0, last=time.monotonic(), touched=time.monotonic(), winner=None, ai_spawn=0, ai_next_spawn=8, ai_next_plan=0, ai_tactic='capture')
 
 def dist(a,b): return math.hypot(a['x']-b['x'],a['y']-b['y'])
@@ -53,6 +53,30 @@ def record_resource_hit(r, target):
             r['event_seq']+=1
             r['events'].append(dict(id=r['event_seq'], time=r['elapsed'], kind='resource_hit', point_index=i, owner=p['owner']))
             break
+
+def launch_builder(r, team):
+    index=TEAMS.index(team); b=r['bases'][index]; own=[u for u in r['units'] if u['team']==team and u['hp']>0]
+    if b['hp']<=0 or b.get('build_remaining',0)>0: raise ValueError('Головна база недоступна')
+    if r['credits'][index]<240 or len(own)>=20: raise ValueError('Недостатньо кредитів або ліміт дронів')
+    r['credits'][index]-=240
+    r['units'].append(unit(team,'medic',max(20,min(1080,b['x']+60)),max(20,min(630,b['y']+50)),5))
+
+def place_structure(r,team,builder_id,kind,x,y,angle):
+    if kind not in ('base','hangar') or type(angle) is not int or angle not in (0,90,180,270): raise ValueError('Некоректна будівля')
+    if isinstance(x,bool) or isinstance(y,bool) or not isinstance(x,(int,float)) or not isinstance(y,(int,float)) or not math.isfinite(x) or not math.isfinite(y): raise ValueError('Некоректне місце')
+    builder=next((u for u in r['units'] if u['id']==builder_id and u['team']==team and u['type']=='medic' and u['variant']==5 and u['hp']>0),None)
+    if not builder or not(60<=x<=1040 and 60<=y<=590) or dist(builder,{'x':x,'y':y})>180: raise ValueError('Потрібен власний дрон 05 поблизу')
+    b=r['bases'][TEAMS.index(team)]; cost=500 if kind=='base' else 300
+    if kind=='base' and b['hp']>0: raise ValueError('Можлива лише одна база')
+    if r['credits'][TEAMS.index(team)]<cost: raise ValueError('Недостатньо кредитів')
+    if any(dist(o,{'x':x,'y':y})<100 for o in r['bases']+r['hangars'] if o['hp']>0) or any(dist(o,{'x':x,'y':y})<100 for o in r['points']): raise ValueError('Місце зайнято')
+    r['credits'][TEAMS.index(team)]-=cost
+    if kind=='base': b.update(x=x,y=y,hp=b['max'],angle=angle,build_remaining=25.0,build_total=25.0)
+    else: r['hangars'].append(dict(team=team,x=x,y=y,hp=400,max=400,angle=angle,build_remaining=15.0,build_total=15.0))
+
+def advance_construction(r,dt):
+    for b in r['bases']+r['hangars']:
+        if b['hp']>0 and b.get('build_remaining',0)>0: b['build_remaining']=max(0,b['build_remaining']-dt)
 
 def update_points(r, dt):
     """Capture requires 60 seconds with an uncontested drone in range.
@@ -145,13 +169,27 @@ def plan_ai(r):
 
 
 def ai_step(r):
-    if r['mode']!='coop' or r['bases'][2]['hp']<=0: return
+    if r['mode']!='coop': return
+    base=r['bases'][2]; builder=next((u for u in r['units'] if u['team']=='third' and u['type']=='medic' and u['variant']==5 and u['hp']>0),None)
+    if base['hp']<=0:
+        if builder and r['credits'][2]>=500:
+            try: place_structure(r,'third',builder['id'],'base',max(60,min(1040,builder['x'])),max(60,min(590,builder['y'])),0)
+            except ValueError: pass
+        return
+    if base.get('build_remaining',0)>0: return
+    if not any(h['team']=='third' and h['hp']>0 for h in r['hangars']):
+        if not builder and r['credits'][2]>=240:
+            try: launch_builder(r,'third'); builder=r['units'][-1]
+            except ValueError: pass
+        if builder and r['credits'][2]>=300:
+            try: place_structure(r,'third',builder['id'],'hangar',max(60,min(1040,base['x']+120)),max(60,min(590,base['y']+40)),0)
+            except ValueError: pass
     if r['elapsed']>=r['ai_next_plan']:
         plan_ai(r); r['ai_next_plan']=r['elapsed']+6
     if r['elapsed']>=r['ai_next_spawn']:
         own=[u for u in r['units'] if u['team']=='third']
         affordable=[kind for kind in ('scout','recon','heavy','bomber','medic') if COSTS[kind]<=r['credits'][2]]
-        if len(own)<20 and affordable:
+        if len(own)<20 and affordable and any(h['team']=='third' and h['hp']>0 and h.get('build_remaining',0)<=0 for h in r['hangars']):
             # Alternating economy and combat choices produces small and large pushes.
             preferred=('recon','scout','heavy','scout','bomber','medic')[int(r['elapsed']//10)%6]
             kind=preferred if preferred in affordable else affordable[0]
@@ -162,20 +200,22 @@ def ai_step(r):
 def tick(r):
     now=time.monotonic(); dt=min(now-r['last'], .2); r['last']=now
     if not all(r['tokens']) or r['winner']: return
-    r['elapsed']+=dt; r['income']+=dt
+    r['elapsed']+=dt; r['income']+=dt; advance_construction(r,dt)
     r['events']=[e for e in r['events'] if r['elapsed']-e['time']<2]
     update_points(r, dt)
     while r['income']>=5:
         r['income']-=5
-        for i in range(len(TEAMS)): r['credits'][i]+=25
+        for i in range(len(TEAMS)):
+            if r['bases'][i]['hp']>0 and r['bases'][i].get('build_remaining',0)<=0: r['credits'][i]+=25
     ai_step(r)
     for u in r['units']:
         if u['hp']<=0: continue
         u['cool']-=dt; u['moving']=False
         home=next(b for b in r['bases'] if b['team']==u['team'])
-        if dist(u,home)<90: u['fuel']=min(u['max_fuel'],u['fuel']+180*dt)
+        if home['hp']>0 and home.get('build_remaining',0)<=0 and dist(u,home)<90: u['fuel']=min(u['max_fuel'],u['fuel']+180*dt)
         if u['fuel']<=0:
             u['order']=None
+            if home['hp']<=0 or home.get('build_remaining',0)>0: continue
             d=dist(u,home)
             if d>65:
                 step=min(d-65,u['speed']*dt); u['moving']=step>0; u['facing']=math.atan2(home['y']-u['y'],home['x']-u['x']); u['x']+=(home['x']-u['x'])/d*step; u['y']+=(home['y']-u['y'])/d*step
@@ -186,11 +226,11 @@ def tick(r):
             threats=[v for v in r['units'] if v['hp']>0 and not allied(r,u['team'],v['team']) and dist(v,guard)<=guard['radius']]
             if threats: guard_target=min(threats,key=lambda v:dist(u,v))
         if u['type']=='medic':
-            damaged=[v for v in r['units']+r['bases']+r['turrets'] if v is not u and allied(r,u['team'],v['team']) and 0<v['hp']<v['max'] and dist(u,v)<u['range']] + [p for p in r['points'] if p['owner'] and allied(r,u['team'],p['owner']) and p['hp']<p['max'] and dist(u,p)<u['range']]
+            damaged=[v for v in r['units']+r['bases']+r['turrets']+r['hangars'] if v is not u and allied(r,u['team'],v['team']) and 0<v['hp']<v['max'] and dist(u,v)<u['range']] + [p for p in r['points'] if p['owner'] and allied(r,u['team'],p['owner']) and p['hp']<p['max'] and dist(u,p)<u['range']]
             if damaged and u['cool']<=0:
                 target=min(damaged,key=lambda v:v['hp']/v['max']); target['hp']=min(target['max'],max(0,target['hp'])+u['heal']); u['cool']=1
         else:
-            opponents=[v for v in r['units']+r['bases']+r['turrets'] if not allied(r,u['team'],v['team']) and v['hp']>0] + [p for p in r['points'] if p['owner'] and not allied(r,u['team'],p['owner']) and p['hp']>0]
+            opponents=[v for v in r['units']+r['bases']+r['turrets']+r['hangars'] if not allied(r,u['team'],v['team']) and v['hp']>0] + [p for p in r['points'] if p['owner'] and not allied(r,u['team'],p['owner']) and p['hp']>0]
             target=guard_target if guard else (min(opponents,key=lambda v:dist(u,v)) if opponents else None)
             if target and dist(u,target)<u['range']+(35 if target['max']==1000 else 0):
                 if u['cool']<=0:
@@ -215,15 +255,16 @@ def tick(r):
         if enemies and t['cool']<=0:
             target=min(enemies,key=lambda u:dist(t,u)); hit(target,18); t['cool']=1
             r['event_seq']+=1; r['events'].append(dict(id=r['event_seq'],time=r['elapsed'],x=t['x'],y=t['y'],tx=target['x'],ty=target['y'],kind='turret',team=t['team']))
-    destroyed={b['team'] for b in r['bases'] if b['hp']<=0}
+    destroyed={b['team'] for b in r['bases'] if b['hp']<=0 and not any(u['team']==b['team'] and u['hp']>0 for u in r['units'])}
     for u in r['units']:
         if u['hp']<=0 or u['team'] in destroyed:
             r['event_seq']+=1; r['events'].append(dict(id=r['event_seq'],time=r['elapsed'],x=u['x'],y=u['y'],tx=u['x'],ty=u['y'],kind='explosion',team=u['team'],subtype=u['type'],variant=u['variant']))
     r['units']=[u for u in r['units'] if u['hp']>0 and u['team'] not in destroyed]
+    r['hangars']=[h for h in r['hangars'] if h['hp']>0 and h['team'] not in destroyed]
     r['turrets']=[t for t in r['turrets'] if t['hp']>0 and t['team'] not in destroyed and ('point_index' not in t or r['points'][t['point_index']]['owner']==t['team'])]
     for p in r['points']:
         if p['owner'] in destroyed: p['owner']=None; p['payout_time']=0.0
-    alive=[b['team'] for b in r['bases'] if b['hp']>0]
+    alive=[b['team'] for b in r['bases'] if b['hp']>0 or any(u['team']==b['team'] and u['hp']>0 for u in r['units'])]
     if r['mode']=='ffa':
         if len(alive)==1: r['winner']=alive[0]
     elif not any(t in alive for t in TEAMS[:2]): r['winner']='third'
@@ -267,9 +308,9 @@ class Handler(SimpleHTTPRequestHandler):
                 if not isinstance(token,str) or token=='AI' or token not in r['tokens']: return self.response({'error':'Немає доступу до кімнати'},403)
                 index=r['tokens'].index(token); team=['ally','enemy','third'][index]; r['touched']=time.monotonic()
                 if self.path=='/api/state':
-                    return self.response({'units':r['units'],'bases':r['bases'],'points':r['points'],'turrets':r['turrets'],'mode':r['mode'],'map':r['map_id'],'weather':r['weather'],'events':r['events'],'credits':r['credits'][index],'level':r['levels'][index], 'elapsed':r['elapsed'],'ready':all(r['tokens']),'players':sum(bool(t) and t!='AI' for t in r['tokens']),'winner':r['winner']})
+                    return self.response({'units':r['units'],'bases':r['bases'],'points':r['points'],'turrets':r['turrets'],'hangars':r['hangars'],'mode':r['mode'],'map':r['map_id'],'weather':r['weather'],'events':r['events'],'credits':r['credits'][index],'level':r['levels'][index], 'elapsed':r['elapsed'],'ready':all(r['tokens']),'players':sum(bool(t) and t!='AI' for t in r['tokens']),'winner':r['winner']})
                 if self.path!='/api/command': return self.response({'error':'Невідомий запит'},404)
-                if not all(r['tokens']) or r['winner'] or r['bases'][index]['hp']<=0: return self.response({'error':'Бій не активний або базу знищено'},409)
+                if not all(r['tokens']) or r['winner'] or (r['bases'][index]['hp']<=0 and not any(u['team']==team and u['hp']>0 for u in r['units'])): return self.response({'error':'Бій не активний або базу знищено'},409)
                 action=data.get('action'); own=[u for u in r['units'] if u['team']==team]
                 if action=='move':
                     ids=data.get('ids',[]); x=float(data['x']); y=float(data['y'])
@@ -282,12 +323,20 @@ class Handler(SimpleHTTPRequestHandler):
                     x=max(20,min(1080,x)); y=max(20,min(630,y))
                     for u in own:
                         if u['id'] in ids: u['guard']={'x':x,'y':y,'radius':u['range']+65}; u['order']=None
+                elif action=='build_05':
+                    try: launch_builder(r,team)
+                    except ValueError as e: return self.response({'error':str(e)},400)
+                elif action=='place_structure':
+                    try: place_structure(r,team,data.get('builder_id'),data.get('kind'),data.get('x'),data.get('y'),data.get('angle'))
+                    except ValueError as e: return self.response({'error':str(e)},400)
                 elif action=='build':
                     kind=data.get('kind'); variant=data.get('variant',1)
                     if kind not in COSTS or type(variant) is not int or not 1<=variant<=AVAILABLE[kind]: raise ValueError()
                     cost=COSTS[kind]+15*(variant-1)
+                    hangar=next((h for h in r['hangars'] if h['team']==team and h['hp']>0 and h.get('build_remaining',0)<=0),None)
+                    if not hangar: return self.response({'error':'Спочатку побудуйте ангар'},400)
                     if r['credits'][index]<cost or len(own)>=20: return self.response({'error':'Недостатньо кредитів або досягнуто ліміту'},400)
-                    r['credits'][index]-=cost; base=r['bases'][index]; dx,dy=[(70,20),(-80,30),(-20,75)][index]; x=max(20,min(1040,base['x']+dx)); y=max(20,min(590,base['y']+dy)); r['units'].append(unit(team,kind,x+secrets.randbelow(40),y+secrets.randbelow(40),variant))
+                    r['credits'][index]-=cost; base=hangar; dx,dy=(20,20); x=max(20,min(1040,base['x']+dx)); y=max(20,min(590,base['y']+dy)); r['units'].append(unit(team,kind,x+secrets.randbelow(40),y+secrets.randbelow(40),variant))
                 elif action in ('point_upgrade','point_repair','point_fortify'):
                     try: manage_point(r,team,data.get('point_index'),action)
                     except ValueError as e: return self.response({'error':str(e)},400)
@@ -310,7 +359,7 @@ class Handler(SimpleHTTPRequestHandler):
                     r['credits'][index]-=cost; r['levels'][index]+=1
                 elif action=='repair':
                     b=r['bases'][index]
-                    if b['hp']>=b['max'] or r['credits'][index]<150: return self.response({'error':'База ціла або недостатньо кредитів'},400)
+                    if b['hp']<=0 or b['hp']>=b['max'] or r['credits'][index]<150: return self.response({'error':'База ціла або недостатньо кредитів'},400)
                     r['credits'][index]-=150; b['hp']=min(b['max'],b['hp']+300)
                 else: raise ValueError()
                 return self.response({'ok':True})

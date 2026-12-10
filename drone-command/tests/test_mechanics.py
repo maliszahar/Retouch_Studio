@@ -83,6 +83,46 @@ class MechanicsTest(unittest.TestCase):
         r['units']=[medic]; r['last']=time.monotonic()-.05; game.tick(r); self.assertGreater(p['hp'],0)
         p['owner']='third'; r['units']=[]; r['last']=time.monotonic()-.05; game.tick(r); self.assertEqual(len(r['turrets']),0)
 
+    def test_three_player_lan_construction_and_rebuild(self):
+        r=game.new_room('ffa'); r['tokens'][1:]=['second','third']; game.rooms['BUILD1']=r
+        server=game.ThreadingHTTPServer(('127.0.0.1',0),game.Handler); thread=threading.Thread(target=server.serve_forever,daemon=True); thread.start()
+        def post(token,action,**extra):
+            payload=json.dumps(dict(code='BUILD1',token=token,action=action,**extra)).encode()
+            req=urllib.request.Request('http://127.0.0.1:%d/api/command'%server.server_port,payload,{'Content-Type':'application/json'})
+            try:
+                with urllib.request.urlopen(req) as response: return response.status
+            except urllib.error.HTTPError as e: return e.code
+        try:
+            self.assertEqual([sum(u['team']==t for u in r['units']) for t in game.TEAMS],[2,2,2])
+            first=r['tokens'][0]; r['credits'][0]=2000
+            for ix,(token,x,y) in enumerate([('second',840,210),('third',630,170)],start=1):
+                r['credits'][ix]=2000; self.assertEqual(post(token,'build_05'),200); worker=r['units'][-1]
+                self.assertEqual(post(token,'place_structure',builder_id=worker['id'],kind='hangar',x=x,y=y,angle=270),200)
+                self.assertEqual(r['hangars'][-1]['team'],game.TEAMS[ix])
+            self.assertEqual(post(first,'build',kind='scout',variant=1),400,'no hangar initially')
+            self.assertEqual(post(first,'build_05'),200); builder=r['units'][-1]
+            self.assertEqual((builder['team'],builder['type'],builder['variant']),('ally','medic',5))
+            place=dict(builder_id=builder['id'],kind='hangar',x=260,y=560,angle=90)
+            self.assertEqual(post('second','place_structure',**place),400,'cannot use another player builder')
+            self.assertEqual(post(first,'place_structure',**place),200); h=r['hangars'][-1]
+            self.assertEqual((h['angle'],h['build_remaining']),(90,15))
+            self.assertEqual(post(first,'build',kind='scout',variant=1),400,'must finish construction')
+            game.advance_construction(r,14);self.assertGreater(h['build_remaining'],0)
+            game.advance_construction(r,1);self.assertEqual(h['build_remaining'],0)
+            self.assertEqual(post(first,'build',kind='scout',variant=1),200)
+            r['bases'][0]['hp']=0; r['last']=time.monotonic()-.05;game.tick(r)
+            self.assertFalse(r['winner']);self.assertTrue(any(u['id']==builder['id'] for u in r['units']))
+            self.assertEqual(post(first,'place_structure',builder_id=builder['id'],kind='base',x=builder['x']-90,y=builder['y']-70,angle=180),200)
+            self.assertEqual(r['bases'][0]['build_remaining'],25);self.assertEqual(r['bases'][0]['angle'],180)
+            self.assertEqual(post(first,'build_05'),400,'HQ cannot produce while unfinished')
+            self.assertEqual(post(first,'place_structure',builder_id=builder['id'],kind='base',x=builder['x'],y=builder['y'],angle=0),400)
+            game.advance_construction(r,25); self.assertEqual(r['bases'][0]['build_remaining'],0)
+            self.assertEqual(post(first,'build_05'),200)
+            r['bases'][0]['hp']=0;r['units']=[u for u in r['units'] if u['team']!='ally'];r['last']=time.monotonic()-.05;game.tick(r)
+            self.assertEqual(post(first,'build_05'),409,'eliminated player cannot command')
+        finally:
+            server.shutdown();server.server_close();thread.join();del game.rooms['BUILD1']
+
     def test_variant_stats_and_armor(self):
         for kind in game.STATS:
             one = game.unit('ally', kind, 0, 0, 1)
@@ -168,14 +208,15 @@ class MechanicsTest(unittest.TestCase):
         r['elapsed'] = 1
         game.plan_ai(r)
         ai = [u for u in r['units'] if u['team'] == 'third']
-        self.assertEqual(len(ai), 3)
+        self.assertEqual(len(ai), 2)
         destinations = {(u['order']['x'], u['order']['y']) for u in ai}
-        self.assertEqual(destinations, {(p['x'], p['y']) for p in r['points']})
+        self.assertTrue(destinations.issubset({(p['x'], p['y']) for p in r['points']})); self.assertEqual(len(destinations),2)
         r['credits'][2] = 10; r['elapsed'] = 20; r['ai_next_spawn'] = 0; r['ai_next_plan'] = 100
         before = len(r['units']); game.ai_step(r)
         self.assertEqual(len(r['units']), before)
         self.assertEqual(r['credits'][2], 10)
         r['credits'][2] = 200; r['ai_next_spawn'] = 0
+        r['hangars'].append(dict(team='third',x=600,y=200,hp=400,max=400,build_remaining=0))
         game.ai_step(r)
         self.assertEqual(len(r['units']), before + 1)
         self.assertEqual(r['credits'][2], 200 - game.COSTS[r['units'][-1]['type']])

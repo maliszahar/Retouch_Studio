@@ -188,7 +188,7 @@ console.log('Resource pricing, medic repair, defense and warning: OK');
 // Ukrainian HQ artwork, smoke, one-time destruction and reset.
 const hqImages=[];drawing.drawImage=(...a)=>hqImages.push(a[0].src);
 vm.runInContext(`net=null;battleSlots=null;playerSlot=0;activeMap='valley';baseCount=2;init();playMode='solo';animationTime=10;draw()`,context);
-assert(hqImages.some(src=>src&&src.includes('assets/bases/ukraine-headquarters.jpg')),'Ukrainian building rendered');
+assert(hqImages.some(src=>src&&src.includes('assets/bases/ukraine-parliament.png')),'Ukrainian building rendered');
 assert(vm.runInContext("isUkraineBase(bases.find(b=>b.team==='ally'))&&!isUkraineBase(bases.find(b=>b.team==='enemy'))",context));
 vm.runInContext(`bases[0].hp=500;draw();bases[0].hp=0;units=units.filter(u=>u.team!=='ally');update(.01)`,context);
 assert.equal(vm.runInContext('gameOver',context),true);assert.equal(vm.runInContext('baseDeathAt.ally',context),10);assert.equal(vm.runInContext('pendingResultAt',context),11.8);
@@ -209,3 +209,17 @@ let afterRebuild=vm.runInContext('credits',context);el('placeBase').onclick();vm
 vm.runInContext(`buildMode=null;saveSolo();hangars=[]`,context);el('continueGame').onclick();assert.equal(vm.runInContext("hangars.filter(h=>h.team==='ally').length",context),1,'hangar survives save');
 vm.runInContext(`bases[0].hp=0;units=units.filter(u=>u.team!=='ally');update(.01)`,context);assert.equal(vm.runInContext('gameOver',context),true,'lose only after HQ and all drones are lost');
 console.log('Local construction, rotation, rebuild, save and defeat: OK');
+// Timed construction gates production and persists across local saves.
+vm.runInContext(`net=null;battleSlots=null;playerSlot=0;activeMap='valley';baseCount=2;init();playMode='solo';credits=2000;botStates={}`,context);
+el('baseBuild05').onclick();vm.runInContext(`selected=[units.find(u=>u.team==='ally'&&u.type==='medic'&&u.variant===5)];updateUI()`,context);
+el('placeHangar').onclick();vm.runInContext('placeBuilding({x:selected[0].x+80,y:selected[0].y})',context);
+assert.equal(vm.runInContext('hangars[0].build_remaining',context),15);let countBefore=vm.runInContext('units.length',context);
+vm.runInContext(`$('variantSelect').value='1';build('scout');update(5)`,context);assert.equal(vm.runInContext('units.length',context),countBefore,'unfinished hangar cannot produce');assert.equal(vm.runInContext('hangars[0].build_remaining',context),10);
+vm.runInContext('saveSolo();hangars=[]',context);el('continueGame').onclick();assert.equal(vm.runInContext('hangars[0].build_remaining',context),10);
+vm.runInContext('botStates={};update(10);build("scout")',context);assert.equal(vm.runInContext('hangars[0].build_remaining',context),0);assert.equal(vm.runInContext('units.length',context),countBefore+1);
+console.log('Timed local construction and resume: OK');
+// Network controls send the same construction requests for non-first players.
+vm.runInContext(`net=null;battleSlots=null;playerSlot=0;activeMap='valley';baseCount=2;init();gameOver=false;net={team:'enemy',mode:'ffa'};credits=1000;points=[];hangars=[];globalThis.sent=[];command=(action,data={})=>{sent.push({action,...data})};selected=[makeUnit('enemy','medic',400,400,5)];selected[0].id='builder-id';updateUI()`,context);
+assert.equal(el('constructionControls').hidden,false,'LAN player can select their own builder');el('placeHangar').onclick();vm.runInContext('placeBuilding({x:500,y:400})',context);
+assert.equal(context.sent[0].action,'place_structure');assert.equal(context.sent[0].builder_id,'builder-id');assert.equal(context.sent[0].kind,'hangar');el('baseBuild05').onclick();assert.equal(context.sent[1].action,'build_05');
+console.log('LAN construction controls target the correct player: OK');
