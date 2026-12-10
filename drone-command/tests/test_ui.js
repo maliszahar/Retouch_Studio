@@ -52,7 +52,7 @@ vm.runInContext("panCamera(1e6,1e6)",context);assert(vm.runInContext('camX<=W-W/
 vm.runInContext("activeMap='valley';const realSetWorld=setWorld;setWorld=function(){realSetWorld();zoom=1;camX=0;camY=0}",context);
 assert(el('lanMount').children.includes(el('.lan-bar')),'LAN controls moved to menu');
 assert(el('hudResources').children.includes(el('.resources')),'resources moved into battlefield');
-assert(el('.canvas-wrap').children.includes(el('.quickbar')),'controls moved into battlefield');
+assert(!el('.canvas-wrap').children.includes(el('.quickbar')),'commands do not cover battlefield');
 el('lanGame').onclick();assert.equal(el('menuLanPanel').hidden,false);assert.equal(el('menuButtons').hidden,true);
 el('lanBack').onclick();assert.equal(el('menuLanPanel').hidden,true);assert.equal(el('menuButtons').hidden,false);
 assert.equal(vm.runInContext('playMode',context), 'menu');
@@ -63,7 +63,7 @@ el('continueGame').onclick();vm.runInContext('zoom=1;camX=0;camY=0',context);
 assert.equal(vm.runInContext('credits',context),321,'continue restores saved credits');
 el('soloMap').value='donetsk';el('soloMap').onchange();el('newGame').onclick();
 assert.equal(vm.runInContext('activeMap',context),'donetsk');
-assert.equal(vm.runInContext('bases[0].x',context),240,'new game uses Donetsk');
+assert.equal(vm.runInContext('bases[0].x',context),900,'new game uses Donetsk');
 vm.runInContext('saveSolo()',context);el('continueGame').onclick();vm.runInContext('zoom=1;camX=0;camY=0',context);
 assert.equal(vm.runInContext('activeMap',context),'donetsk');
 vm.runInContext("activeMap='valley';init();zoom=1;camX=0;camY=0",context);
@@ -154,7 +154,7 @@ assert.equal(vm.runInContext('setupSlots[6]',context),'ukraine');el('battleStart
 assert.equal(vm.runInContext('W',context),2200);assert.equal(vm.runInContext('H',context),1300);
 vm.runInContext('selected=[units[0]];setGuard({x:1800,y:1000})',context);assert.equal(vm.runInContext('selected[0].guard.x',context),1800);assert.equal(vm.runInContext('selected[0].guard.y',context),1000);
 assert.equal(vm.runInContext('playerSlot',context),6);assert.equal(vm.runInContext("bases[0].team",context),'ally');
-assert.equal(vm.runInContext('bases[0].x',context),1470);assert(vm.runInContext("alliedTeams('ally',teamAtSlot(0)) && !alliedTeams('ally',teamAtSlot(3))",context));
+assert.equal(vm.runInContext('bases[0].x',context),1100);assert(vm.runInContext("alliedTeams('ally',teamAtSlot(0)) && !alliedTeams('ally',teamAtSlot(3))",context));
 assert.equal(el('briefing').hidden,false);assert(el('briefingName').textContent.includes('Донецька'));el('skipBriefing').onclick();assert.equal(vm.runInContext('briefingActive',context),false);
 vm.runInContext('credits=543;saveSolo();bases=[];credits=0',context);el('continueGame').onclick();vm.runInContext('zoom=1;camX=0;camY=0',context);assert.equal(vm.runInContext('credits',context),543);vm.runInContext('selected=[units[0]];setGuard({x:1800,y:1000})',context);assert.equal(vm.runInContext('selected[0].guard.x',context),1800);assert.equal(vm.runInContext('selected[0].guard.y',context),1000);
 assert.equal(vm.runInContext('playerSlot',context),6);assert.equal(vm.runInContext('battleDifficulty',context),'hard');
@@ -176,7 +176,7 @@ const imagesDrawn=[];drawing.drawImage=(...args)=>imagesDrawn.push(args[0].src);
 vm.runInContext(`net=null;battleSlots=null;activeMap='valley';baseCount=2;playerSlot=0;init();points=[{x:100,y:100,owner:null},{x:200,y:100,owner:'ally'},{x:300,y:100,owner:'enemy'},{x:400,y:100,owner:null}];draw()`,context);
 for(const name of ['gas-topdown','oil-topdown','coal-topdown'])assert(imagesDrawn.some(src=>src&&src.includes('resources/'+name)),name+' is rendered');
 assert.equal(imagesDrawn.filter(src=>src&&src.includes('resources/gas-topdown')).length,2,'resource types repeat by point index');
-assert.equal(vm.runInContext("terrainPath('valley')",context),'assets/terrain-topdown.jpg');assert.equal(vm.runInContext("terrainPath('desert')",context),'assets/terrain-desert-topdown.jpg');assert.equal(vm.runInContext("terrainPath('winter')",context),'assets/terrain-winter-topdown.jpg');assert.equal(vm.runInContext("terrainPath('donetsk')",context),'assets/terrain-donetsk.svg');assert.equal(vm.runInContext("terrainImages.grand===terrainImages.valley",context),true,'shared art is loaded once');
+assert.equal(vm.runInContext("terrainPath('valley')",context),'assets/terrain-topdown.jpg');assert.equal(vm.runInContext("terrainPath('desert')",context),'assets/terrain-desert-topdown.jpg');assert.equal(vm.runInContext("terrainPath('winter')",context),'assets/terrain-winter-topdown.jpg');assert.equal(vm.runInContext("terrainPath('donetsk')",context),'assets/terrain-donetsk.png');assert.equal(vm.runInContext("terrainImages.grand===terrainImages.valley",context),true,'shared art is loaded once');
 let roofArgs;drawing.drawImage=(...args)=>{roofArgs=args};vm.runInContext('drawRoof({naturalWidth:400,naturalHeight:200},120,70)',context);assert.equal(roofArgs[3],120);assert.equal(roofArgs[4],60,'roof art preserves original proportions');
 console.log('Gas, oil and coal point art: OK');
 // Local resource upgrade, damage shutdown, repair, ownership and persistence.
@@ -321,6 +321,10 @@ vm.runInContext('units[0].x=1000;units[0].y=1000',context);assert.equal(vm.runIn
 vm.runInContext('units[0].hp=0',context);assert.equal(vm.runInContext('minimapVisible(units[1])',context),false,'lost drone vision immediately hides enemy');
 for(const id of ['battleMap','lanMap','soloMap']){const options=html.match(new RegExp('<select id="'+id+'">([\\s\\S]*?)</select>'))[1];assert.equal((options.match(/<option/g)||[]).length,1);assert(options.includes('value="donetsk"'))}
 assert(html.includes('id="minimap"'));assert(html.includes('title="Охороняти:'));
+const heading=html.slice(html.indexOf('<div class="panel-heading">'),html.indexOf('<div class="canvas-wrap">'));const settings=html.slice(html.indexOf('<dialog id="settingsDialog"'),html.indexOf('</dialog>',html.indexOf('<dialog id="settingsDialog"')));
+assert(heading.includes('class="quickbar"')&&!heading.includes('ПОЛЕ БОЮ'));for(const id of ['soundToggle','showHelp']){assert(settings.includes('id="'+id+'"'));assert(!heading.includes('id="'+id+'"'))}assert(!html.includes('id="unitUpgrade"'));assert(html.includes('id="droneDetailUpgrade"'));
+let oldRect=drawing.fillRect,oldStrokeRect=drawing.strokeRect,paintRect=0;drawing.fillRect=()=>paintRect++;drawing.strokeRect=()=>paintRect++;vm.runInContext('drawMinimap()',context);assert.equal(paintRect,0,'minimap has no rectangular background or viewport box');drawing.fillRect=oldRect;drawing.strokeRect=oldStrokeRect;
+
 console.log('Donetsk-only map selection and live drone minimap visibility: OK');
 
 // Mouse camera controls also work during route editing without adding points.
@@ -329,7 +333,7 @@ let gameRect=el('game').getBoundingClientRect();
 let wheelAt={clientX:gameRect.left+gameRect.width*.6,clientY:gameRect.top+gameRect.height*.5,deltaY:-1,preventDefault:noop};
 let anchorBefore=vm.runInContext('pos',context)(wheelAt);canvas.handlers.wheel(wheelAt);let anchorAfter=vm.runInContext('pos',context)(wheelAt);assert(Math.abs(anchorBefore.x-anchorAfter.x)<1e-6&&Math.abs(anchorBefore.y-anchorAfter.y)<1e-6,'wheel zoom anchors world position under pointer');
 let beforePan=vm.runInContext('camX',context);let mousePan=(x,button)=>({clientX:x,clientY:250,button,pointerType:'mouse',pointerId:33,preventDefault:noop});canvas.handlers.pointerdown(mousePan(300,1));canvas.handlers.pointermove(mousePan(270,1));canvas.handlers.pointerup(mousePan(270,1));assert(vm.runInContext('camX',context)>beforePan,'middle button pans even when plotting');assert.equal(vm.runInContext('rallyEdit.points.length',context),0);
-let mini=el('minimap'),miniEvent=(x,y)=>({clientX:x,clientY:y,button:0,pointerType:'mouse',pointerId:34,preventDefault:noop,stopPropagation:noop});mini.handlers.pointerdown(miniEvent(300,300));assert(Math.abs(vm.runInContext('camX+W/(2*zoom)',context)-1100)<1e-6);assert(Math.abs(vm.runInContext('camY+H/(2*zoom)',context)-650)<1e-6);mini.handlers.pointermove(miniEvent(400,300));assert(vm.runInContext('camX+W/(2*zoom)',context)>1100);mini.handlers.pointerup(miniEvent(400,300));assert.equal(vm.runInContext('rallyEdit.points.length',context),0,'minimap never adds a route point');
+let mini=el('minimap'),miniEvent=(x,y)=>({clientX:x,clientY:y,button:0,pointerType:'mouse',pointerId:34,preventDefault:noop,stopPropagation:noop});mini.handlers.pointerdown(miniEvent(300,300));assert(Math.abs(vm.runInContext('camX+W/(2*zoom)',context)-1090.5)<1e-6);assert(Math.abs(vm.runInContext('camY+H/(2*zoom)',context)-649)<1e-6);mini.handlers.pointermove(miniEvent(400,300));assert(vm.runInContext('camX+W/(2*zoom)',context)>1090.5);mini.handlers.pointerup(miniEvent(400,300));assert.equal(vm.runInContext('rallyEdit.points.length',context),0,'minimap never adds a route point');
 vm.runInContext('net={team:"ally",mode:"ffa"};camX=400;camY=200',context);mini.handlers.pointerdown(miniEvent(300,300));mini.handlers.pointerup(miniEvent(300,300));assert.equal(vm.runInContext('rallyEdit.points.length',context),0,'LAN route stays intact during camera navigation');vm.runInContext('net=null;cancelRally()',context);
 vm.runInContext('openBasePanel()',context);documentHandlers.pointerdown[0]({target:mini,button:0,pointerType:'mouse'});assert.equal(el('hangarDialog').hidden,false,'minimap navigation keeps panel open');documentHandlers.pointerdown[0]({target:canvas,button:1,pointerType:'mouse'});assert.equal(el('hangarDialog').hidden,false,'middle mouse camera navigation keeps panel open');documentHandlers.pointerdown[0]({target:canvas,button:0,pointerType:'mouse'});assert.equal(el('hangarDialog').hidden,true,'ordinary outside click still closes panel');
 console.log('Mouse zoom, pan and minimap navigation during solo and LAN routes: OK');

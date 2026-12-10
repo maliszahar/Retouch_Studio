@@ -24,6 +24,18 @@ class MechanicsTest(unittest.TestCase):
         with self.assertRaises(ValueError): game.new_room('ffa','unknown','clear')
         with self.assertRaises(ValueError): game.new_room('ffa','valley','unknown')
 
+    def test_donetsk_start_positions_follow_geographic_contour(self):
+        outline = json.loads((pathlib.Path(__file__).parents[1] / 'assets/donetsk-play-boundary.json').read_text())
+        def contains(x, y):
+            inside = False
+            for (ax, ay), (bx, by) in zip(outline, outline[1:] + outline[:1]):
+                if (ay > y) != (by > y) and x < (bx - ax) * (y - ay) / (by - ay) + ax:
+                    inside = not inside
+            return inside
+        definition = game.MAPS['donetsk']
+        self.assertTrue(all(contains(x, y) for x, y in definition['bases'] + definition['points']))
+        self.assertFalse(contains(30, 30))
+
     def test_donetsk_room_supports_large_map_orders(self):
         r=game.new_room('coop','donetsk')
         self.assertEqual(game.world_size(r),(2200,1300))
