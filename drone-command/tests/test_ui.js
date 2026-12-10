@@ -156,3 +156,9 @@ assert.equal(rects.filter(r=>r[1]===-31&&r[3]===2).length,0,'healthy drone has n
 rects=[];vm.runInContext('units[0].hp=units[0].max/2;draw()',context);
 let bars=rects.filter(r=>r[1]===-31&&r[3]===2);assert.equal(bars.length,2);assert(Math.abs(bars[0][2]-44/3)<1e-8);assert(Math.abs(bars[1][2]-22/3)<1e-8);
 console.log('Damaged-only compact drone health bar: OK');
+// Three distinct resource images repeat deterministically for local and LAN points.
+const imagesDrawn=[];drawing.drawImage=(...args)=>imagesDrawn.push(args[0].src);
+vm.runInContext(`net=null;battleSlots=null;activeMap='valley';baseCount=2;playerSlot=0;init();points=[{x:100,y:100,owner:null},{x:200,y:100,owner:'ally'},{x:300,y:100,owner:'enemy'},{x:400,y:100,owner:null}];draw()`,context);
+for(const name of ['gas-extraction','oil-pump','coal-mine'])assert(imagesDrawn.some(src=>src&&src.includes('resources/'+name)),name+' is rendered');
+assert.equal(imagesDrawn.filter(src=>src&&src.includes('resources/gas-extraction')).length,2,'resource types repeat by point index');
+console.log('Gas, oil and coal point art: OK');

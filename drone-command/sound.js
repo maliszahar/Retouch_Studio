@@ -15,7 +15,7 @@
     button.textContent = enabled ? '🔊' : '🔇';
     button.title = enabled ? 'Вимкнути звук' : 'Увімкнути звук';
     button.setAttribute('aria-pressed', String(enabled));
-    button.setAttribute('aria-label', enabled ? 'Вимкнути звук дронів' : 'Увімкнути звук дронів');
+    button.setAttribute('aria-label', enabled ? 'Вимкнути звук гри' : 'Увімкнути звук гри');
   }
   function unlock() {
     if (!enabled || !Audio || document.hidden) return;
@@ -49,7 +49,7 @@
     osc.connect(filter); filter.connect(gain); gain.connect(master); osc.start();
     const voice = {osc, filter, gain}; voices.set(key, voice); return voice;
   }
-  function update(units, selected, team, timestamp, ended) {
+  function update(units, selected, team, timestamp, ended, points=[]) {
     if (!context || !enabled || document.hidden || !Number.isFinite(timestamp) || timestamp - lastUpdate < 180) return;
     lastUpdate = timestamp;
     const own = ended ? [] : units.filter(u => u.team === team && u.hp > 0 && u.moving && profiles[u.type]);
@@ -65,12 +65,16 @@
       const g = groups.get(key); g.count++; g.moving ||= !!u.moving;
     }
     const active = new Map(Array.from(groups).slice(0,4));
+    // One quiet voice per operating resource type, only for visible friendly ownership.
+    const resourceProfiles={gas:{pitch:85,waveform:'sine',tone:380},oil:{pitch:55,waveform:'triangle',tone:250},coal:{pitch:67,waveform:'sawtooth',tone:210}};
+    if(!ended)for(const p of points){if(!p.audible||!resourceProfiles[p.kind])continue;const key='resource:'+p.kind;if(!active.has(key))active.set(key,{type:key,variant:1,count:1,resource:true})} 
     for (const key of voices.keys()) if (!active.has(key)) removeVoice(key);
     for (const [key, group] of active) {
-      const voice = voices.get(key) || createVoice(key, profiles[group.type], group.variant);
-      const target = Math.min(0.12, (group.moving ? 0.065 : 0.035) + Math.min(group.count-1,3)*0.008);
+      const profile=group.resource?resourceProfiles[group.type.slice(9)]:profiles[group.type];
+      const voice = voices.get(key) || createVoice(key, profile, group.variant);
+      const target = group.resource?0.025:Math.min(0.12, (group.moving ? 0.065 : 0.035) + Math.min(group.count-1,3)*0.008);
       voice.gain.gain.setTargetAtTime(target, context.currentTime, 0.1);
-      voice.osc.frequency.setTargetAtTime(profiles[group.type].pitch + (group.variant-1)*4 + (group.moving ? 12 : 0), context.currentTime, 0.12);
+      voice.osc.frequency.setTargetAtTime(profile.pitch + (group.variant-1)*4 + (group.moving ? 12 : 0), context.currentTime, 0.12);
     }
   }
   function playEffect(kind,variant=1,subtype='') {

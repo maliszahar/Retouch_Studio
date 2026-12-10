@@ -34,3 +34,13 @@ assert.equal(oscillators.length,9,'unmute resumes sounds');
 window.DroneAudio.playEffect('scout');window.DroneAudio.playEffect('explosion');assert.equal(oscillators.length,11,'different shot and explosion effects');assert.notEqual(oscillators[9].type,oscillators[10].type);
 document.hidden=true;events.visibilitychange();assert(oscillators.every(o=>o.stopped));
 console.log('Engine profiles, variants, gesture, mute and background: OK');
+// Captured friendly resource sites run quietly; neutral/enemy sites stay silent.
+document.hidden=false;events.pointerdown();let before=oscillators.length;
+window.DroneAudio.update([],[],'ally',1400,false,[{kind:'gas',audible:false},{kind:'oil',audible:true},{kind:'coal',audible:true}]);
+assert.equal(oscillators.length,before+2,'only friendly active resource types sound');
+const resourceVoices=oscillators.slice(before);
+window.DroneAudio.update([],[],'ally',1600,false,[{kind:'oil',audible:false}]);assert(resourceVoices.every(o=>o.stopped),'lost and neutral sites stop sounding');
+window.DroneAudio.update([],[],'ally',1800,false,[{kind:'gas',audible:true}]);let resource=oscillators[oscillators.length-1];
+window.DroneAudio.update([],[],'ally',2000,true,[{kind:'gas',audible:true}]);assert(resource.stopped,'game end stops site sound');
+window.DroneAudio.update([],[],'ally',2200,false,[{kind:'gas',audible:true}]);resource=oscillators[oscillators.length-1];buttonEvents.click();assert(resource.stopped,'mute stops site sound');
+console.log('Resource ownership, end and mute audio: OK');
