@@ -16,7 +16,7 @@ for(const [id,name] of regions)mapDefs[id]={...mapDefs.grand,name:name+' обл�
 mapDefs.donetsk={...mapDefs.donetsk,bases:[[900,900],[1200,430],[1050,250],[850,430],[800,700],[1350,700],[1100,1030],[1100,650]],points:[[1050,380],[1000,650],[1250,780],[950,980]]};
 function setWorld(){let def=mapDefs[activeMap]||mapDefs.valley;W=def.width||1100;H=def.height||650;fog.width=W;fog.height=H;zoom=1.5*W/1100;camX=0;camY=0;fitCanvas();clampCamera()}
 const validWeather=['clear'],qualityLimits={low:{density:1,pixels:1200000},medium:{density:1.5,pixels:2200000},high:{density:2.5,pixels:4000000}};
-function loadPreferences(){try{let p=JSON.parse(localStorage.getItem('drone-settings-v1')||'{}');return {map:'donetsk',weather:validWeather.includes(p.weather)?p.weather:'clear',quality:qualityLimits[p.quality]?p.quality:'high'}}catch(_){return {map:'donetsk',weather:'clear',quality:'high'}}}
+function loadPreferences(){try{let p=JSON.parse(localStorage.getItem('drone-settings-v1')||'{}');return {map:'donetsk',weather:validWeather.includes(p.weather)?p.weather:'clear',quality:qualityLimits[p.quality]?p.quality:'high',render3d:p.render3d!==false}}catch(_){return {map:'donetsk',weather:'clear',quality:'high',render3d:true}}}
 let preferences=loadPreferences(),activeMap=preferences.map,activeWeather=preferences.weather,renderQuality=preferences.quality;
 const russiaHQ=new Image();russiaHQ.src='assets/bases/opponent-topdown.png';
 const ukraineHQ=new Image();ukraineHQ.src='assets/bases/ukraine-topdown.png';
@@ -205,9 +205,9 @@ function recordBaseDestruction(){for(const b of bases){if(isUkraineBase(b)&&b.hp
 function scheduleResult(){if(resultScheduled)return;resultScheduled=true;const death=baseDeathAt.ally;const wait=death!==undefined&&!(reducedMotion&&reducedMotion.matches)?Math.max(0,1.8-(animationTime-death)):0;if(wait>0)pendingResultAt=animationTime+wait;else $('overlay').classList.remove('hidden')}
 // Roof images retain their native proportions, regardless of map or viewport.
 function drawRoof(img,maxWidth,maxHeight){const ratio=Math.min(maxWidth/img.naturalWidth,maxHeight/img.naturalHeight),w=img.naturalWidth*ratio,h=img.naturalHeight*ratio;ctx.drawImage(img,-w/2,-h/2,w,h)}
-function drawUkraineHQ(b){
+function drawUkraineHQ(b,overlayOnly=false){
  const dead=b.hp<=0,reduce=!!(reducedMotion&&reducedMotion.matches),t=reduce?0:animationTime;
- if(ukraineHQ.complete&&ukraineHQ.naturalWidth){drawRoof(ukraineHQ,120,70)}else{ctx.fillStyle='#7f8b80';ctx.fillRect(-50,-30,100,60);ctx.strokeStyle='#c8ddcc';ctx.strokeRect(-50,-30,100,60)}
+ if(!overlayOnly&&ukraineHQ.complete&&ukraineHQ.naturalWidth){drawRoof(ukraineHQ,120,70)}else if(!overlayOnly){ctx.fillStyle='#7f8b80';ctx.fillRect(-50,-30,100,60);ctx.strokeStyle='#c8ddcc';ctx.strokeRect(-50,-30,100,60)}
  if(dead){ctx.save();ctx.fillStyle='rgba(25,28,25,.52)';for(const [x,y,rx,ry] of [[-28,-8,19,10],[8,8,23,12],[30,-13,12,8]]){ctx.beginPath();ctx.ellipse(x,y,rx,ry,0,0,Math.PI*2);ctx.fill()}ctx.strokeStyle='#292b27';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(-31,-20);ctx.lineTo(-22,-12);ctx.lineTo(-26,-4);ctx.lineTo(-13,4);ctx.moveTo(17,-22);ctx.lineTo(10,-12);ctx.lineTo(18,-6);ctx.lineTo(11,5);ctx.stroke();ctx.restore();let age=Math.max(0,animationTime-(baseDeathAt[b.team]??animationTime));if(!reduce&&age<1.8)drawBlast(0,0,Math.min(1,age/1.8),1.7);return}
  // A small animated rooftop flag is viewed from above with the roof.
  let wave=reduce?0:Math.sin(t*4)*.5;ctx.fillStyle='#1685df';ctx.beginPath();ctx.moveTo(-5,19);ctx.lineTo(5,19+wave);ctx.lineTo(5,22+wave);ctx.lineTo(-5,22);ctx.closePath();ctx.fill();ctx.fillStyle='#ffdf31';ctx.beginPath();ctx.moveTo(-5,22);ctx.lineTo(5,22+wave);ctx.lineTo(5,25+wave);ctx.lineTo(-5,25);ctx.closePath();ctx.fill();
@@ -269,16 +269,16 @@ function drawBuildingPreview(p,kind,angle){
 }
 // The images were drawn at different angles; rotate from each artwork's nose direction.
 function spriteFrontAngle(u){if(u.type==='scout'||u.type==='heavy'||(u.type==='medic'&&u.variant===5))return Math.PI/2;if(u.type==='recon'||u.type==='bomber')return Math.PI*.82;return -Math.PI/2}
-function draw(){ctx.setTransform(canvas.width/W,0,0,canvas.height/H,0,0);ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';ctx.clearRect(0,0,W,H);ctx.save();ctx.scale(zoom,zoom);ctx.translate(-camX,-camY);
- const ground=mapDefs[activeMap]||mapDefs.valley,img=terrainImages[activeMap];ctx.fillStyle=activeMap==='donetsk'?'#a9a58e':ground.ground;ctx.fillRect(0,0,W,H);
+function draw(){if(!preferences.render3d&&window.DroneScene3D)window.DroneScene3D.hide();const use3D=!!(preferences.render3d&&window.DroneScene3D&&window.DroneScene3D.render(canvas,{W,H,zoom,camX,camY,map:activeMap,terrainImage:terrainImages[activeMap],bases,hangars,units,time:animationTime}));ctx.setTransform(canvas.width/W,0,0,canvas.height/H,0,0);ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';ctx.clearRect(0,0,W,H);ctx.save();ctx.scale(zoom,zoom);ctx.translate(-camX,-camY);
+ if(!use3D){const ground=mapDefs[activeMap]||mapDefs.valley,img=terrainImages[activeMap];ctx.fillStyle=activeMap==='donetsk'?'#a9a58e':ground.ground;ctx.fillRect(0,0,W,H);
  if(img&&img.complete&&img.naturalWidth){let iw=img.naturalWidth,ih=img.naturalHeight,ratio=W/H,sourceW=Math.min(iw,ih*ratio),sourceH=sourceW/ratio;ctx.drawImage(img,(iw-sourceW)/2,(ih-sourceH)/2,sourceW,sourceH,0,0,W,H);if(activeMap!=='donetsk'){ctx.fillStyle='rgba(9,19,15,.22)';ctx.fillRect(0,0,W,H)}}
  else{for(let t of terrain){ctx.fillStyle=t.a>.7?'#526450':'#27392f';ctx.globalAlpha=.28;ctx.beginPath();ctx.ellipse(t.x,t.y,t.r*2,t.r,0,0,Math.PI*2);ctx.fill()}ctx.globalAlpha=1}
- if(activeMap!=='donetsk'){ctx.strokeStyle='#c3d5bb';ctx.globalAlpha=.07;ctx.lineWidth=1;for(let x=0;x<W;x+=50){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,H);ctx.stroke()}for(let y=0;y<H;y+=50){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(W,y);ctx.stroke()}ctx.globalAlpha=1;}
+ if(activeMap!=='donetsk'){ctx.strokeStyle='#c3d5bb';ctx.globalAlpha=.07;ctx.lineWidth=1;for(let x=0;x<W;x+=50){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,H);ctx.stroke()}for(let y=0;y<H;y+=50){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(W,y);ctx.stroke()}ctx.globalAlpha=1;}}
 for(const u of selected){if(!u.guard)continue;ctx.save();ctx.strokeStyle='#c8f87899';ctx.fillStyle='#a6ec5520';ctx.lineWidth=2;ctx.setLineDash([8,6]);ctx.beginPath();ctx.arc(u.guard.x,u.guard.y,u.guard.radius,0,Math.PI*2);ctx.fill();ctx.stroke();ctx.restore()}if(guardMode&&guardAim&&selected.length){ctx.save();ctx.strokeStyle='#e7ff9c';ctx.fillStyle='#b8f27520';ctx.setLineDash([6,5]);ctx.beginPath();ctx.arc(guardAim.x,guardAim.y,Math.max(...selected.map(u=>u.range+65)),0,Math.PI*2);ctx.fill();ctx.stroke();ctx.restore()}
 for(let [index,p] of points.entries()){ctx.save();ctx.translate(p.x,p.y);const img=resourceImages[index%resourceImages.length];ctx.save();ctx.beginPath();ctx.arc(0,0,32,0,Math.PI*2);ctx.clip();if(img&&img.complete&&img.naturalWidth){ctx.drawImage(img,-32,-32,64,64)}else{ctx.fillStyle='#192820';ctx.fillRect(-32,-32,64,64);ctx.fillStyle='#d9e8c8';ctx.textAlign='center';ctx.font='bold 18px Arial';ctx.fillText('◈',0,6)}ctx.restore();if(p.owner&&(p.hp??300)>0)drawOperatingResource(index);if((p.hp??300)<(p.max??300)){ctx.fillStyle='#17231b';ctx.fillRect(-22,34,44,4);ctx.fillStyle='#f1b25b';ctx.fillRect(-22,34,44*Math.max(0,(p.hp??300)/(p.max??300)),4)}ctx.strokeStyle=p.owner?teamColor(p.owner):'#c5d1ab';ctx.lineWidth=2;ctx.beginPath();ctx.arc(0,0,32,0,Math.PI*2);ctx.stroke();if(p.owner)drawResourceFlag(p.owner);ctx.restore()}for(let t of turrets){ctx.save();ctx.translate(t.x,t.y);ctx.fillStyle='#1c2a22';ctx.strokeStyle=teamColor(t.team);ctx.lineWidth=2;ctx.fillRect(-13,-13,26,26);ctx.strokeRect(-13,-13,26,26);ctx.fillStyle=ctx.strokeStyle;ctx.fillRect(-3,-20,6,22);ctx.restore()}
 for(const r of ruins)drawHangarRuin(r);
-for(const h of hangars){ctx.save();ctx.translate(h.x,h.y);ctx.rotate((h.angle||0)*Math.PI/180);drawHangarArt(h);drawHangarEffects(h);drawConstruction(h);ctx.restore();if(h.hp<h.max){ctx.fillStyle='#17231b';ctx.fillRect(h.x-25,h.y-54,50,4);ctx.fillStyle='#f1a950';ctx.fillRect(h.x-25,h.y-54,50*Math.max(0,h.hp/h.max),4)}}
-for(let b of bases){let ally=isFriendly(b.team),c=teamColor(b.team);ctx.save();ctx.translate(b.x,b.y);if(!isUkraineBase(b)){ctx.fillStyle='#101b1740';ctx.beginPath();ctx.ellipse(7,22,55,29,0,0,7);ctx.fill()}ctx.save();ctx.rotate((b.angle||0)*Math.PI/180);drawBaseArt(b);drawConstruction(b);ctx.restore();ctx.fillStyle='#0b1711';ctx.fillRect(-50,-65,100,7);ctx.fillStyle=c;ctx.fillRect(-50,-65,100*Math.max(0,b.hp/b.max),7);ctx.font='bold 10px monospace';ctx.fillStyle='#e5eddd';ctx.fillText(!net&&battleSlots?((countryInfo[country(b.team)]||['?'])[0].toUpperCase()+(b.team==='ally'?' · ВИ':ally?' · СОЮЗНИК':' · ВОРОГ')):(b.team===myTeam()?'ТВОЯ БАЗА':(ally?'СОЮЗНА БАЗА':'ВОРОЖА БАЗА')),0,-74);ctx.restore()}
+for(const h of hangars){ctx.save();ctx.translate(h.x,h.y);ctx.rotate((h.angle||0)*Math.PI/180);if(!use3D)drawHangarArt(h);drawHangarEffects(h);drawConstruction(h);ctx.restore();if(h.hp<h.max){ctx.fillStyle='#17231b';ctx.fillRect(h.x-25,h.y-54,50,4);ctx.fillStyle='#f1a950';ctx.fillRect(h.x-25,h.y-54,50*Math.max(0,h.hp/h.max),4)}}
+for(let b of bases){let ally=isFriendly(b.team),c=teamColor(b.team);ctx.save();ctx.translate(b.x,b.y);if(!isUkraineBase(b)){ctx.fillStyle='#101b1740';ctx.beginPath();ctx.ellipse(7,22,55,29,0,0,7);ctx.fill()}ctx.save();ctx.rotate((b.angle||0)*Math.PI/180);if(!use3D)drawBaseArt(b);else if(isUkraineBase(b))drawUkraineHQ(b,true);drawConstruction(b);ctx.restore();ctx.fillStyle='#0b1711';ctx.fillRect(-50,-65,100,7);ctx.fillStyle=c;ctx.fillRect(-50,-65,100*Math.max(0,b.hp/b.max),7);ctx.font='bold 10px monospace';ctx.fillStyle='#e5eddd';ctx.fillText(!net&&battleSlots?((countryInfo[country(b.team)]||['?'])[0].toUpperCase()+(b.team==='ally'?' · ВИ':ally?' · СОЮЗНИК':' · ВОРОГ')):(b.team===myTeam()?'ТВОЯ БАЗА':(ally?'СОЮЗНА БАЗА':'ВОРОЖА БАЗА')),0,-74);ctx.restore()}
 if(buildMode&&buildAim)drawBuildingPreview(buildAim,buildMode,buildAngle);
 for(const b of [...bases,...hangars])drawWelding(b);
 for(let u of units){
@@ -290,7 +290,7 @@ for(let u of units){
  ctx.fillStyle='#07130d77';ctx.beginPath();ctx.ellipse(3,16,25-bob*.5,10-bob*.2,0,0,7);ctx.fill();
  if(selected.includes(u)){ctx.strokeStyle='#d4ff80';ctx.lineWidth=2;ctx.beginPath();ctx.arc(0,0,31,0,7);ctx.stroke()}
  let sprite=sprites[u.type+':'+(u.variant||1)];
- if(sprite&&sprite.complete&&sprite.naturalWidth){
+ if(!use3D&&sprite&&sprite.complete&&sprite.naturalWidth){
    ctx.save();ctx.translate(0,bob);ctx.rotate((u.facing||0)-spriteFrontAngle(u));
    let sw=66,sh=sw*sprite.naturalHeight/sprite.naturalWidth;
    ctx.drawImage(sprite,-sw/2,-sh/2,sw,sh);
@@ -299,7 +299,7 @@ for(let u of units){
      for(let x of [-22,22]){ctx.save();ctx.translate(x,-3);ctx.rotate(motion*9+phase);ctx.beginPath();ctx.ellipse(0,0,6,3,0,0,Math.PI*1.6);ctx.stroke();ctx.restore()}
    }
    ctx.restore();
- }else{ctx.fillStyle='#9aab91';ctx.beginPath();ctx.arc(0,0,6,0,7);ctx.fill()}
+ }else if(!use3D){ctx.fillStyle='#9aab91';ctx.beginPath();ctx.arc(0,0,6,0,7);ctx.fill()}
  if(u.hp<u.max){const barWidth=44/3;ctx.fillStyle='#1a2820';ctx.fillRect(-barWidth/2,-31,barWidth,2);ctx.fillStyle=c;ctx.fillRect(-barWidth/2,-31,barWidth*Math.max(0,u.hp/u.max),2)}
  ctx.beginPath();ctx.arc(25,17,4,0,7);ctx.fill();ctx.fillStyle='#fff';ctx.font='bold 9px Arial';ctx.textAlign='center';ctx.fillText(String(u.variant||1),0,28);ctx.restore()
 }
@@ -389,8 +389,9 @@ for(const [id,icon,title] of [['mainMenu','☰','Головне меню'],['sho
 $('fullscreen').onclick=async()=>{try{if(document.fullscreenElement){await document.exitFullscreen()}else if(document.documentElement.requestFullscreen){await document.documentElement.requestFullscreen()}else info('Повний екран','Цей браузер не підтримує повноекранний режим.')}catch(_){info('Повний екран','Не вдалося ввімкнути повноекранний режим у цьому браузері.')}};
 document.addEventListener('fullscreenchange',()=>{let active=!!document.fullscreenElement;$('fullscreen').textContent=active?'⛶':'⛶';$('fullscreen').title=active?'Вийти з повного екрана':'На весь екран';$('fullscreen').setAttribute('aria-label',$('fullscreen').title)});
 
-$('soloMap').value=preferences.map;$('graphicsQuality').value=preferences.quality;$('lanMap').value=preferences.map;
+$('soloMap').value=preferences.map;$('graphicsQuality').value=preferences.quality;$('renderMode').value=preferences.render3d?'3d':'2d';$('lanMap').value=preferences.map;
 $('soloMap').onchange=()=>{if($('soloMap').value==='donetsk'){preferences.map='donetsk';if(!net)$('lanMap').value=preferences.map;savePreferences()}};
+$('renderMode').onchange=()=>{preferences.render3d=$('renderMode').value==='3d';savePreferences()};
 $('graphicsQuality').onchange=()=>{if(qualityLimits[$('graphicsQuality').value]){renderQuality=$('graphicsQuality').value;preferences.quality=renderQuality;savePreferences();fitCanvas()}};
 
 // Local battle setup and locally stored reusable scheme.

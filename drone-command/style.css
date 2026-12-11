@@ -57,3 +57,5 @@
 /* Compact commands occupy the heading instead of covering the battlefield. */
 .panel-heading .quickbar{position:static;display:flex;flex:0 1 auto;align-items:center;gap:4px;margin:0;min-width:0;max-width:none;overflow-x:auto;overflow-y:hidden;flex-wrap:nowrap;pointer-events:auto}.panel-heading .quickbar button{flex:0 0 auto;padding:5px;width:36px;height:36px;font-size:16px}.panel-heading .quickbar .guard-controls{flex:0 0 auto}.panel-heading #hudWave{white-space:nowrap}.panel-heading{gap:6px}.canvas-wrap #minimap{background:transparent;border:0;box-shadow:none}.canvas-wrap{background:#a9a58e}@media(max-width:700px){.panel-heading{padding:0 4px}.panel-heading .quickbar button{width:34px;height:38px}.panel-heading #hudWave{display:none}.panel-heading .resources>div{padding:3px}.panel-heading .resources strong{font-size:13px}}
 .panel-heading .quickbar #unitInfo{display:none}
+.canvas-wrap #scene3d{position:absolute;max-width:none;max-height:none;pointer-events:none;object-fit:fill;aspect-ratio:auto}
+.canvas-wrap #scene3d{z-index:0}.canvas-wrap #game{position:relative;z-index:1}.canvas-wrap .overlay{z-index:10}
