@@ -70,8 +70,26 @@
  }
  function box(T,parent,w,h,d,color,x=0,y=0,z=0){const part=new T.Mesh(new T.BoxGeometry(w,h,d),new T.MeshLambertMaterial({color}));part.position.set(x,y,z);parent.add(part);return part}
  function cylinder(T,parent,r,length,color,x,y,z){const mesh=new T.Mesh(new T.CylinderGeometry(r,r,length,12),new T.MeshLambertMaterial({color}));mesh.rotation.x=Math.PI/2;mesh.position.set(x,y,z);parent.add(mesh);return mesh}
+ // Sculpted quadcopter based on the in-game scout-01 concept, nose along +X.
+ function attackDrone(T){
+  const g=new T.Group();g.userData.rotors=[];g.userData.attackDrone=true;
+  box(T,g,30,20,7,'#596857',0,0,7);
+  box(T,g,22,16,4,'#768474',1,0,12);
+  box(T,g,11,12,5,'#4c5a4c',13,0,7);
+  box(T,g,8,11,2,'#2c3a32',-8,0,15);
+  box(T,g,9,7,3,'#303e37',8,0,15);
+  for(const x of [-1,1])for(const y of [-1,1]){
+   const arm=box(T,g,22,5,4,'#515f50',x*13,y*10,6);arm.rotation.z=x*y*Math.atan2(10,13);
+   box(T,g,5,5,3,'#34453a',x*23,y*18,6);
+   const rotor=new T.Group();rotor.position.set(x*23,y*18,9);rotor.userData.verticalRotor=true;g.add(rotor);cylinder(T,rotor,4,4,'#27342d',0,0,0);g.userData.rotors.push(rotor);
+   for(let i=0;i<3;i++){const blade=box(T,rotor,19,2,0.8,'#202d29',8,0,3);blade.rotation.z=i*Math.PI*2/3;blade.position.set(Math.cos(i*Math.PI*2/3)*8,Math.sin(i*Math.PI*2/3)*8,3)}
+  }
+  for(const y of [-4,4]){const lens=new T.Mesh(new T.SphereGeometry(2.3,12,8),new T.MeshLambertMaterial({color:'#162526'}));lens.position.set(18,y,8);g.add(lens)}
+  for(const y of [-7,7])box(T,g,21,1.2,2,'#97a38d',0,y,14.5);
+  return g;
+ }
  function model(s,kind,item){
-  const T=s.T,g=new T.Group();g.userData.rotors=[];
+  const T=s.T;if(kind==='unit'&&item.type==='scout')return attackDrone(T);const g=new T.Group();g.userData.rotors=[];
   if(kind==='base'){
    box(T,g,106,54,15,item.team==='ally'?'#a7aaa0':'#777973',0,0,8);
    box(T,g,94,43,4,item.team==='ally'?'#d1c8b6':'#a99a86',0,0,17);
@@ -96,11 +114,12 @@
  }
  function updateObjects(s,data){
   const all=[...data.bases.map((o,i)=>({kind:'base',o,key:'base:'+o.team+':'+i})),...data.hangars.map((o,i)=>({kind:'hangar',o,key:'hangar:'+(o.construction_id||i)})),...data.units.map((o,i)=>({kind:'unit',o,key:'unit:'+(o.id||i)}))],live=new Set();
-  for(const {kind,o,key} of all){live.add(key);let entry=s.objects.get(key);if(!entry){entry=model(s,kind,o);s.objects.set(key,entry);s.scene.add(entry)}entry.position.set(o.x-data.W/2,data.H/2-o.y,heightAt(o.x,o.y,data.map)+(kind==='unit'?16:0));entry.rotation.z=kind==='unit'?-(o.facing||0):-(o.angle||0)*Math.PI/180;entry.visible=kind==='base'||o.hp>0;for(const rotor of entry.userData.rotors)rotor.rotation.y=data.time*8}
+  for(const {kind,o,key} of all){live.add(key);let entry=s.objects.get(key);if(!entry){entry=model(s,kind,o);s.objects.set(key,entry);s.scene.add(entry)}entry.position.set(o.x-data.W/2,data.H/2-o.y,heightAt(o.x,o.y,data.map)+(kind==='unit'?16:0));entry.rotation.z=kind==='unit'?-(o.facing||0):-(o.angle||0)*Math.PI/180;entry.visible=kind==='base'||o.hp>0;for(const rotor of entry.userData.rotors)if(rotor.userData.verticalRotor)rotor.rotation.z=data.time*8;else rotor.rotation.y=data.time*8}
   for(const [key,obj] of s.objects)if(!live.has(key)){clearObject(s,obj);s.objects.delete(key)}
  }
  window.DroneScene3D={
   sampleElevation,
+  createAttackDrone(){return window.THREE?attackDrone(window.THREE):null},
   hide(){if(state)state.surface.style.display='none'},
   render(canvas,data){
    if(failed)return false;

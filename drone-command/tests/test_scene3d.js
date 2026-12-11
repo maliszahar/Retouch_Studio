@@ -41,6 +41,8 @@ assert.deepEqual([surface.width,surface.height],[1100,650]);
 assert.equal(renderer.scene.children.filter(x=>x.type==='Group').length,3,'base, hangar, and drone are 3D groups');
 const drone=renderer.scene.children.find(x=>x.type==='Group'&&x.position.x===unit.x-data.W/2);
 assert(drone&&drone.children.length>3,'drone is an assembly of actual meshes');
+assert(drone.userData.attackDrone,'strike drone uses its dedicated 3D model');assert.equal(drone.userData.rotors.length,4,'strike drone has four rotors');assert(drone.userData.rotors.every(r=>r.userData.verticalRotor&&r.children.length===4),'each rotor has three blades');
+const inspect=window.DroneScene3D.createAttackDrone();assert(inspect.userData.attackDrone&&inspect.userData.rotors.length===4,'viewer gets the same attack model');
 renderer.camera.updateMatrixWorld(true);
 const p=new THREE.Vector3(unit.x-data.W/2,data.H/2-unit.y,0).project(renderer.camera);
 assert(Math.abs((p.x+1)/2-(unit.x-data.camX)*data.zoom/data.W)<1e-6,'3D and pointer coordinates align horizontally');
