@@ -3,7 +3,11 @@
 (function () {
  'use strict';
  let state=null,failed=false;
- function heightAt(x,y){return 5*Math.sin(x/170)*Math.cos(y/130)+3*Math.sin((x+y)/95)}
+ // Stylized rolling uplands and valleys, not measured elevation data.
+ function heightAt(x,y){
+  const ridge=(cx,cy,sx,sy,amplitude)=>amplitude*Math.exp(-(((x-cx)/sx)**2)-(((y-cy)/sy)**2));
+  return 3+ridge(1190,520,190,360,25)+ridge(1010,310,170,220,14)+ridge(1050,850,260,240,16)-ridge(1080,620,100,330,8)+4*Math.sin(x/105)*Math.cos(y/120)+2*Math.sin((x+y)/53);
+ }
  function init(canvas){
   if(!window.THREE||!canvas.parentElement)return null;
   const T=window.THREE, surface=document.createElement('canvas');
@@ -20,13 +24,34 @@
  }
  function clearObject(s,obj){s.scene.remove(obj);obj.traverse(node=>{if(node.geometry)node.geometry.dispose();if(node.material){for(const mat of (Array.isArray(node.material)?node.material:[node.material]))mat.dispose()}})}
  function textureFor(s,img){if(!img||!img.complete||!img.naturalWidth)return null;const key=img.src;if(!s.textures.has(key)){const tex=new s.T.Texture(img);tex.colorSpace=s.T.SRGBColorSpace;tex.needsUpdate=true;s.textures.set(key,tex)}return s.textures.get(key)}
+ // Triangulate the actual outline first, then subdivide triangles for relief.  This
+ // avoids a rectangular ground mesh and keeps terrain within the supplied boundary.
+ function boundaryTerrain(T,data){
+  const raw=window.DONETSK_BOUNDARY;if(!Array.isArray(raw)||raw.length<4)return null;
+  const contour=raw.slice(0,-1).map(([x,y])=>new T.Vector2(x,y)),faces=T.ShapeUtils.triangulateShape(contour,[]);
+  if(!faces.length)return null;
+  const positions=[],uvs=[],colors=[],indices=[],known=new Map(),maxEdge=data.quality==='low'?80:data.quality==='medium'?60:45;
+  function vertex(p){
+   const key=p.x.toFixed(4)+','+p.y.toFixed(4);if(known.has(key))return known.get(key);
+   const h=heightAt(p.x,p.y),n=positions.length/3;known.set(key,n);positions.push(p.x-data.W/2,data.H/2-p.y,h);uvs.push(p.x/data.W,1-p.y/data.H);
+   const v=Math.max(0,Math.min(1,(h+5)/45));colors.push(.84+v*.16,.88+v*.12,.81+v*.17);return n;
+  }
+  function midpoint(a,b){return {x:(a.x+b.x)/2,y:(a.y+b.y)/2}}
+  function add(a,b,c,depth){
+   const ab=Math.hypot(a.x-b.x,a.y-b.y),bc=Math.hypot(b.x-c.x,b.y-c.y),ca=Math.hypot(c.x-a.x,c.y-a.y);
+   if(depth<8&&Math.max(ab,bc,ca)>maxEdge){const m=midpoint(a,b),n=midpoint(b,c),o=midpoint(c,a);add(a,m,o,depth+1);add(m,b,n,depth+1);add(o,n,c,depth+1);add(m,n,o,depth+1);return}
+   const ai=vertex(a),bi=vertex(b),ci=vertex(c),cross=(b.x-a.x)*(c.y-a.y)-(b.y-a.y)*(c.x-a.x);
+   if(cross>0)indices.push(ai,ci,bi);else indices.push(ai,bi,ci);
+  }
+  for(const [a,b,c] of faces)add(contour[a],contour[b],contour[c],0);
+  const geometry=new T.BufferGeometry();geometry.setAttribute('position',new T.Float32BufferAttribute(positions,3));geometry.setAttribute('uv',new T.Float32BufferAttribute(uvs,2));geometry.setAttribute('color',new T.Float32BufferAttribute(colors,3));geometry.setIndex(indices);geometry.computeVertexNormals();geometry.userData.contoured=true;return geometry;
+ }
  function makeTerrain(s,data){
   const T=s.T;if(s.terrain)clearObject(s,s.terrain);
-  const geometry=new T.PlaneGeometry(data.W,data.H,64,40),a=geometry.attributes.position;
-  for(let i=0;i<a.count;i++)a.setZ(i,heightAt(a.getX(i)+data.W/2,data.H/2-a.getY(i)));
-  geometry.computeVertexNormals();const tex=textureFor(s,data.terrainImage);
-  const material=new T.MeshLambertMaterial({color:0xffffff,map:tex,transparent:true});
-  s.terrain=new T.Mesh(geometry,material);s.scene.add(s.terrain);s.terrainKey=data.map+':'+data.W+':'+data.H+':'+!!tex;
+  let geometry=data.map==='donetsk'?boundaryTerrain(T,data):null;
+  if(!geometry){geometry=new T.PlaneGeometry(data.W,data.H,64,40);const a=geometry.attributes.position;for(let i=0;i<a.count;i++)a.setZ(i,heightAt(a.getX(i)+data.W/2,data.H/2-a.getY(i)));geometry.computeVertexNormals()}
+  const tex=textureFor(s,data.terrainImage),material=new T.MeshLambertMaterial({color:0xffffff,map:tex,transparent:true,vertexColors:!!geometry.attributes.color});
+  s.terrain=new T.Mesh(geometry,material);s.terrain.userData.terrain=true;s.scene.add(s.terrain);s.terrainKey=data.map+':'+data.W+':'+data.H+':'+!!tex+':'+(data.quality||'high');
  }
  function box(T,parent,w,h,d,color,x=0,y=0,z=0){const part=new T.Mesh(new T.BoxGeometry(w,h,d),new T.MeshLambertMaterial({color}));part.position.set(x,y,z);parent.add(part);return part}
  function cylinder(T,parent,r,length,color,x,y,z){const mesh=new T.Mesh(new T.CylinderGeometry(r,r,length,12),new T.MeshLambertMaterial({color}));mesh.rotation.x=Math.PI/2;mesh.position.set(x,y,z);parent.add(mesh);return mesh}
@@ -69,7 +94,7 @@
     if(!rect.width||!rect.height||!canvas.width||!canvas.height){s.surface.style.display='none';return false}
     Object.assign(s.surface.style,{display:'block',left:(rect.left-parent.left)+'px',top:(rect.top-parent.top)+'px',width:rect.width+'px',height:rect.height+'px'});
     if(s.surface.width!==canvas.width||s.surface.height!==canvas.height)s.renderer.setSize(canvas.width,canvas.height,false);
-    const tex=textureFor(s,data.terrainImage),key=data.map+':'+data.W+':'+data.H+':'+!!tex;if(key!==s.terrainKey)makeTerrain(s,data);
+    const tex=textureFor(s,data.terrainImage),key=data.map+':'+data.W+':'+data.H+':'+!!tex+':'+(data.quality||'high');if(key!==s.terrainKey)makeTerrain(s,data);
     s.scene.background.set(data.map==='donetsk'?'#a9a58e':'#334333');
     const c=s.camera;c.left=-data.W/(2*data.zoom);c.right=-c.left;c.top=data.H/(2*data.zoom);c.bottom=-c.top;
     c.position.set(data.camX+data.W/(2*data.zoom)-data.W/2,data.H/2-(data.camY+data.H/(2*data.zoom)),4000);c.lookAt(c.position.x,c.position.y,0);c.updateProjectionMatrix();

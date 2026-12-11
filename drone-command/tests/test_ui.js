@@ -352,7 +352,7 @@ console.log('Mouse edge scrolling in eight directions, route editing and LAN: OK
 
 // 3D is a presentation layer; switching to 2D never replaces game state.
 let sceneCalls=0,hiddenScenes=0,lastFrame=null;context.window.DroneScene3D={render(c,frame){sceneCalls++;lastFrame=frame;return true},hide(){hiddenScenes++}};
-vm.runInContext(`net=null;activeMap='donetsk';battleSlots=null;baseCount=2;init();playMode='solo';preferences.render3d=true;`,context);let idsBefore=vm.runInContext('units.map(u=>u.id).join()',context);vm.runInContext('draw()',context);assert.equal(sceneCalls,1);assert.equal(lastFrame.units.length,4);assert.equal(lastFrame.map,'donetsk');
+vm.runInContext(`net=null;activeMap='donetsk';battleSlots=null;baseCount=2;init();playMode='solo';preferences.render3d=true;`,context);let idsBefore=vm.runInContext('units.map(u=>u.id).join()',context);vm.runInContext('draw()',context);assert.equal(sceneCalls,1);assert.equal(lastFrame.units.length,4);assert.equal(lastFrame.map,'donetsk');assert.equal(lastFrame.quality,vm.runInContext('renderQuality',context),'3D terrain follows selected graphics quality');
 el('renderMode').value='2d';el('renderMode').onchange();vm.runInContext('draw()',context);assert.equal(hiddenScenes,1);assert.equal(sceneCalls,1);assert.equal(vm.runInContext('units.map(u=>u.id).join()',context),idsBefore,'render switch leaves gameplay untouched');
 el('renderMode').value='3d';el('renderMode').onchange();vm.runInContext(`net={team:'ally',mode:'ffa',ready:true};draw()`,context);assert.equal(sceneCalls,2,'same 3D view receives LAN state');delete context.window.DroneScene3D;vm.runInContext('net=null',context);
 console.log('3D view toggle retains local and LAN simulation state: OK');
