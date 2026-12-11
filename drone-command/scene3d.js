@@ -70,26 +70,39 @@
  }
  function box(T,parent,w,h,d,color,x=0,y=0,z=0){const part=new T.Mesh(new T.BoxGeometry(w,h,d),new T.MeshLambertMaterial({color}));part.position.set(x,y,z);parent.add(part);return part}
  function cylinder(T,parent,r,length,color,x,y,z){const mesh=new T.Mesh(new T.CylinderGeometry(r,r,length,12),new T.MeshLambertMaterial({color}));mesh.rotation.x=Math.PI/2;mesh.position.set(x,y,z);parent.add(mesh);return mesh}
- // Sculpted quadcopter based on the in-game scout-01 concept, nose along +X.
- function attackDrone(T){
-  const g=new T.Group();g.userData.rotors=[];g.userData.attackDrone=true;
-  box(T,g,30,20,7,'#596857',0,0,7);
-  box(T,g,22,16,4,'#768474',1,0,12);
-  box(T,g,11,12,5,'#4c5a4c',13,0,7);
-  box(T,g,8,11,2,'#2c3a32',-8,0,15);
-  box(T,g,9,7,3,'#303e37',8,0,15);
-  for(const x of [-1,1])for(const y of [-1,1]){
-   const arm=box(T,g,22,5,4,'#515f50',x*13,y*10,6);arm.rotation.z=x*y*Math.atan2(10,13);
-   box(T,g,5,5,3,'#34453a',x*23,y*18,6);
-   const rotor=new T.Group();rotor.position.set(x*23,y*18,9);rotor.userData.verticalRotor=true;g.add(rotor);cylinder(T,rotor,4,4,'#27342d',0,0,0);g.userData.rotors.push(rotor);
-   for(let i=0;i<3;i++){const blade=box(T,rotor,19,2,0.8,'#202d29',8,0,3);blade.rotation.z=i*Math.PI*2/3;blade.position.set(Math.cos(i*Math.PI*2/3)*8,Math.sin(i*Math.PI*2/3)*8,3)}
+ // Interpreted low-poly 3D model of the selected illustrated strike drone.
+ // Coordinates: nose +X, aircraft right -Y, Z up.
+ function attackDrone(T,showFlag=true){
+  const g=new T.Group();g.userData.rotors=[];g.userData.attackDrone=true;g.userData.reference='attack-3d-choice.png';
+  function plate(points,z,depth,color){const shape=new T.Shape();shape.moveTo(...points[0]);for(const p of points.slice(1))shape.lineTo(...p);shape.closePath();const mesh=new T.Mesh(new T.ExtrudeGeometry(shape,{depth,bevelEnabled:true,bevelThickness:.7,bevelSize:.7,bevelSegments:1}),new T.MeshLambertMaterial({color}));mesh.position.z=z;g.add(mesh);return mesh}
+  const hull=[[-20,-8],[-16,-12],[5,-12],[17,-9],[22,-5],[22,5],[17,9],[5,12],[-16,12],[-20,8]];
+  plate(hull,5,7,'#4b5c46');
+  plate([[-17,-7],[-13,-10],[6,-10],[17,-7],[20,-4],[20,4],[17,7],[6,10],[-13,10],[-17,7]],12,3,'#68775d');
+  plate([[-15,-5],[-12,-7],[2,-7],[6,-5],[6,5],[2,7],[-12,7],[-15,5]],15,1,'#596951');
+  box(T,g,8,9,1,'#354538',-8,0,17);box(T,g,4,6,1,'#202e26',-8,0,17.6);
+  box(T,g,7,8,1,'#465743',10,0,17);box(T,g,4,5,1,'#77866b',10,0,17.6);
+  for(const y of [-1,1]){
+   box(T,g,22,1,1,'#89967c',-2,y*9,15.6);
+   for(const x of [-14,4,15])cylinder(T,g,.65,.7,'#a8b39a',x,y*8,16);
+   // Side marking is deliberately attached only to Ukrainian models.
+   if(showFlag){box(T,g,7,.25,2,'#176cc9',-6,y*12.1,10.5);box(T,g,7,.25,2,'#f4ce30',-6,y*12.1,8.5)}
   }
-  for(const y of [-4,4]){const lens=new T.Mesh(new T.SphereGeometry(2.3,12,8),new T.MeshLambertMaterial({color:'#162526'}));lens.position.set(18,y,8);g.add(lens)}
-  for(const y of [-7,7])box(T,g,21,1.2,2,'#97a38d',0,y,14.5);
+  // Twin forward cameras, one above the other, face along the flight direction.
+  box(T,g,6,9,9,'#344438',21,0,9);
+  for(const z of [7,11]){const ring=cylinder(T,g,2.5,1.1,'#81917d',24.5,0,z);ring.rotation.set(0,0,Math.PI/2);const lens=cylinder(T,g,1.75,1.3,'#15292b',25.1,0,z);lens.rotation.set(0,0,Math.PI/2)}
+  for(const x of [-1,1])for(const y of [-1,1]){
+   const arm=box(T,g,22,6,4,'#52634d',x*16,y*13,7);arm.rotation.z=x*y*Math.atan2(12,15);
+   const inset=box(T,g,14,3,1,'#728168',x*16,y*13,9.5);inset.rotation.z=x*y*Math.atan2(12,15);
+   box(T,g,6,6,3,'#394b3d',x*25,y*20,6);
+   const rotor=new T.Group();rotor.position.set(x*25,y*20,10);rotor.userData.verticalRotor=true;g.add(rotor);g.userData.rotors.push(rotor);
+   cylinder(T,rotor,4,3,'#1f2c24',0,0,0);cylinder(T,rotor,2.3,2,'#64745d',0,0,2);
+   for(let i=0;i<2;i++){const blade=box(T,rotor,17,2.4,.65,'#1c2924',7.5,0,3.5);blade.rotation.z=i*Math.PI;blade.position.set(Math.cos(i*Math.PI)*7.5,Math.sin(i*Math.PI)*7.5,3.5)}
+  }
+  cylinder(T,g,.7,6,'#1d2922',-14,-5,19);
   return g;
  }
- function model(s,kind,item){
-  const T=s.T;if(kind==='unit'&&item.type==='scout')return attackDrone(T);const g=new T.Group();g.userData.rotors=[];
+ function model(s,kind,item,showFlag){
+  const T=s.T;if(kind==='unit'&&item.type==='scout')return attackDrone(T,showFlag);const g=new T.Group();g.userData.rotors=[];
   if(kind==='base'){
    box(T,g,106,54,15,item.team==='ally'?'#a7aaa0':'#777973',0,0,8);
    box(T,g,94,43,4,item.team==='ally'?'#d1c8b6':'#a99a86',0,0,17);
@@ -114,7 +127,7 @@
  }
  function updateObjects(s,data){
   const all=[...data.bases.map((o,i)=>({kind:'base',o,key:'base:'+o.team+':'+i})),...data.hangars.map((o,i)=>({kind:'hangar',o,key:'hangar:'+(o.construction_id||i)})),...data.units.map((o,i)=>({kind:'unit',o,key:'unit:'+(o.id||i)}))],live=new Set();
-  for(const {kind,o,key} of all){live.add(key);let entry=s.objects.get(key);if(!entry){entry=model(s,kind,o);s.objects.set(key,entry);s.scene.add(entry)}entry.position.set(o.x-data.W/2,data.H/2-o.y,heightAt(o.x,o.y,data.map)+(kind==='unit'?16:0));entry.rotation.z=kind==='unit'?-(o.facing||0):-(o.angle||0)*Math.PI/180;entry.visible=kind==='base'||o.hp>0;for(const rotor of entry.userData.rotors)if(rotor.userData.verticalRotor)rotor.rotation.z=data.time*8;else rotor.rotation.y=data.time*8}
+  for(const {kind,o,key} of all){live.add(key);let entry=s.objects.get(key);if(!entry){entry=model(s,kind,o,data.ukraineTeams?data.ukraineTeams.includes(o.team):o.team==='ally');s.objects.set(key,entry);s.scene.add(entry)}entry.position.set(o.x-data.W/2,data.H/2-o.y,heightAt(o.x,o.y,data.map)+(kind==='unit'?16:0));entry.rotation.z=kind==='unit'?-(o.facing||0):-(o.angle||0)*Math.PI/180;entry.visible=kind==='base'||o.hp>0;for(const rotor of entry.userData.rotors)if(rotor.userData.verticalRotor)rotor.rotation.z=data.time*8;else rotor.rotation.y=data.time*8}
   for(const [key,obj] of s.objects)if(!live.has(key)){clearObject(s,obj);s.objects.delete(key)}
  }
  window.DroneScene3D={
