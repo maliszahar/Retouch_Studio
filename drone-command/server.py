@@ -158,7 +158,8 @@ def place_structure(r,team,builder_id,kind,x,y,angle):
     if kind not in ('base','hangar') or type(angle) is not int or not 0<=angle<360: raise ValueError('Некоректна будівля')
     if isinstance(x,bool) or isinstance(y,bool) or not isinstance(x,(int,float)) or not isinstance(y,(int,float)) or not math.isfinite(x) or not math.isfinite(y): raise ValueError('Некоректне місце')
     builder=next((u for u in r['units'] if u['id']==builder_id and u['team']==team and u['type']=='medic' and u['variant']==5 and u['hp']>0),None)
-    if not builder or not(60<=x<=world_size(r)[0]-60 and 60<=y<=world_size(r)[1]-60) or dist(builder,{'x':x,'y':y})>180: raise ValueError('Потрібен власний дрон 05 поблизу')
+    if not builder: raise ValueError('Потрібен власний дрон 05')
+    if not(60<=x<=world_size(r)[0]-60 and 60<=y<=world_size(r)[1]-60): raise ValueError('Занадто близько до краю карти')
     b=r['bases'][TEAMS.index(team)]; cost=500 if kind=='base' else 300
     if kind=='base' and b['hp']>0: raise ValueError('Можлива лише одна база')
     if r['credits'][TEAMS.index(team)]<cost: raise ValueError('Недостатньо кредитів')

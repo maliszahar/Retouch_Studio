@@ -48,6 +48,15 @@ class MechanicsTest(unittest.TestCase):
         game.place_structure(r,'ally',builder['id'],'hangar',1800,1000,0)
         self.assertEqual(r['hangars'][-1]['x'],1800)
 
+    def test_builder_can_travel_to_remote_site(self):
+        r=game.new_room('ffa','donetsk'); r['credits'][0]=1000
+        builder=game.unit('ally','medic',900,900,5); r['units'].append(builder)
+        game.place_structure(r,'ally',builder['id'],'hangar',1200,900,0)
+        self.assertEqual((r['hangars'][-1]['x'],r['hangars'][-1]['y']),(1200,900))
+        self.assertEqual(builder['build_target'],r['hangars'][-1]['construction_id'])
+        game.advance_construction(r,1)
+        self.assertEqual(r['hangars'][-1]['build_remaining'],15)
+
     def test_resource_upgrade_repair_and_ownership(self):
         r=game.new_room('ffa'); p=r['points'][0]; p['owner']='ally'; r['units']=[]; r['credits'][0]=1000
         game.manage_point(r,'ally',0,'point_upgrade'); self.assertEqual(p['level'],2); self.assertEqual(r['credits'][0],800)

@@ -18,14 +18,21 @@ const document={createElement(){return {style:{},events:{},setAttribute(){},addE
 const outline=require('../assets/donetsk-play-boundary.json');
 const boundaryContext={window:{}};vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../assets/donetsk-boundary.js'),'utf8'),boundaryContext);assert.equal(JSON.stringify(boundaryContext.window.DONETSK_BOUNDARY),JSON.stringify(outline),'browser outline matches source boundary');
 const html=fs.readFileSync(path.join(__dirname,'../index.html'),'utf8');assert(html.indexOf('assets/donetsk-boundary.js')<html.indexOf('scene3d.js'),'boundary is available when scene initializes');
-const window={THREE:T,DONETSK_BOUNDARY:outline};
+const geography=require('../assets/donetsk-geography.json');
+const window={THREE:T,DONETSK_BOUNDARY:outline,DONETSK_GEO:geography};
 vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../scene3d.js'),'utf8'),{window,document,console,Map,Math});
 const unit={id:'u1',type:'scout',variant:1,team:'ally',x:400,y:250,hp:100,facing:0};
 const data={W:2200,H:1300,zoom:3,camX:125,camY:80,map:'donetsk',terrainImage:{src:'terrain',complete:true,naturalWidth:2200},bases:[{team:'ally',x:300,y:300,hp:1000}],hangars:[{construction_id:'h1',team:'ally',x:500,y:400,hp:400}],units:[unit],time:5};
+// An exact cell must reproduce the actual ETOPO10 grid in meters.
+const geo=geography,proj=geo.projection,elevation=geo.elevation,row=6,col=5;
+const lon=elevation.west+col*elevation.step,lat=elevation.north-row*elevation.step;
+const wx=proj.left+(lon-proj.lonMin)*(proj.right-proj.left)/(proj.lonMax-proj.lonMin),wy=proj.top+(proj.latMax-lat)*(proj.bottom-proj.top)/(proj.latMax-proj.latMin);
+assert(Math.abs(window.DroneScene3D.sampleElevation(wx,wy)-elevation.values[row][col])<1e-8,'real elevation cells are preserved');
+assert(geo.roads.length>0&&geo.rivers.length>0&&geo.trees.length>0,'map includes sourced roads and river plus illustrated trees');
 assert.equal(window.DroneScene3D.render(canvas,data),true);
 assert.equal(renderer.calls,1);assert.equal(surface.style.left,'10px');assert.equal(surface.style.top,'10px');
 let terrain=renderer.scene.children.find(x=>x.userData.terrain),geometry=terrain.geometry,coords=geometry.attributes.position;
-assert(geometry.userData.contoured,'Donetsk terrain is an actual boundary-shaped mesh');assert(geometry.attributes.color&&geometry.attributes.uv,'relief has shaded vertex colors and map texture coordinates');
+assert(renderer.scene.children.some(x=>x.userData.forest&&x.count===geo.trees.length),'3D trees are instanced');assert(geometry.userData.contoured,'Donetsk terrain is an actual boundary-shaped mesh');assert(geometry.attributes.color&&geometry.attributes.uv,'relief has shaded vertex colors and map texture coordinates');
 let minZ=Infinity,maxZ=-Infinity,minX=Infinity,maxX=-Infinity;for(let i=0;i<coords.count;i++){minZ=Math.min(minZ,coords.getZ(i));maxZ=Math.max(maxZ,coords.getZ(i));minX=Math.min(minX,coords.getX(i));maxX=Math.max(maxX,coords.getX(i))}assert(maxZ-minZ>15,'terrain is raised and uneven');assert(minX> -data.W/2+500&&maxX<data.W/2-400,'mesh does not span the rectangular field');
 let indices=geometry.index,area=0;for(let i=0;i<indices.count;i+=3){const a=indices.getX(i),b=indices.getX(i+1),c=indices.getX(i+2);const cross=(coords.getX(b)-coords.getX(a))*(coords.getY(c)-coords.getY(a))-(coords.getY(b)-coords.getY(a))*(coords.getX(c)-coords.getX(a));assert(cross>=-1e-6,'triangles face the camera');area+=cross/2}
 let polygonArea=0;for(let i=1;i<outline.length;i++)polygonArea+=outline[i-1][0]*outline[i][1]-outline[i][0]*outline[i-1][1];polygonArea=Math.abs(polygonArea/2);assert(Math.abs(area-polygonArea)/polygonArea<.002,'mesh covers geographic contour without a rectangular fill');
