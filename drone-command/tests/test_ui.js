@@ -350,12 +350,15 @@ canvas.handlers.pointermove(edgeEvent(499,300));let queryAll=context.document.qu
 vm.runInContext(`net={team:'ally',mode:'ffa',ready:true};rallyEdit={aim:{x:0,y:0},points:[]};`,context);canvas.handlers.pointermove(edgeEvent(499,499));let oldAim=vm.runInContext('rallyEdit.aim.x',context);vm.runInContext('cameraEdge(.1)',context);assert(vm.runInContext('rallyEdit.aim.x',context)>oldAim,'route preview follows cursor while camera moves');assert.equal(vm.runInContext('rallyEdit.points.length',context),0,'edge scrolling does not add waypoints');vm.runInContext('net=null;rallyEdit=null;edgePointer=null',context);
 console.log('Mouse edge scrolling in eight directions, route editing and LAN: OK');
 
-// 3D is a presentation layer; switching to 2D never replaces game state.
-let sceneCalls=0,hiddenScenes=0,lastFrame=null;context.window.DroneScene3D={render(c,frame){sceneCalls++;lastFrame=frame;return true},hide(){hiddenScenes++}};
-vm.runInContext(`net=null;activeMap='donetsk';battleSlots=null;baseCount=2;init();playMode='solo';preferences.render3d=true;`,context);let idsBefore=vm.runInContext('units.map(u=>u.id).join()',context);vm.runInContext('draw()',context);assert.equal(sceneCalls,1);assert.equal(lastFrame.units.length,4);assert.equal(lastFrame.map,'donetsk');assert.equal(lastFrame.quality,vm.runInContext('renderQuality',context),'3D terrain follows selected graphics quality');
-el('renderMode').value='2d';el('renderMode').onchange();vm.runInContext('draw()',context);assert.equal(hiddenScenes,1);assert.equal(sceneCalls,1);assert.equal(vm.runInContext('units.map(u=>u.id).join()',context),idsBefore,'render switch leaves gameplay untouched');
-el('renderMode').value='3d';el('renderMode').onchange();vm.runInContext(`net={team:'ally',mode:'ffa',ready:true};draw()`,context);assert.equal(sceneCalls,2,'same 3D view receives LAN state');delete context.window.DroneScene3D;vm.runInContext('net=null',context);
-console.log('3D view toggle retains local and LAN simulation state: OK');
+// Old settings or a leftover renderer must not reactivate 3D in solo or LAN.
+let sceneCalls=0;context.window.DroneScene3D={render(){sceneCalls++;return true},hide(){}};
+vm.runInContext(`net=null;activeMap='donetsk';battleSlots=null;baseCount=2;init();playMode='solo';preferences.render3d=true;draw();`,context);
+let idsBefore=vm.runInContext('units.map(u=>u.id).join()',context);
+vm.runInContext(`net={team:'ally',mode:'ffa',ready:true};draw()`,context);
+assert.equal(sceneCalls,0,'solo and LAN always render the 2D battlefield even with old settings');
+assert.equal(vm.runInContext('units.map(u=>u.id).join()',context),idsBefore,'rendering does not replace gameplay state');
+delete context.window.DroneScene3D;vm.runInContext('net=null',context);
+console.log('2D battlefield in solo and LAN, including old settings: OK');
 
 (async()=>{
 vm.runInContext(`net=null;battleSlots=null;playerSlot=0;activeMap='valley';baseCount=2;init();playMode='solo';credits=3000;botStates={};units=[];points=[];hangars=[{team:'ally',x:300,y:500,hp:400,max:400,construction_id:'h-one'},{team:'ally',x:500,y:500,hp:400,max:400,construction_id:'h-two'}];`,context);
